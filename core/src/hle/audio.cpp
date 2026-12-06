@@ -121,8 +121,9 @@ std::uint32_t AudioState::src_reserve(std::int32_t sample_count, std::int32_t fr
     // uOFW sceAudioSRCChReserve (Output2Reserve passes 44100 Hz, 2 channels).
     if (channels != 2 && channels != 4) return kErrorInvalidSize;
     if (channels == 4) return 0x80000003u;
-    const std::int32_t half = (sample_count * channels) / 2;
-    if (half < 17 || half > 4111) return kErrorInvalidSize;
+    // uOFW tests sample_count * channels / 2; channels is 2 here, and the
+    // product could overflow.
+    if (sample_count < 17 || sample_count > 4111) return kErrorInvalidSize;
     if (frequency != 0 && frequency != static_cast<std::int32_t>(kSampleRate)) {
         switch (frequency) {
         case 8000: case 11025: case 12000: case 16000: case 22050: case 24000: case 32000: case 48000: break;

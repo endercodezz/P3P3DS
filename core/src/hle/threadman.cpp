@@ -108,6 +108,7 @@ std::int32_t ThreadManager::create_thread(std::string_view name, std::uint32_t e
     if (stack_size < 512u) return SCE_KERNEL_ERROR_ILLEGAL_STACK_SIZE;
 
     const std::uint32_t aligned_stack_size = (stack_size + 0xFFu) & ~0xFFu;
+    if (aligned_stack_size < stack_size) return SCE_KERNEL_ERROR_NO_MEMORY; // rounding up wrapped
     const std::uint32_t stack_top = next_stack_top_;
     if (stack_top < aligned_stack_size || stack_top - aligned_stack_size < 0x09000000u) {
         return SCE_KERNEL_ERROR_NO_MEMORY;
@@ -163,7 +164,9 @@ std::int32_t ThreadManager::start_thread(std::int32_t thid, std::uint32_t arg_si
     if (thid <= 0) return SCE_KERNEL_ERROR_ILLEGAL_THID;
     auto *target = get_thread(thid);
     if (!target) return SCE_KERNEL_ERROR_UNKNOWN_THID;
-    if (target->status != InternalThreadState::Dormant) return SCE_KERNEL_ERROR_NOT_DORMANT;
+    // A finished thread is dormant again (Stopped only marks that it has run).
+    if (target->status != InternalThreadState::Dormant && target->status != InternalThreadState::Stopped)
+        return SCE_KERNEL_ERROR_NOT_DORMANT;
     if (static_cast<std::int32_t>(arg_size) < 0) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
     if (arg_size > 0u && (arg_ptr == 0u || !memory.contains(arg_ptr, arg_size))) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
 
@@ -197,6 +200,11 @@ std::int32_t ThreadManager::start_thread(std::int32_t thid, std::uint32_t arg_si
     target->status = InternalThreadState::Ready;
     target->started = true;
     target->entry_dispatch_pending = true;
+    target->entry_executed = false;
+    // pspautotests threads/change, restarted priorities: a changed priority is
+    // reset only when it is better than the caller's.
+    if (const auto *caller = current_thread(); caller != nullptr && target->current_priority < caller->current_priority)
+        target->current_priority = target->initial_priority;
     target->exit_status = 0;
     target->wakeup_count = 0;
     target->wait = {};
@@ -268,12 +276,12 @@ bool ThreadManager::exit_current_thread(std::int32_t exit_status, psprecomp::All
         cur->status = InternalThreadState::Stopped;
         cur->exit_status = exit_status;
         cur->callback.reset();
+        cur->guest_calls.clear();
+        // Exit from a callback that interrupted a CB wait: leave the object's queue.
+        remove_from_object(*cur);
+        cur->wait = {};
         // Threads waiting for this one's end resume with its exit status.
-        std::vector<std::int32_t> enders;
-        for (auto &[uid, t] : threads_)
-            if (t.status == InternalThreadState::Waiting && t.wait.type == WaitType::ThreadEnd &&
-                t.wait.object == cur->uid) enders.push_back(uid);
-        for (auto uid : enders) wake(runtime, uid, exit_status);
+        wake_host_waiters(runtime, WaitType::ThreadEnd, cur->uid, exit_status);
         // The kernel frees the mutexes of a thread that ends, and the next waiter
         // gets them (pspautotests threads/mutex/lock). An lwmutex stays locked:
         // its state is in the guest's workarea (threads/lwmutex/lock).
@@ -442,12 +450,15 @@ void ThreadManager::expire_deadlines(psprecomp::Runtime &rt) {
     }
     earliest_deadline_ = earliest;
     for (const auto uid : due) {
-        auto &t = threads_.at(uid);
-        const bool timed_out = t.wait.type != WaitType::Delay && t.wait.type != WaitType::Vblank &&
-                               t.wait.type != WaitType::Audio && t.wait.type != WaitType::Io;
-        // Synchronous IO already stored its result ($v0/$v1) before waiting.
-        finish_wait(rt, t, timed_out ? SCE_KERNEL_ERROR_WAIT_TIMEOUT : 0, t.wait.type != WaitType::Io);
+        expire_wait(rt, threads_.at(uid));
     }
+}
+
+void ThreadManager::expire_wait(psprecomp::Runtime &rt, ThreadControlBlock &t) {
+    const bool timed_out = t.wait.type != WaitType::Delay && t.wait.type != WaitType::Vblank &&
+                           t.wait.type != WaitType::Audio && t.wait.type != WaitType::Io;
+    // Synchronous IO already stored its result ($v0/$v1) before waiting.
+    finish_wait(rt, t, timed_out ? SCE_KERNEL_ERROR_WAIT_TIMEOUT : 0, t.wait.type != WaitType::Io);
 }
 
 void ThreadManager::insert_waiter(std::vector<std::int32_t> &waiters, std::int32_t uid, bool priority_order) {
@@ -511,9 +522,11 @@ void ThreadManager::wake(psprecomp::Runtime &rt, std::int32_t uid, std::int32_t 
 }
 
 std::size_t ThreadManager::wake_host_waiters(psprecomp::Runtime &rt, WaitType type, std::int32_t object, std::int32_t result) {
+    // `wait` stays set while a CB wait is interrupted by a callback, when the
+    // thread is not Waiting: the wake must reach it all the same.
     std::vector<std::int32_t> matches;
     for (const auto &[uid, t] : threads_)
-        if (t.status == InternalThreadState::Waiting && t.wait.type == type && t.wait.object == object) matches.push_back(uid);
+        if (t.wait.type == type && t.wait.object == object) matches.push_back(uid);
     for (auto uid : matches) wake(rt, uid, result);
     return matches.size();
 }
@@ -677,9 +690,7 @@ void ThreadManager::callback_returned(psprecomp::Runtime &rt, psprecomp::Allegre
     cur->context = frame.resume;
     cur->status = InternalThreadState::Waiting;
     earliest_deadline_ = std::min(earliest_deadline_, cur->wait.deadline);
-    if (cur->wait.deadline <= now_us_) {
-        finish_wait(rt, *cur, cur->wait.type == WaitType::Delay ? 0 : SCE_KERNEL_ERROR_WAIT_TIMEOUT);
-    }
+    if (cur->wait.deadline <= now_us_) expire_wait(rt, *cur);
     if (cur->status == InternalThreadState::Ready) { remove_ready(cur->uid); cur->status = InternalThreadState::Running; ctx = cur->context; return; }
     dispatch_next(rt, ctx);
 }
@@ -735,7 +746,7 @@ std::int32_t ThreadManager::wakeup_thread(psprecomp::Runtime &rt, psprecomp::All
     if (t == nullptr) return SCE_KERNEL_ERROR_UNKNOWN_THID;
     if (t->status == InternalThreadState::Dormant || t->status == InternalThreadState::Stopped) return SCE_KERNEL_ERROR_DORMANT;
     ctx.set_gpr(2, 0u);
-    if (t->status == InternalThreadState::Waiting && t->wait.type == WaitType::Sleep) {
+    if (t->wait.type == WaitType::Sleep) { // asleep, or in a callback that interrupted the sleep
         wake(rt, t->uid, 0);
         preempt_if_needed(rt, ctx);
     } else {
@@ -759,6 +770,8 @@ std::int32_t ThreadManager::delete_thread(std::int32_t uid) {
     if (t == nullptr) return SCE_KERNEL_ERROR_UNKNOWN_THID;
     if (t->status != InternalThreadState::Dormant && t->status != InternalThreadState::Stopped) return SCE_KERNEL_ERROR_NOT_DORMANT;
     remove_ready(uid);
+    // pspautotests callbacks/delete: a thread's callbacks are deleted with it.
+    std::erase_if(callbacks_, [uid](const auto &entry) { return entry.second.owner_thread_uid == uid; });
     threads_.erase(uid);
     return 0;
 }
@@ -941,7 +954,8 @@ void evf_consume(std::uint32_t &current, std::uint32_t bits, std::uint32_t mode)
 } // namespace
 
 std::int32_t ThreadManager::create_event_flag(std::string_view name, std::uint32_t attr, std::uint32_t bits) {
-    if ((attr & ~0x3FFu) != 0u) return SCE_KERNEL_ERROR_ILLEGAL_ATTR;
+    // pspautotests events/create: priority order (0x100) is illegal for event flags.
+    if ((attr & ~0x2FFu) != 0u) return SCE_KERNEL_ERROR_ILLEGAL_ATTR;
     const auto uid = next_uid_++;
     event_flags_.emplace(uid, EventFlagObject{uid, std::string(name.substr(0, 31)), attr, bits, bits, {}});
     return uid;
@@ -1177,6 +1191,11 @@ std::optional<std::int32_t> ThreadManager::lock_lw_mutex(psprecomp::Runtime &rt,
     auto it = lw_mutexes_.find(uid);
     if (it == lw_mutexes_.end()) return SCE_KERNEL_ERROR_LWMUTEX_NOT_FOUND;
     auto &mutex = it->second;
+    // Try-lock reports LOCKED before it looks at the count (uOFW
+    // TryLockLwMutex_600), so the count is checked here before queueing: the
+    // unlocker would hand the mutex over with it. [INFERRED] the error code is
+    // that of an uncontended lock (uOFW has no body for the kernel half).
+    if (count != 1 && (memory.load32(workarea + 8u) & kMutexRecursive) == 0u) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
     insert_waiter(mutex.waiters, current_thread_id_, (mutex.attr & 0x100u) != 0u);
     memory.store32(workarea + 12u, u(static_cast<std::int32_t>(mutex.waiters.size())));
     auto blocked = block_or_result(rt, ctx, WaitInfo{WaitType::LwMutex, uid, kNoDeadline, 0u, callbacks, u(count), workarea},

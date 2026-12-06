@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <iostream>
+#include <limits>
 
 namespace p3p3ds::hle {
 namespace {
@@ -243,6 +244,8 @@ void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         if (whence == 1u) base = static_cast<std::int64_t>(f.position);
         else if (whence == 2u) base = static_cast<std::int64_t>(f.source->size());
         else if (whence != 0u) return static_cast<std::int32_t>(SCE_ERROR_KERNEL_INVALID_ARGUMENT_IO);
+        if (offset > std::numeric_limits<std::int64_t>::max() - base) // base >= 0: only this side can overflow
+            return static_cast<std::int32_t>(SCE_ERROR_ERRNO_INVALID_ARGUMENT);
         const auto target = base + offset;
         if (target < 0) return static_cast<std::int32_t>(SCE_ERROR_ERRNO_INVALID_ARGUMENT);
         f.position = static_cast<std::uint64_t>(target);
