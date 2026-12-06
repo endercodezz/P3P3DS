@@ -2,13 +2,16 @@
 // (1, 2 -> Update -> 3 -> Shutdown -> 4 -> 0, pspautotests utility/savedata/*.expected),
 // a LISTSAVE / LISTLOAD round trip through the list dialog with the parameter
 // block P3P uses (gameName ULUS10512, saveNameList DATA00.., P3PSAVE.BIN),
-// cancel (result 1), "no data" (0x80110307) and SIZES.
+// cancel (result 1), "no data" (0x80110307) and SIZES; failed and interrupted
+// saves keep the previous one (#101).
 #include "p3p3ds/hle/hle_modules.hpp"
 #include "p3p3ds/kernel_state.hpp"
 #include "psprecomp/runtime.hpp"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -86,6 +89,73 @@ std::uint32_t run_params(Env &e, int choice) {
 std::uint32_t run(Env &e, std::uint32_t mode, int choice) {
     make_param(e.rt.memory(), mode);
     return run_params(e, choice);
+}
+
+void fill(psprecomp::GuestMemory &m, std::uint8_t value) {
+    for (std::uint32_t i = 0; i < kDataSize; ++i) m.store8(kData + i, value);
+}
+std::uint32_t save(Env &e, std::uint8_t value) {
+    fill(e.rt.memory(), value);
+    return run(e, 5, 1);
+}
+// Loads slot 1 and returns its byte value; -1 if it fails or the data is mixed.
+int load(Env &e) {
+    auto &m = e.rt.memory();
+    fill(m, 0u);
+    if (run(e, 4, 1) != 0u || m.load32(kParam + 0x7C) != kDataSize) return -1;
+    const auto value = m.load8(kData);
+    for (std::uint32_t i = 0; i < kDataSize; ++i) if (m.load8(kData + i) != value) return -1;
+    return value;
+}
+
+// The old save survives a save that fails or stops at any step.
+void old_save_survives(const std::filesystem::path &root) {
+    namespace fs = std::filesystem;
+    constexpr std::uint32_t kWriteFailed = 0x80110385u;
+    Env e;
+    e.k.savedata().root = root;
+    const auto dir = root / "ULUS10512DATA01", data = dir / "P3PSAVE.BIN", sfo = dir / "PARAM.SFO";
+    const auto with = [](fs::path path, const char *suffix) { return path += suffix; };
+    const auto tmp = with(data, ".tmp"), bak = with(data, ".bak");
+    const auto files = [&] { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    const auto partial = [](const fs::path &path) { std::ofstream(path, std::ios::binary) << "partial"; };
+
+    CHECK(save(e, 1u) == 0u && load(e) == 1);
+    CHECK(save(e, 2u) == 0u && load(e) == 2);
+    CHECK(files() == 2);                                         // data and PARAM.SFO, nothing left over
+
+    // The new file cannot be written, or the old one cannot be moved away.
+    for (const auto &blocked : {tmp, bak}) {
+        fs::create_directories(blocked / "x");
+        CHECK(save(e, 3u) == kWriteFailed);
+        CHECK(load(e) == 2);
+        fs::remove_all(blocked);
+    }
+
+    // Stopped while the new file was being written.
+    partial(tmp);
+    CHECK(load(e) == 2);
+    CHECK(save(e, 4u) == 0u && load(e) == 4 && files() == 2);
+
+    // Stopped between the two renames: only the old file is known to be good.
+    fs::rename(data, bak);
+    partial(tmp);
+    fs::rename(sfo, with(sfo, ".bak"));
+    CHECK(load(e) == 4);
+    CHECK(e.k.savedata().pending_dialog() == nullptr && fs::exists(data) && fs::exists(sfo));
+    CHECK(save(e, 5u) == 0u && load(e) == 5 && files() == 2);
+
+    // The same, and the next access is a save that fails.
+    fs::rename(data, bak);
+    fs::create_directories(tmp / "x");
+    CHECK(save(e, 6u) == kWriteFailed);
+    fs::remove_all(tmp);
+    CHECK(load(e) == 5);
+
+    // Stopped before the old file was removed: the new one counts.
+    partial(bak);
+    CHECK(load(e) == 5);
+    CHECK(save(e, 7u) == 0u && load(e) == 7 && files() == 2);
 }
 } // namespace
 
@@ -190,6 +260,8 @@ int main() {
     put_string(m, kParam + 0x4C, "DATA01", 20);
     CHECK(run_params(env, 0) == 0u);
     CHECK(!std::filesystem::exists(root / "ULUS10512DATA01"));
+
+    old_save_survives(root);
 
     std::filesystem::remove_all(root);
     if (failures == 0) std::cout << "test_savedata: all checks passed\n";

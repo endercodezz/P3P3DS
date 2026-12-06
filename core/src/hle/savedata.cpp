@@ -125,13 +125,47 @@ std::map<std::string, std::string> read_sfo_strings(const fs::path &path) {
     return out;
 }
 
+fs::path with_suffix(fs::path path, const char *suffix) { return path += suffix; }
+
+// Save files are replaced in steps, so that a save that fails or is cut off
+// (battery, full card) leaves the old file: write <file>.tmp, move the old file
+// to <file>.bak, move .tmp into place, remove .bak. One rename over the old file
+// is not enough: libctru's archive_rename deletes the target first.
+//
+// If that stopped between the two moves, the old file is put back here. Call it
+// before a save file is used.
+const fs::path &restore_interrupted(const fs::path &path) {
+    std::error_code ec;
+    const auto backup = with_suffix(path, ".bak");
+    if (!fs::exists(path, ec) && fs::is_regular_file(backup, ec)) fs::rename(backup, path, ec);
+    return path;
+}
+
+bool replace_file(const fs::path &path, const std::vector<std::uint8_t> &bytes) {
+    std::error_code ec;
+    restore_interrupted(path);
+    const auto fresh = with_suffix(path, ".tmp"), backup = with_suffix(path, ".bak");
+    std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.close(); // reports errors of the last flush
+    if (!out || fs::file_size(fresh, ec) != bytes.size() || ec) { fs::remove(fresh, ec); return false; }
+    const bool had_old = fs::exists(path, ec);
+    if (had_old) {
+        fs::remove(backup, ec); // left by a save that stopped at its last step
+        fs::rename(path, backup, ec);
+        if (ec) { fs::remove(fresh, ec); return false; }
+    }
+    fs::rename(fresh, path, ec);
+    if (ec) { restore_interrupted(path); fs::remove(fresh, ec); return false; }
+    if (had_old) fs::remove(backup, ec);
+    return true;
+}
+
 bool write_file(const fs::path &path, psprecomp::GuestMemory &m, std::uint32_t address, std::uint32_t size) {
     if (size == 0 || !m.contains(address, size)) return false;
     std::vector<std::uint8_t> bytes(size);
     m.copy_out(address, bytes);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    return static_cast<bool>(out);
+    return replace_file(path, bytes);
 }
 
 SavedataSlot describe(const fs::path &root, const std::string &game, const std::string &name, const std::string &file) {
@@ -139,9 +173,9 @@ SavedataSlot describe(const fs::path &root, const std::string &game, const std::
     slot.name = name;
     const fs::path dir = root / (game + name);
     std::error_code ec;
-    slot.exists = fs::exists(dir / file, ec);
+    slot.exists = fs::exists(restore_interrupted(dir / file), ec);
     if (slot.exists) {
-        const auto sfo = read_sfo_strings(dir / "PARAM.SFO");
+        const auto sfo = read_sfo_strings(restore_interrupted(dir / "PARAM.SFO"));
         auto get = [&](const char *k) { const auto it = sfo.find(k); return it == sfo.end() ? std::string() : it->second; };
         slot.title = get("TITLE");
         slot.savedata_title = get("SAVEDATA_TITLE");
@@ -250,7 +284,7 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
         if (result == 0) {
             switch (sd.mode_) {
             case AutoLoad: case Load: case ListLoad: {
-                std::ifstream in(dir / file, std::ios::binary);
+                std::ifstream in(restore_interrupted(dir / file), std::ios::binary);
                 if (!in) { result = kErrorLoadNoData; break; }
                 const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
                 const auto cap = m.load32(p + kDataBufSize), buf = m.load32(p + kDataBuf);
@@ -270,7 +304,7 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
                                             {"SAVEDATA_TITLE", guest_string(m, p + kSfoSavedataTitle, 0x80)},
                                             {"SAVEDATA_DETAIL", guest_string(m, p + kSfoDetail, 0x400)}},
                                            {{"PARENTAL_LEVEL", m.load8(p + kSfoParental)}});
-                std::ofstream(dir / "PARAM.SFO", std::ios::binary).write(reinterpret_cast<const char *>(sfo.data()), static_cast<std::streamsize>(sfo.size()));
+                replace_file(dir / "PARAM.SFO", sfo); // only the texts of the list: the save itself is complete
                 break;
             }
             case Sizes: {

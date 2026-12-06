@@ -2,6 +2,16 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## A failed or interrupted save keeps the old one (#101, 2026-12-07)
+
+- [VERIFIED] Overwriting a slot emptied `P3PSAVE.BIN` before the new data was written, so a save cut off at that moment lost both. An error in the last flush was not noticed.
+- `core/src/hle/savedata.cpp`, `replace_file`: write `<file>.tmp` and check it, move the old file to `<file>.bak`, move the new one into place, remove `.bak`. If that stopped between the two moves, the old file is put back the next time the slot is listed, loaded or saved. One rename over the old file is not enough: libctru `archive_rename` deletes the target first.
+- [VERIFIED] `test_savedata`: a failed write, a failed move and each interrupted state; the new checks fail before the fix and pass after. CTest 33/33.
+- [VERIFIED] The same checks built as a small `.3dsx` with the New 3DS build's libraries pass in Azahar, through libctru's `sdmc:` device.
+- [VERIFIED] Title (20M dispatches), `new_game.txt` to vblank 9000 and the first battle from a loaded save to vblank 32165: events, WAV and 54 battle frames identical to `ce587d4`.
+- A slot being overwritten needs room for one more copy of its largest file for a moment; if there is none, the save fails and the old one stays.
+- [UNVERIFIED] A real console and card, and a real power loss: a card may reorder or lose its last writes. Saves damaged by older versions cannot be repaired.
+
 ## Fixed-address allocations must be 256-byte aligned (#94, 2026-12-07)
 
 - [VERIFIED] `sceKernelAllocPartitionMemory` with a fixed address rounded an unaligned address down and succeeded. The PSP refuses it: pspautotests `sysmem/partition`, "Near high" (the test's `high` is a block head + 0x10), and uOFW `_allocSysMemory`, `(off & 0xFF) != 0`. Now `0x800200D9`.
