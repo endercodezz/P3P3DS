@@ -32,10 +32,12 @@ std::optional<std::uint32_t> SysMemManager::reserve(PspSysMemBlockType type, std
     };
     const auto ranges = free_ranges();
     if (type == PspSysMemBlockType::Addr) {
-        // Every unit the request touches, inside one free range. [INFERRED] a
-        // request for a whole free range fails: uOFW _allocSysMemory, case 2,
-        // refuses numSegs >= curSeg->size (PPSSPP allows it).
-        const std::uint64_t start = argument & ~mask, end = (std::uint64_t{argument} + size + mask) & ~mask;
+        // uOFW _allocSysMemory, case 2: an address inside a unit is refused
+        // (pspautotests sysmem/partition "Near high"). [INFERRED] so is a
+        // request for a whole free range: numSegs >= curSeg->size (PPSSPP
+        // allows it).
+        if ((argument & mask) != 0u) return std::nullopt;
+        const std::uint64_t start = argument, end = start + bytes;
         for (const auto &[lo, hi] : ranges)
             if (start >= lo && end <= hi && end - start < hi - lo) return take(start, end);
         return std::nullopt;

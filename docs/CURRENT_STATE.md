@@ -2,11 +2,16 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Fixed-address allocations must be 256-byte aligned (#94, 2026-12-07)
+
+- [VERIFIED] `sceKernelAllocPartitionMemory` with a fixed address rounded an unaligned address down and succeeded. The PSP refuses it: pspautotests `sysmem/partition`, "Near high" (the test's `high` is a block head + 0x10), and uOFW `_allocSysMemory`, `(off & 0xFF) != 0`. Now `0x800200D9`.
+- [VERIFIED] `test_guest_memory` fails before the fix and passes after. `partition.prx`: 11 -> 10 mismatches out of 136. CTest 33/33. Title (20M dispatches) and `new_game.txt` to vblank 9000: events and WAV identical to `ce587d4`.
+
 ## One owner for guest memory: heap blocks, modules and stacks (#7, 2026-12-07)
 
 - `SysMemManager` owns the user partition `0x08ED0000-0x09FF0000`. Blocks, module images and thread stacks are ranges in one map, placed by first fit from the bottom or the top. They cannot overlap, and freed ranges are used again. The root thread's stack stays outside the partition.
 - [VERIFIED] `test_guest_memory` (11 cases): 314 failed checks in 10 cases before the fix, 0 after. The 11th (a module size that wraps) was checked by undoing its fix in a copy of `modulemgr.cpp`: it fails there.
-- [VERIFIED] pspautotests `sysmem/partition.prx`: 134 -> 11 mismatches out of 136, now in the baseline. 8 follow the missing `sceKernelTerminateDeleteThread`; one is partition 5 (volatile memory, not modelled). [INFERRED] The other two come from a small used block at the top of the console's partition.
+- [VERIFIED] pspautotests `sysmem/partition.prx`: 134 -> 11 mismatches out of 136, now in the baseline. 8 follow the missing `sceKernelTerminateDeleteThread`; one is partition 5 (volatile memory, not modelled). [INFERRED] "Type 1" comes from a small used block at the top of the console's partition. [WRONG] "Near high" has the same cause: it was a missing alignment check (#94).
 - [INFERRED] An `Addr` request for a whole free range fails, as in uOFW `_allocSysMemory` (`numSegs >= curSeg->size`). PPSSPP allows it.
 - `sceKernelTotalFreeMemSize` was registered under a wrong NID; it is `0xF919F628`.
 - A module whose `module_start` returns non-zero is unloaded: its import stubs and exports are removed before its memory can be reused. This needed `Runtime::unregister_function` in `recomp/PSPRecomp`. A failed start no longer leaks its thread.

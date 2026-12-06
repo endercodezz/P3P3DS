@@ -116,12 +116,10 @@ void fixed_address_blocks_do_not_overlap() {
         CHECK(env.alloc(kAddr, 0x1000u, address) == kAllocFailed);
     CHECK(env.head(env.alloc(kLow, 0x1000u)) == kBase);              // the hole below
     CHECK(env.head(env.alloc(kLow, 0x1000u)) == kBase + 0x2000u);    // not over the fixed block
-    // An unaligned request covers whole 256-byte units.
-    const auto odd = env.alloc(kAddr, 0x100u, kBase + 0x4010u);
-    CHECK(ok(odd));
-    CHECK(env.alloc(kAddr, 0x100u, kBase + 0x4000u) == kAllocFailed);
-    CHECK(env.alloc(kAddr, 0x100u, kBase + 0x4100u) == kAllocFailed);
-    CHECK(ok(env.alloc(kAddr, 0x100u, kBase + 0x4200u)));
+    // pspautotests sysmem/partition "Near high": the address must be a multiple of 256.
+    for (const auto offset : {0x01u, 0x10u, 0x80u, 0xFFu})
+        CHECK(env.alloc(kAddr, 0x100u, kBase + 0x4000u + offset) == kAllocFailed);
+    CHECK(env.head(env.alloc(kAddr, 0x100u, kBase + 0x4000u)) == kBase + 0x4000u);
 }
 
 void requests_are_validated() {
