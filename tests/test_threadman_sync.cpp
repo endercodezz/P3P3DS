@@ -403,6 +403,182 @@ void new_thread_vfpu_prefixes() {
     CHECK(t->context.vfpu_ctrl[0] == 0xE4u && t->context.vfpu_ctrl[1] == 0xE4u && t->context.vfpu_ctrl[2] == 0u);
     CHECK(env.rt.cpu().vfpu_ctrl[0] == 0xE4u && env.rt.cpu().vfpu_ctrl[1] == 0xE4u);
 }
+
+// pspautotests threads/create.expected: 0xffffffff and 0xffff0000 bytes fail
+// with NO_MEMORY; rounding such a size up must not wrap to an empty stack.
+void huge_stack_sizes() {
+    Env env;
+    constexpr std::uint32_t kTop = 0x09FF0000u;
+    for (std::uint32_t a = kTop - 256u; a < kTop; a += 4u) env.rt.memory().store32(a, 0x5A5A5A5Au);
+    const auto threads = env.k.threads().thread_count();
+    for (const auto size : {0xFFFFFFFFu, 0xFFFFFF01u, 0xFFFFFF00u, 0xFFFF0000u, 0x80000000u})
+        CHECK(env.tm(0x446D8DE6u, {kName, 0x08810000u, 40u, size, 0u, 0u}) == e(SCE_KERNEL_ERROR_NO_MEMORY));
+    CHECK(env.k.threads().thread_count() == threads);
+    bool untouched = true;
+    for (std::uint32_t a = kTop - 256u; a < kTop; a += 4u) untouched &= env.rt.memory().load32(a) == 0x5A5A5A5Au;
+    CHECK(untouched);
+}
+
+// A count above 1 on a held non-recursive lwmutex must not enter the wait
+// queue: the unlock would hand the mutex over with that count, and the new
+// owner could never unlock it (count 1 leaves it locked, count 2 is illegal).
+void lw_mutex_rejects_bad_count_when_contended() {
+    Env env;
+    auto &m = env.rt.memory();
+    const std::uint32_t wa = kScratch + 0x40u;
+    CHECK(env.tm(0x19CFF145u, {wa, kName, 0u, 1u, 0u}) == 0u); // A holds it
+    env.b = env.spawn(40);
+    env.tm(0xCEADEB47u, {1000000u});                            // A delays -> B
+    CHECK(env.current() == env.b);
+    for (const auto nid : {0xBEA46419u, 0x1FC64E09u}) {         // Lock, LockCB
+        CHECK(env.kl(nid, {wa, 2u, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_COUNT));
+        CHECK(env.current() == env.b && m.load32(wa + 12u) == 0u);
+    }
+    CHECK(env.k.threads().try_lock_lw_mutex(m, wa, 2) == SCE_KERNEL_ERROR_LWMUTEX_LOCKED); // uOFW TryLockLwMutex_600
+    env.kl(0xBEA46419u, {wa, 1u, 0u});                          // a valid request still waits
+    CHECK(env.current() == env.a && m.load32(wa + 12u) == 1u);
+    CHECK(env.kl(0x15B6446Bu, {wa, 1u}) == 0u);
+    CHECK(m.load32(wa) == 1u && m.load32(wa + 4u) == static_cast<std::uint32_t>(env.b));
+
+    // A recursive lwmutex takes the count over to the waiter.
+    const std::uint32_t rec = kScratch + 0x80u;
+    CHECK(env.tm(0x19CFF145u, {rec, kName, 0x200u, 1u, 0u}) == 0u);
+    env.c = env.spawn(36);
+    env.tm(0xCEADEB47u, {1000000u});                            // A delays -> C
+    CHECK(env.current() == env.c);
+    env.kl(0xBEA46419u, {rec, 3u, 0u});
+    CHECK(env.k.threads().get_thread(env.c)->status == InternalThreadState::Waiting);
+    env.tm(0xCEADEB47u, {2000000u});                            // B delays -> A
+    CHECK(env.current() == env.a);
+    CHECK(env.kl(0x15B6446Bu, {rec, 1u}) == 0u);
+    CHECK(m.load32(rec) == 3u && m.load32(rec + 4u) == static_cast<std::uint32_t>(env.c));
+}
+
+// events/create/create.expected: THPRI (0x100) is illegal, WAITMULTIPLE is not.
+void event_flag_attributes() {
+    Env env;
+    for (const auto attr : {0x100u, 0x122u, 0x300u, 0x900u, 0x1200u})
+        CHECK(env.tm(0x55C20A00u, {kName, attr, 0u, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_ATTR));
+    for (const auto attr : {0u, 0x10u, 0x200u, 0x222u})
+        CHECK(static_cast<std::int32_t>(env.tm(0x55C20A00u, {kName, attr, 0u, 0u})) > 0);
+}
+
+// callbacks/delete.expected "Associated with a deleted thread": the callbacks
+// of a deleted thread are gone.
+void callbacks_deleted_with_their_thread() {
+    Env env;
+    env.b = env.spawn(40);
+    env.tm(0xCEADEB47u, {1000u});                    // A delays -> B
+    CHECK(env.current() == env.b);
+    const auto cb = env.tm(0xE81CAF8Fu, {kName, 0x08820000u, 0u});
+    env.tm(0xAA73C935u, {0u});                       // B exits
+    CHECK(env.current() == env.a);
+    CHECK(env.k.threads().get_callback(static_cast<std::int32_t>(cb)) != nullptr);
+    CHECK(env.tm(0x9FA03CD3u, {static_cast<std::uint32_t>(env.b)}) == 0u);
+    CHECK(env.tm(0xEDBA5844u, {cb}) == e(SCE_KERNEL_ERROR_UNKNOWN_CBID));
+    CHECK(env.tm(0xC11BA8C4u, {cb, 0u}) == e(SCE_KERNEL_ERROR_UNKNOWN_CBID));
+}
+
+// Puts A in the CB wait `lib::nid(args)` and lets B notify A's callback.
+// Returns with A inside the callback.
+void enter_callback_during_wait(Env &env, const char *lib, std::uint32_t nid, std::initializer_list<std::uint32_t> args) {
+    const auto cb = env.tm(0xE81CAF8Fu, {kName, 0x08820000u, 0u});
+    env.call(lib, nid, args);
+    CHECK(env.current() == env.b);
+    env.tm(0xC11BA8C4u, {cb, 7u});
+    CHECK(env.current() == env.a && env.rt.cpu().pc == 0x08820000u);
+}
+
+void return_from_callback(Env &env) {
+    env.rt.cpu().gpr[2] = 0u;
+    env.k.threads().callback_returned(env.rt, env.rt.cpu());
+}
+
+// The awaited thread ends while the waiter runs a callback: the wait is over
+// when the callback returns.
+void thread_end_during_callback() {
+    Env env;
+    env.b = env.spawn(40);
+    const auto b = static_cast<std::uint32_t>(env.b);
+    enter_callback_during_wait(env, "ThreadManForUser", 0x840E8133u, {b, 0u}); // WaitThreadEndCB
+    env.tm(0x71BC9871u, {b, 20u});                   // the callback raises B above A
+    CHECK(env.current() == env.b);
+    env.tm(0xAA73C935u, {0x77u});                    // B exits
+    CHECK(env.current() == env.a);
+    return_from_callback(env);
+    CHECK(!env.rt.stopped());
+    CHECK(env.current() == env.a && env.rt.cpu().pc == kRet && env.rt.cpu().gpr[2] == 0x77u);
+}
+
+// Same for sceKernelSleepThreadCB and a wakeup that arrives in the callback.
+void wakeup_during_callback() {
+    Env env;
+    env.b = env.spawn(40);
+    const auto b = static_cast<std::uint32_t>(env.b);
+    enter_callback_during_wait(env, "ThreadManForUser", 0x82826F70u, {}); // SleepThreadCB
+    env.tm(0x71BC9871u, {b, 20u});
+    CHECK(env.current() == env.b);
+    CHECK(env.tm(0xD59EAD2Fu, {static_cast<std::uint32_t>(env.a)}) == 0u);
+    env.tm(0xCEADEB47u, {1000u});                    // B delays -> A, still in the callback
+    CHECK(env.current() == env.a && env.rt.cpu().pc == kRet); // the callback's own syscall returned
+    return_from_callback(env);
+    CHECK(env.current() == env.a && env.rt.cpu().pc == kRet && env.rt.cpu().gpr[2] == 0u);
+    CHECK(env.k.threads().get_thread(env.a)->wakeup_count == 0);
+}
+
+// A vblank that passes while the waiter runs a callback ends the wait with 0,
+// like one that passes while it sleeps; it is not a timeout.
+void vblank_during_callback() {
+    Env env;
+    env.b = env.spawn(40);
+    enter_callback_during_wait(env, "sceDisplay", 0x46F186C3u, {}); // WaitVblankStartCB
+    const auto vblank = env.k.threads().vblank_count();
+    while (env.k.threads().vblank_count() == vblank) env.tm(0x369ED59Du, {}); // GetSystemTimeLow
+    CHECK(env.current() == env.a);
+    return_from_callback(env);
+    CHECK(env.current() == env.a && env.rt.cpu().pc == kRet && env.rt.cpu().gpr[2] == 0u);
+}
+
+// A thread that exits from a callback leaves the queue it was waiting in:
+// the object must go to the next live waiter.
+void exit_inside_callback_leaves_wait_queue() {
+    Env env;
+    const auto sema = env.tm(0xD6DA4BA1u, {kName, 0u, 0u, 1u, 0u});
+    env.b = env.spawn(40);
+    enter_callback_during_wait(env, "ThreadManForUser", 0x6D212BACu, {sema, 1u, 0u}); // WaitSemaCB
+    env.tm(0xAA73C935u, {0u});                       // A exits inside the callback
+    CHECK(env.current() == env.b);
+    CHECK(env.k.threads().get_sema(static_cast<std::int32_t>(sema))->waiters.empty());
+    env.tm(0x3F53E640u, {sema, 1u});
+    CHECK(env.k.threads().get_sema(static_cast<std::int32_t>(sema))->count == 1);
+}
+
+// threads/lwmutex/lock.c starts the same thread again after it has ended.
+void finished_thread_starts_again() {
+    Env env;
+    env.b = env.spawn(40);
+    const auto b = static_cast<std::uint32_t>(env.b);
+    env.tm(0x278C0DF5u, {b, 0u});
+    env.k.threads().note_guest_execution(env.b, 0x08810000u); // B's entry ran
+    env.tm(0xAA73C935u, {5u});
+    CHECK(env.current() == env.a && env.rt.cpu().gpr[2] == 5u);
+    CHECK(env.tm(0xF475845Du, {b, 0u, 0u}) == 0u);
+    CHECK(env.tm(0xF475845Du, {b, 0u, 0u}) == e(SCE_KERNEL_ERROR_NOT_DORMANT));
+    env.tm(0x278C0DF5u, {b, 0u});
+    CHECK(env.current() == env.b && env.rt.cpu().pc == 0x08810000u);
+    CHECK(env.k.threads().verified_thread_entry(env.rt.cpu(), env.b).has_value());
+    // threads/change.expected, restarted priorities (caller 0x20, initial 40).
+    env.tm(0x71BC9871u, {0u, 60u});
+    env.tm(0xAA73C935u, {6u});
+    CHECK(env.current() == env.a && env.rt.cpu().gpr[2] == 6u);
+    const auto *t = env.k.threads().get_thread(env.b);
+    CHECK(env.tm(0xF475845Du, {b, 0u, 0u}) == 0u && t->current_priority == 60);
+    CHECK(env.tm(0x71BC9871u, {b, 10u}) == 0u || env.current() == env.b);
+    CHECK(env.current() == env.b && t->current_priority == 10);
+    env.tm(0xAA73C935u, {0u});
+    CHECK(env.current() == env.a);
+    CHECK(env.tm(0xF475845Du, {b, 0u, 0u}) == 0u && t->current_priority == 40 && env.current() == env.a);
+}
 } // namespace
 
 namespace { void audio_contracts(); }
@@ -421,6 +597,15 @@ int main() {
     audio_blocking();
     retry_survives_preemption();
     new_thread_vfpu_prefixes();
+    huge_stack_sizes();
+    lw_mutex_rejects_bad_count_when_contended();
+    event_flag_attributes();
+    callbacks_deleted_with_their_thread();
+    thread_end_during_callback();
+    wakeup_during_callback();
+    vblank_during_callback();
+    exit_inside_callback_leaves_wait_queue();
+    finished_thread_starts_again();
     audio_contracts();
     std::cout << "threadman sync failures=" << failures << "\n";
     return failures == 0 ? 0 : 1;
@@ -456,6 +641,8 @@ void audio_contracts() {
     CHECK(a(0x6FC46853u, {ch}) == 0x80260008u);
     // Output2 (SRC channel)
     CHECK(a(0x01562BA3u, {16u}) == 0x80000104u);
+    for (const auto count : {0u, 4112u, 0x80000400u, 0xFFFFFFFFu}) // also where count * channels wraps
+        CHECK(a(0x01562BA3u, {count}) == 0x80000104u);
     CHECK(a(0x01562BA3u, {1024u}) == 0u);
     CHECK(a(0x01562BA3u, {1024u}) == 0x80268002u);
     CHECK(a(0x2D53F36Eu, {0x100000u, kScratch}) == 0x8026000Bu);

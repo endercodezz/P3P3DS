@@ -93,6 +93,7 @@ After implementing, rerun the game with the `p3p-run-triage` skill and confirm t
   - Delay units are microseconds on the deterministic virtual clock (`ThreadManager::now()`), never the host clock.
 - **Event Flags (`sceKernelCreateEventFlag`, `sceKernelWaitEventFlag`, `sceKernelSetEventFlag`):**
   - Verify wait modes: `PSP_EVENT_WAITAND` (0x00), `PSP_EVENT_WAITOR` (0x01), clear on exit (`PSP_EVENT_WAITCLEAR` 0x20).
+  - `outBits` on timeout: unchanged for a zero timeout, the current bits when a queued wait expires (`pspautotests events/wait`). Attribute 0x100 is illegal (`events/create`).
 - **File I/O (`sceIoOpen`, `sceIoRead`, `sceIoClose`):**
   - Route through the P3P3DS Virtual File System (VFS).
   - Return distinct integer file descriptors (UIDs), tracking open offsets and file sizes.

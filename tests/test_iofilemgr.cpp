@@ -119,6 +119,9 @@ int main() {
     CHECK(env.call(0x27EB27B8u, {fd, 0u, 0xFFFFFFF0u, 0xFFFFFFFFu, 2u}) == 3984u && env.rt.cpu().gpr[3] == 0u);
     CHECK(env.call(0x6A638D83u, {fd, kBuf, 64u}) == 16u);              // short read at EOF
     CHECK(env.call(0x27EB27B8u, {fd, 0u, 0u, 0u, 3u}) == SCE_ERROR_KERNEL_INVALID_ARGUMENT_IO);
+    // An offset past the 64-bit range is an error, not a wrapped position.
+    CHECK(env.call(0x27EB27B8u, {fd, 0u, 0xFFFFFFFFu, 0x7FFFFFFFu, 1u}) == SCE_ERROR_ERRNO_INVALID_ARGUMENT);
+    CHECK(env.call(0x27EB27B8u, {fd, 0u, 0u, 0u, 1u}) == 4000u);
     CHECK(env.call(0x810C4BC3u, {fd}) == 0u);
     CHECK(env.call(0x810C4BC3u, {fd}) == SCE_ERROR_KERNEL_BAD_FILE_DESCRIPTOR);
 

@@ -2,6 +2,19 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## ThreadMan: request validation, and wake-ups that arrive during a callback (#91, 2026-12-07)
+
+From a code review; each defect was reproduced on `ce587d4` first. `test_threadman_sync` has 9 new cases: 25 failed checks before the fixes, 0 after.
+
+- [VERIFIED] A stack size of `0xFFFFFF01` or more wrapped to 0 when rounded up: the thread got an empty stack and 256 bytes of other memory were overwritten. Now `0x80020190`, as in `threads/threads/create.expected`.
+- [VERIFIED] A count above 1 on a held non-recursive lwmutex entered the wait queue, and the unlock handed the mutex over with it. `lock_lw_mutex` now refuses it before queueing. [INFERRED] the code `0x800201BD`: PPSSPP returns it, uOFW has no body for `_sceKernelLockLwMutex` and pspautotests has no such case. Try-lock still reports "locked" first, as in uOFW `TryLockLwMutex_600`.
+- [VERIFIED] Event flags refuse attribute `0x100`. The program `events/create/create.prx` went from 21 to 6 mismatches out of 30; the rest come after the diagnostic budget runs out.
+- [VERIFIED] A thread end or `sceKernelWakeupThread` that arrived while the waiter ran a callback was lost, and a vblank returned a timeout. A thread that exited inside a callback stayed in the wait queue. [UNVERIFIED] that P3P ever hit one of these.
+- [VERIFIED] A deleted thread takes its callbacks with it (`callbacks/delete.expected`). A finished thread can be started again; its priority is reset only when better than the caller's (`threads/threads/change.expected`).
+- `src_reserve` and `do_seek` had signed overflows for huge guest values. The Release build gave the right results before too, so their tests never failed.
+- [VERIFIED] CTest 32/32. Title (20M dispatches), `new_game.txt` to vblank 9000 and the first battle to vblank 32165: events, WAV and 54 battle frames identical to `ce587d4`. Events SHA-256 `1a5f566002148933...`, `0364bf64f29b9434...`, `f3f3168b80a91d9d...`.
+- Event-flag docs: the code and the 2026-11-05 section agree with the hardware transcript; the 2026-10-08 review, README and `NEXT_STEPS.md` still listed fixed issues as open and were corrected.
+
 ## Mutexes are released when their owner exits; lwmutexes are not (#8, 2026-11-06)
 
 - [VERIFIED] PSP behaviour, `references/pspautotests/tests/threads`: `mutex/lock.expected` has "Woke up after other thread exited", `lwmutex/lock.expected` has "Did not wake on thread exit: OK". A mutex is freed by the kernel; an lwmutex stays locked, its state is in the guest's workarea.
@@ -285,7 +298,7 @@ The first two defects of the code review below.
 
 ## Code review: open defects and hypotheses (2026-10-08)
 
-Read-only review of HEAD `fa45224`; nothing in the runtime changed. Repro programs and notes are local (`.tmp/review_{codegen,hle,3ds,tests}/`, not committed). None of these is fixed yet; README "Known issues" lists the user-visible ones.
+Read-only review of HEAD `fa45224`; nothing in the runtime changed. Repro programs and notes are local (`.tmp/review_{codegen,hle,3ds,tests}/`, not committed). Entries marked fixed were corrected later; the others are open, and README "Known issues" lists the user-visible ones.
 
 Correctness (ranked by likely impact):
 - **Fixed** (section above). [VERIFIED] New PSP threads start with VFPU prefixes 0 instead of `0xE4`: `core/src/hle/threadman.cpp` `start_thread` assigns `AllegrexContext{}`, whose `vfpu_ctrl` is zero (`allegrex_context.hpp`). Prefix 0 makes every lane read X, so the first prefixed VFPU operation of each thread reads a broadcast X (host demo: C000.q reads `1 1 1 1` instead of `1 2 3 4`). The value on hardware is [INFERRED] from PPSSPP (`sceKernelThread.cpp`, thread context reset: S/T prefix `0xE4`, CC `0x3F`, fcr31 `0xE00`). `test_interpreter_diff` sets `0xE4` by hand and cannot see it. [UNVERIFIED] which P3P threads are affected.
@@ -293,11 +306,11 @@ Correctness (ranked by likely impact):
 - [INFERRED] Back-face culling: since `72bd103` through mode and transform mode use opposite rules (`software_renderer.cpp`, `gpu_renderer.cpp`); PPSSPP uses one screen-space rule from the CULL bit in both modes (`GPU/GLES/StateMappingGLES.cpp`, `GPU/Software/TransformUnit.cpp`). The split may compensate an unidentified Y flip. Test: count through-mode draws with CULL on in `--draw-log`, then compare frame hashes of the input scripts with one uniform rule.
 - [VERIFIED] SysMem and thread stacks: stacks bump down from `0x09FF0000` with no check against the SysMem heap growing up to `0x09FF0000` (repro: heap block `08ED0000..09FF0000` and a new stack `09FEC000..09FF0000` overlap); stacks are never reclaimed (255 create/delete cycles of 64 KiB stacks fail with `0x80020190`); `sceKernelStartModule` leaks a 256 KiB stack; `free_partition_memory` never reuses space; `Addr` allocations do not check overlap; `High` is allocated low. [UNVERIFIED] P3P's own peak and alloc/free pattern.
 - [VERIFIED] Mutexes are not released when the owning thread exits (repro: deadlock); fixed in #8. [WRONG] for lwmutexes: on the PSP they stay locked.
-- [VERIFIED] Event flag `outBits`: not written on a real timeout and written on a zero timeout; hardware does the opposite (`pspautotests/tests/threads/events/wait/wait.expected`).
-- [VERIFIED] `sceIoOpenAsync` returns open errors synchronously; uOFW reports them through the async result (`iofilemgr.c`, `open_iob`).
+- **Fixed** in #9 ("Event-flag timeouts" above). [VERIFIED] Event flag `outBits`: not written on a real timeout and written on a zero timeout; hardware does the opposite (`pspautotests/tests/threads/events/wait/wait.expected`).
+- **Fixed** in #10. [VERIFIED] `sceIoOpenAsync` returns open errors synchronously; uOFW reports them through the async result (`iofilemgr.c`, `open_iob`).
 - [VERIFIED] GE: finish callbacks run inside `sceGeListEnQueue`/`UpdateStallAddr` instead of later; SIGNAL handlers are never called; `EnQueueHead` runs the list at once.
 - [VERIFIED] FPU/VFPU: `vsin`/`vcos`/`vrot` use the host `sinf`/`cosf` (`vcos(1.0)` = -4.37e-8 instead of 0); `sqrt.s`/`div.s` NaN sign follows the host; the 3DS runs with flush-to-zero and default NaN (libctru `syscalls.c`), the PC does not, so PC runs are not a bit-exact reference for denormals and NaN; `divu` by zero gives LO `0xFFFFFFFF` where hardware gives `0x0000FFFF` for dividends up to `0xFFFF` (the 4 `cpu_div` lines in the autotest baseline); `madd`/`msub` accumulate in signed 64-bit (undefined on overflow; GCC wraps in practice); `round.w.s` rounds half away from zero (P3P has none); `vdot` zero sign differs between interpreter and AOT.
-- [VERIFIED] `sceUtilitySavedata` builds host paths from guest strings without checks (`..`, `/`, empty names); delete modes call `remove_all`, and an empty game+save name would remove every save.
+- **Fixed** in #13. [VERIFIED] `sceUtilitySavedata` builds host paths from guest strings without checks (`..`, `/`, empty names); delete modes call `remove_all`, and an empty game+save name would remove every save.
 
 Speed and memory (3DS):
 - [VERIFIED] Only Core 0 is used; GE work runs synchronously on the main thread. Core 2 needs exheader flag `0x2000` (see `3DS_PLATFORM.md` section 3; the old claim about `APT_SetAppCpuTimeLimit` is [WRONG]).

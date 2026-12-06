@@ -340,6 +340,8 @@ private:
     void dispatch_next(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx);
     void load_thread(ThreadControlBlock &t, psprecomp::AllegrexContext &ctx, std::int32_t from_uid);
     void expire_deadlines(psprecomp::Runtime &rt);
+    // Ends a wait whose deadline passed, with the result of its wait type.
+    void expire_wait(psprecomp::Runtime &rt, ThreadControlBlock &t);
     void remove_from_object(ThreadControlBlock &t);
     void finish_wait(psprecomp::Runtime &rt, ThreadControlBlock &t, std::int32_t result, bool set_result = true);
     void insert_waiter(std::vector<std::int32_t> &waiters, std::int32_t uid, bool priority_order);
