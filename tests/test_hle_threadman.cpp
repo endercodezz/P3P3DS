@@ -58,7 +58,8 @@ int main() {
     // 2. Thread creation, stack layout, and validation
     {
         psprecomp::GuestMemory memory(32u * 1024u * 1024u);
-        p3p3ds::hle::ThreadManager tm;
+        p3p3ds::hle::SysMemManager sysmem;
+        p3p3ds::hle::ThreadManager tm(sysmem);
 
         const std::int32_t uid1 = tm.create_thread("thread_one", 0x08804000u, 0x20, 0x10000u, 0x80000000u, 0u, memory);
         TEST_CHECK(uid1 > 0);
@@ -106,7 +107,8 @@ int main() {
     // 3. Test A: Equal priority thread start (no immediate preemption)
     {
         psprecomp::GuestMemory memory(32u * 1024u * 1024u);
-        p3p3ds::hle::ThreadManager tm;
+        p3p3ds::hle::SysMemManager sysmem;
+        p3p3ds::hle::ThreadManager tm(sysmem);
 
         const std::int32_t root_uid = tm.init_root_thread("root", 0x08804108u, 0x09FFFF00u, 0x08C42A50u);
         const std::int32_t child_uid = tm.create_thread("user_main", 0x0880421Cu, 0x20, 0x40000u, 0x80000000u, 0u, memory);
@@ -137,7 +139,8 @@ int main() {
     // 4. Test B: Higher priority child thread start (preemption)
     {
         psprecomp::GuestMemory memory(32u * 1024u * 1024u);
-        p3p3ds::hle::ThreadManager tm;
+        p3p3ds::hle::SysMemManager sysmem;
+        p3p3ds::hle::ThreadManager tm(sysmem);
 
         const std::int32_t root_uid = tm.init_root_thread("root", 0x08804108u, 0x09FFFF00u, 0x08C42A50u);
         // Child priority 0x10 is higher priority than root 0x20
@@ -170,7 +173,8 @@ int main() {
     // 5. Test C: Repeated start on non-dormant thread returns 0x800201A4
     {
         psprecomp::GuestMemory memory(32u * 1024u * 1024u);
-        p3p3ds::hle::ThreadManager tm;
+        p3p3ds::hle::SysMemManager sysmem;
+        p3p3ds::hle::ThreadManager tm(sysmem);
 
         tm.init_root_thread("root", 0x08804108u, 0x09FFFF00u, 0x08C42A50u);
         const std::int32_t child_uid = tm.create_thread("user_main", 0x0880421Cu, 0x20, 0x40000u, 0x80000000u, 0u, memory);
@@ -190,7 +194,8 @@ int main() {
     // 6. Test D & E: Thread arguments copying and stack underflow protection
     {
         psprecomp::GuestMemory memory(32u * 1024u * 1024u);
-        p3p3ds::hle::ThreadManager tm;
+        p3p3ds::hle::SysMemManager sysmem;
+        p3p3ds::hle::ThreadManager tm(sysmem);
 
         tm.init_root_thread("root", 0x08804108u, 0x09FFFF00u, 0x08C42A50u);
         const std::int32_t child_uid = tm.create_thread("args_child", 0x0880421Cu, 0x20, 0x1000u, 0x80000000u, 0u, memory);

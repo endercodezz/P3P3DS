@@ -498,6 +498,16 @@ void Runtime::register_function(std::uint32_t address, RecompiledFunction functi
     }
 }
 
+// P3P3DS: see runtime.hpp.
+void Runtime::unregister_function(std::uint32_t address) {
+    functions_.erase(address);
+    const std::uint32_t delta = memory_.canonical(address) - direct_base_;
+    const std::size_t index = static_cast<std::size_t>(delta) / 4u;
+    if ((delta & 3u) != 0u || index >= direct_functions_.size()) return;
+    direct_functions_[index] = nullptr;
+    direct_chainable_[index] = nullptr;
+}
+
 Runtime::RecompiledFunction Runtime::lookup_function(std::uint32_t address) const noexcept {
     const std::uint32_t c = memory_.canonical(address);
     const std::uint32_t delta = c - direct_base_;

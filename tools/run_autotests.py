@@ -5,7 +5,7 @@ Usage:
   python tools/run_autotests.py [--exe build/p3p_autotest.exe] [--jobs N] [--update] [glob ...]
 
 Globs are relative to references/pspautotests/tests (default: CPU, systemparam,
-and the event flag wait test). The baseline tests/autotest_baseline.txt records,
+SysMem partitions and the event flag wait test). The baseline tests/autotest_baseline.txt records,
 per program, the number of output lines that differ from the hardware
 `.expected` file and how the run stopped. --check (default) fails when any
 program gets worse (more mismatching lines, or a previously clean exit now
@@ -62,7 +62,7 @@ def main():
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "p3p_autotest.exe" if os.name == "nt" else "p3p_autotest"))
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--update", action="store_true")
-    ap.add_argument("patterns", nargs="*", default=["cpu/*/*.prx", EVENT_FLAG_WAIT, "utility/systemparam/*.prx"])
+    ap.add_argument("patterns", nargs="*", default=["cpu/*/*.prx", "sysmem/partition.prx", EVENT_FLAG_WAIT, "utility/systemparam/*.prx"])
     args = ap.parse_args()
     prxs = sorted({p for pat in args.patterns for p in glob.glob(os.path.join(TESTS, pat))})
     if not prxs:
