@@ -47,16 +47,16 @@ std::uint32_t u(std::int32_t value) { return static_cast<std::uint32_t>(value); 
 
 } // namespace
 
-ThreadManager::ThreadManager() {
+ThreadManager::ThreadManager(SysMemManager &sysmem) : sysmem_(sysmem) {
     reset();
 }
 
 void ThreadManager::reset() {
     next_uid_ = 1;
     current_thread_id_ = 0;
-    next_stack_top_ = 0x09FF0000u;
     now_us_ = 0;
     idle_advances_ = 0;
+    for (const auto &[uid, t] : threads_) sysmem_.release(t.stack_address);
     threads_.clear();
     callbacks_.clear();
     semas_.clear();
@@ -107,14 +107,12 @@ std::int32_t ThreadManager::create_thread(std::string_view name, std::uint32_t e
     if (init_priority < 8 || init_priority > 119) return SCE_KERNEL_ERROR_ILLEGAL_PRIORITY;
     if (stack_size < 512u) return SCE_KERNEL_ERROR_ILLEGAL_STACK_SIZE;
 
-    const std::uint32_t aligned_stack_size = (stack_size + 0xFFu) & ~0xFFu;
-    if (aligned_stack_size < stack_size) return SCE_KERNEL_ERROR_NO_MEMORY; // rounding up wrapped
-    const std::uint32_t stack_top = next_stack_top_;
-    if (stack_top < aligned_stack_size || stack_top - aligned_stack_size < 0x09000000u) {
-        return SCE_KERNEL_ERROR_NO_MEMORY;
-    }
-    const std::uint32_t stack_base = stack_top - aligned_stack_size;
-    next_stack_top_ = stack_base;
+    const auto reserved = sysmem_.reserve((attributes & kThreadAttrLowStack) != 0u ? PspSysMemBlockType::Low
+                                                                                   : PspSysMemBlockType::High, stack_size);
+    if (!reserved) return SCE_KERNEL_ERROR_NO_MEMORY;
+    const std::uint32_t aligned_stack_size = (stack_size + 0xFFu) & ~0xFFu; // cannot wrap: it fitted
+    const std::uint32_t stack_base = *reserved;
+    const std::uint32_t stack_top = stack_base + aligned_stack_size;
 
     // Fill stack with 0xFF unless PSP_THREAD_ATTR_NO_FILLSTACK is set
     if ((attributes & kThreadAttrNoFillStack) == 0u) {
@@ -772,6 +770,8 @@ std::int32_t ThreadManager::delete_thread(std::int32_t uid) {
     remove_ready(uid);
     // pspautotests callbacks/delete: a thread's callbacks are deleted with it.
     std::erase_if(callbacks_, [uid](const auto &entry) { return entry.second.owner_thread_uid == uid; });
+    if ((t->attributes & kThreadAttrClearStack) != 0u && memory_ != nullptr) memory_->zero(t->stack_address, t->stack_size);
+    sysmem_.release(t->stack_address); // the root thread's stack is not in SysMem: no effect
     threads_.erase(uid);
     return 0;
 }

@@ -3,60 +3,83 @@
 #include "psprecomp/allegrex_context.hpp"
 #include "psprecomp/runtime.hpp"
 
-#include <iostream>
+#include <algorithm>
 
 namespace p3p3ds::hle {
 
 SysMemManager::SysMemManager(std::uint32_t user_base, std::uint32_t user_end)
-    : user_heap_base_(user_base), user_heap_end_(user_end), user_heap_current_(user_base) {}
+    : user_heap_base_(user_base), user_heap_end_(user_end) {}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> SysMemManager::free_ranges() const {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
+    std::uint32_t cursor = user_heap_base_;
+    for (const auto &[start, end] : used_) {
+        if (start > cursor) ranges.emplace_back(cursor, start);
+        cursor = end;
+    }
+    if (user_heap_end_ > cursor) ranges.emplace_back(cursor, user_heap_end_);
+    return ranges;
+}
+
+std::optional<std::uint32_t> SysMemManager::reserve(PspSysMemBlockType type, std::uint32_t size, std::uint32_t argument) {
+    if (size == 0u) return std::nullopt;
+    // 64-bit: guest sizes and addresses may be anything.
+    constexpr std::uint64_t mask = kGranularity - 1u;
+    const std::uint64_t bytes = (std::uint64_t{size} + mask) & ~mask;
+    const auto take = [this](std::uint64_t start, std::uint64_t end) {
+        used_.emplace(static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(end));
+        return static_cast<std::uint32_t>(start);
+    };
+    const auto ranges = free_ranges();
+    if (type == PspSysMemBlockType::Addr) {
+        // Every unit the request touches, inside one free range. [INFERRED] a
+        // request for a whole free range fails: uOFW _allocSysMemory, case 2,
+        // refuses numSegs >= curSeg->size (PPSSPP allows it).
+        const std::uint64_t start = argument & ~mask, end = (std::uint64_t{argument} + size + mask) & ~mask;
+        for (const auto &[lo, hi] : ranges)
+            if (start >= lo && end <= hi && end - start < hi - lo) return take(start, end);
+        return std::nullopt;
+    }
+    const bool aligned = type == PspSysMemBlockType::LowAligned || type == PspSysMemBlockType::HighAligned;
+    const std::uint64_t align = aligned ? std::max(argument, kGranularity) : kGranularity;
+    if (type == PspSysMemBlockType::High || type == PspSysMemBlockType::HighAligned) {
+        for (auto it = ranges.rbegin(); it != ranges.rend(); ++it) {
+            const auto [lo, hi] = *it;
+            if (bytes > hi - lo) continue;
+            const std::uint64_t start = (hi - bytes) & ~(align - 1u);
+            if (start >= lo) return take(start, start + bytes);
+        }
+        return std::nullopt;
+    }
+    for (const auto &[lo, hi] : ranges) {
+        const std::uint64_t start = (lo + align - 1u) & ~(align - 1u);
+        if (start + bytes <= hi) return take(start, start + bytes);
+    }
+    return std::nullopt;
+}
+
+bool SysMemManager::release(std::uint32_t address) { return used_.erase(address) != 0u; }
 
 std::int32_t SysMemManager::alloc_partition_memory(std::uint32_t partition_id, const std::string &name,
                                                    std::uint32_t type, std::uint32_t size,
                                                    std::uint32_t addr_or_align) {
-    if (size == 0u) {
-        return SCE_KERNEL_ERROR_MEMBLOCK_ALLOC_FAILED;
-    }
-    // Partition 2: User Memory; Partition 1: Kernel Memory
-    if (partition_id != 2u && partition_id != 1u) {
-        return SCE_KERNEL_ERROR_ILLEGAL_PARTITION;
-    }
-
-    std::uint32_t align = 256u;
+    // Codes: pspautotests sysmem/partition.expected.
+    if (type > static_cast<std::uint32_t>(PspSysMemBlockType::HighAligned)) return SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCKTYPE;
     const auto block_type = static_cast<PspSysMemBlockType>(type);
-    if (block_type == PspSysMemBlockType::LowAligned || block_type == PspSysMemBlockType::HighAligned) {
-        align = addr_or_align != 0u ? addr_or_align : 256u;
-        // Ensure alignment is power-of-two
-        if ((align & (align - 1u)) != 0u) {
-            align = 4096u;
-        }
+    if ((block_type == PspSysMemBlockType::LowAligned || block_type == PspSysMemBlockType::HighAligned) &&
+        (addr_or_align == 0u || (addr_or_align & (addr_or_align - 1u)) != 0u)) {
+        return SCE_KERNEL_ERROR_ILLEGAL_ALIGNMENT_SIZE;
     }
+    if (partition_id < 1u || partition_id > 6u) return SCE_KERNEL_ERROR_ILLEGAL_ARGUMENT;
+    // 2 and 6 are user memory. 5 (volatile memory) also exists on the PSP but
+    // is not modelled.
+    if (partition_id != 2u && partition_id != 6u) return SCE_KERNEL_ERROR_ILLEGAL_PARTITION;
 
-    std::uint32_t alloc_addr = 0u;
-    if (block_type == PspSysMemBlockType::Addr) {
-        alloc_addr = addr_or_align;
-        if (alloc_addr < user_heap_base_ || alloc_addr + size > user_heap_end_) {
-            return SCE_KERNEL_ERROR_MEMBLOCK_ALLOC_FAILED;
-        }
-    } else {
-        // Low or LowAligned
-        const std::uint32_t aligned = (user_heap_current_ + align - 1u) & ~(align - 1u);
-        if (aligned + size > user_heap_end_ || aligned < user_heap_current_) {
-            return SCE_KERNEL_ERROR_MEMBLOCK_ALLOC_FAILED;
-        }
-        alloc_addr = aligned;
-        user_heap_current_ = aligned + size;
-    }
+    const auto address = reserve(block_type, size, addr_or_align);
+    if (!address) return SCE_KERNEL_ERROR_MEMBLOCK_ALLOC_FAILED;
 
     const std::int32_t uid = next_uid_++;
-    PartitionBlock block;
-    block.uid = uid;
-    block.partition_id = partition_id;
-    block.name = name;
-    block.type = block_type;
-    block.size = size;
-    block.address = alloc_addr;
-
-    blocks_[uid] = std::move(block);
+    blocks_[uid] = PartitionBlock{uid, partition_id, name, block_type, size, *address};
     return uid;
 }
 
@@ -65,6 +88,7 @@ std::int32_t SysMemManager::free_partition_memory(std::int32_t uid) {
     if (it == blocks_.end()) {
         return SCE_KERNEL_ERROR_UNKNOWN_UID;
     }
+    release(it->second.address);
     blocks_.erase(it);
     return 0;
 }
@@ -82,12 +106,16 @@ const PartitionBlock *SysMemManager::find_block(std::int32_t uid) const {
     return it != blocks_.end() ? &it->second : nullptr;
 }
 
-std::uint32_t SysMemManager::total_free_memory(std::uint32_t) const noexcept {
-    return user_heap_current_ <= user_heap_end_ ? (user_heap_end_ - user_heap_current_) : 0u;
+std::uint32_t SysMemManager::total_free_memory() const {
+    std::uint32_t total = 0u;
+    for (const auto &[lo, hi] : free_ranges()) total += hi - lo;
+    return total;
 }
 
-std::uint32_t SysMemManager::max_free_memory(std::uint32_t) const noexcept {
-    return total_free_memory();
+std::uint32_t SysMemManager::max_free_memory() const {
+    std::uint32_t largest = 0u;
+    for (const auto &[lo, hi] : free_ranges()) largest = std::max(largest, hi - lo);
+    return largest;
 }
 
 void sceKernelSetCompiledSdkVersion600_602(KernelState &kernel, std::uint32_t version) noexcept {
@@ -123,7 +151,13 @@ void register_sysmem_user_for_user(psprecomp::Runtime &runtime, KernelState &ker
             const std::uint32_t type = ctx.gpr[6];      // $a2
             const std::uint32_t size = ctx.gpr[7];      // $a3
             const std::uint32_t addr_align = ctx.gpr[8]; // $t0 (5th argument in Allegrex ABI)
-            const std::string name = name_ptr != 0u ? rt.memory().read_c_string(name_ptr, 64u) : "";
+            if (name_ptr == 0u) { ctx.set_gpr(2, static_cast<std::uint32_t>(SCE_KERNEL_ERROR_ERROR)); return; }
+            std::string name; // like UID names elsewhere, 31 characters are kept; longer ones are legal
+            for (std::uint32_t i = 0; i < 31u && rt.memory().contains(name_ptr + i, 1u); ++i) {
+                const auto c = static_cast<char>(rt.memory().load8(name_ptr + i));
+                if (c == 0) break;
+                name.push_back(c);
+            }
             const std::int32_t uid = kernel.sysmem().alloc_partition_memory(partition, name, type, size, addr_align);
             ctx.set_gpr(2, static_cast<std::uint32_t>(uid)); // $v0
         });
@@ -151,8 +185,8 @@ void register_sysmem_user_for_user(psprecomp::Runtime &runtime, KernelState &ker
             ctx.set_gpr(2, 0u); // $v0 = 0
         });
 
-    // SysMemUserForUser::0xF9100EB9 - sceKernelTotalFreeMemSize
-    runtime.register_hle("SysMemUserForUser", 0xF9100EB9u,
+    // SysMemUserForUser::0xF919F628 - sceKernelTotalFreeMemSize
+    runtime.register_hle("SysMemUserForUser", 0xF919F628u,
         [&kernel](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
             ctx.set_gpr(2, kernel.sysmem().total_free_memory());
         });

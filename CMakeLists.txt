@@ -312,6 +312,11 @@ target_link_libraries(test_iofilemgr PRIVATE p3p3ds_core)
 add_test(NAME p3p_iofilemgr COMMAND test_iofilemgr)
 set_tests_properties(p3p_iofilemgr PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_executable(test_guest_memory tests/test_guest_memory.cpp)
+target_link_libraries(test_guest_memory PRIVATE p3p3ds_core)
+add_test(NAME p3p_guest_memory COMMAND test_guest_memory)
+set_tests_properties(p3p_guest_memory PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_executable(test_modulemgr tests/test_modulemgr.cpp)
 target_link_libraries(test_modulemgr PRIVATE p3p3ds_core)
 add_test(NAME p3p_modulemgr COMMAND test_modulemgr)

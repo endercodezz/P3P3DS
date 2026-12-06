@@ -70,10 +70,9 @@ int main(int argc, char **argv) {
     p3p3ds::KernelState kernel;
     // A test program owns the whole user partition ([INFERRED] 0x08800000-
     // 0x0A000000, 24 MiB; the runner's default range starts above P3P's
-    // EBOOT). The top 1 MiB stays for ThreadMan stacks, which are carved
-    // downward from 0x09FF0000 outside SysMem. pspautotests newlib asks for
-    // a 0x1500000-byte heap at startup.
-    kernel.sysmem() = p3p3ds::hle::SysMemManager(0x08800000u, 0x09F00000u);
+    // EBOOT). pspautotests newlib asks for a 0x1500000-byte heap at startup;
+    // thread stacks share the rest.
+    kernel.sysmem() = p3p3ds::hle::SysMemManager(0x08800000u, p3p3ds::hle::SysMemManager::kDefaultUserHeapEnd);
     kernel.io().mount("host0:", std::make_shared<p3p3ds::vfs::HostFileSystem>(prx.parent_path()));
     kernel.io().console_sink = [](std::uint32_t, std::string_view text) { g_output.append(text); };
     kernel.threads().init_root_thread("root", kRootResume, kStackTop, 0u);

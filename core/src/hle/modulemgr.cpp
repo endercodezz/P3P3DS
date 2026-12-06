@@ -36,6 +36,24 @@ void bound_stub(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
     ctx.pc = it->second;
 }
 
+// Returns the module's memory. Its import stubs must go first: other code may
+// be loaded at their addresses. EBOOT stubs bound to its exports stay
+// registered and stop the run as unbound if they are called.
+void unload_module(psprecomp::Runtime &rt, KernelState &kernel, std::int32_t uid) {
+    auto &modules = kernel.modules().modules;
+    const auto it = modules.find(uid);
+    if (it == modules.end()) return;
+    const auto base = it->second.base, end = base + it->second.size;
+    for (auto stub = g_dynamic_imports.lower_bound(base); stub != g_dynamic_imports.end() && stub->first < end;) {
+        rt.unregister_function(stub->first);
+        kernel.threads().remove_import_stub(stub->first);
+        stub = g_dynamic_imports.erase(stub);
+    }
+    std::erase_if(g_bound_stubs, [&](const auto &entry) { return entry.second >= base && entry.second < end; });
+    (void)kernel.sysmem().free_partition_memory(it->second.memory_block);
+    modules.erase(it);
+}
+
 std::string file_name(const std::string &path) {
     const auto slash = path.find_last_of("/:");
     std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
@@ -80,9 +98,12 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         }
 
         const auto image = psprecomp::Elf32Image::from_bytes(bytes, path);
-        std::uint32_t span = 0u;
-        for (const auto &segment : image.segments()) span = std::max(span, segment.vaddr + segment.memory_size);
-        span = (span + 0xFFu) & ~0xFFu;
+        std::uint64_t image_end = 0u;
+        for (const auto &segment : image.segments())
+            image_end = std::max(image_end, std::uint64_t{segment.vaddr} + segment.memory_size);
+        image_end = (image_end + 0xFFu) & ~std::uint64_t{0xFFu};
+        if (image_end > 0xFFFFFFFFu) { ctx.set_gpr(2, static_cast<std::uint32_t>(SCE_KERNEL_ERROR_MEMBLOCK_ALLOC_FAILED)); return; }
+        const auto span = static_cast<std::uint32_t>(image_end);
         const auto block = kernel.sysmem().alloc_partition_memory(2u, path, 0u, span, 0u);
         if (block < 0) { ctx.set_gpr(2, static_cast<std::uint32_t>(block)); return; }
         module.memory_block = block;
@@ -170,22 +191,22 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
             write_status(status);
             rt.event("module_start", {{"uid", static_cast<std::uint32_t>(uid)}, {"status", static_cast<std::uint32_t>(status)}}, module.name);
             if (status == 0) { module.started = true; ctx.set_gpr(2, static_cast<std::uint32_t>(uid)); return; }
-            if (status == 1) {
-                (void)kernel.sysmem().free_partition_memory(module.memory_block);
-                mm.modules.erase(it);
-                ctx.set_gpr(2, 0u);
-                return;
-            }
-            ctx.set_gpr(2, static_cast<std::uint32_t>(status));
+            // uOFW _StartModule: any other status unloads the module.
+            unload_module(rt, kernel, uid);
+            ctx.set_gpr(2, status == 1 ? 0u : static_cast<std::uint32_t>(status));
             return;
         }
         // SCE_KERNEL_MODULE_INIT_PRIORITY 0x20; [INFERRED] 256 KiB user stack.
         const auto thid = tm.create_thread("SceModmgrStart", module.module_start, 0x20, 0x40000u, 0x80000000u, 0u, rt.memory());
         if (thid < 0) { ctx.set_gpr(2, static_cast<std::uint32_t>(thid)); return; }
-        module.start_thread = thid;
         auto caller = ctx;
         const auto started = tm.start_thread(thid, ctx.gpr[5], ctx.gpr[6], rt.memory(), caller, false, module.gp);
-        if (started < 0) { ctx.set_gpr(2, static_cast<std::uint32_t>(started)); return; }
+        if (started < 0) {
+            (void)tm.delete_thread(thid);
+            ctx.set_gpr(2, static_cast<std::uint32_t>(started));
+            return;
+        }
+        module.start_thread = thid;
         WaitInfo wait{WaitType::ThreadEnd, thid};
         wait.retry = true;
         tm.block_current(rt, ctx, wait);

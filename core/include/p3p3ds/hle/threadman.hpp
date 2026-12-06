@@ -22,6 +22,8 @@ class KernelState;
 
 namespace p3p3ds::hle {
 
+class SysMemManager;
+
 // Kernel error codes: references/uofw/include/common/errors.h.
 constexpr std::int32_t kernel_error(std::uint32_t code) noexcept { return static_cast<std::int32_t>(code); }
 constexpr std::int32_t SCE_KERNEL_ERROR_ERROR                  = kernel_error(0x80020001u);
@@ -191,13 +193,19 @@ public:
     static constexpr std::uint32_t kCallbackReturnSentinel = 0x00000024u;
     static constexpr std::uint32_t kGuestCallReturnSentinel = 0x0000002Cu;
     static constexpr std::uint32_t kThreadAttrNoFillStack = 0x00100000u;
+    static constexpr std::uint32_t kThreadAttrClearStack = 0x00200000u; // zero the stack on delete
+    static constexpr std::uint32_t kThreadAttrLowStack = 0x00400000u;
     // [INFERRED] Fixed virtual cost of one HLE call so guest polling loops on
     // sceKernelGetSystemTime* terminate deterministically.
     static constexpr std::uint64_t kSyscallCostUs = 1u;
     // 59.94 Hz vblank period in microseconds (sceDisplayGetFramePerSec).
     static constexpr std::uint64_t kVblankPeriodUs = 16683u;
 
-    ThreadManager();
+    // Thread stacks are reserved in `sysmem` and released by delete_thread. The
+    // root thread's stack lies outside the partition.
+    explicit ThreadManager(SysMemManager &sysmem);
+    ThreadManager(const ThreadManager &) = delete;
+    ThreadManager &operator=(const ThreadManager &) = delete;
 
     void reset();
     std::int32_t create_callback(std::string_view name, std::uint32_t function, std::uint32_t common_argument);
@@ -242,6 +250,7 @@ public:
     // call", whose resume PC is $ra.
     void set_import_stubs(std::set<std::uint32_t> stubs) { import_stubs_ = std::move(stubs); }
     void add_import_stub(std::uint32_t pc) { import_stubs_.insert(pc); }
+    void remove_import_stub(std::uint32_t pc) { import_stubs_.erase(pc); }
 
     // ---- Blocking ----------------------------------------------------------
     // Blocks the current thread inside an HLE handler (resume at $ra with $v0
@@ -356,9 +365,9 @@ private:
     void release_lw_mutex_waiters(psprecomp::Runtime &rt, LwMutexObject &mutex);
     std::int32_t fail_waiters(psprecomp::Runtime &rt, std::vector<std::int32_t> &waiters, std::int32_t result);
 
+    SysMemManager &sysmem_;
     std::int32_t next_uid_{1};
     std::int32_t current_thread_id_{0};
-    std::uint32_t next_stack_top_{0x09FF0000u};
     std::uint64_t now_us_{0};
     // No waiting thread has a deadline before this time, so the per-syscall
     // deadline scan can be skipped. Lowered whenever a thread starts waiting;

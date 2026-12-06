@@ -1,8 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace psprecomp {
 class Runtime;
@@ -28,6 +32,7 @@ constexpr std::int32_t SCE_KERNEL_ERROR_UNKNOWN_UID           = static_cast<std:
 constexpr std::int32_t SCE_KERNEL_ERROR_ILLEGAL_PARTITION     = static_cast<std::int32_t>(0x800200D6u);
 constexpr std::int32_t SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCKTYPE  = static_cast<std::int32_t>(0x800200D8u);
 constexpr std::int32_t SCE_KERNEL_ERROR_MEMBLOCK_ALLOC_FAILED = static_cast<std::int32_t>(0x800200D9u);
+constexpr std::int32_t SCE_KERNEL_ERROR_ILLEGAL_ALIGNMENT_SIZE = static_cast<std::int32_t>(0x800200E4u);
 
 struct PartitionBlock {
     std::int32_t uid{0};
@@ -38,10 +43,15 @@ struct PartitionBlock {
     std::uint32_t address{0};
 };
 
+// Owner of the user partition. SysMem blocks, loaded modules and thread stacks
+// all take their memory here, so they cannot overlap, and what is released can
+// be used again. Placement follows uOFW memory.c (_allocSysMemory): 256-byte
+// units, first fit from the bottom (Low) or from the top (High).
 class SysMemManager {
 public:
+    static constexpr std::uint32_t kGranularity = 256u;
     static constexpr std::uint32_t kDefaultUserHeapBase = 0x08ED0000u;
-    static constexpr std::uint32_t kDefaultUserHeapEnd  = 0x09FF0000u; // Below 64 KiB stack at 0x09FF0000
+    static constexpr std::uint32_t kDefaultUserHeapEnd  = 0x09FF0000u; // Below the root thread's 64 KiB stack
 
     explicit SysMemManager(std::uint32_t user_base = kDefaultUserHeapBase,
                            std::uint32_t user_end = kDefaultUserHeapEnd);
@@ -49,18 +59,28 @@ public:
     std::int32_t alloc_partition_memory(std::uint32_t partition_id, const std::string &name,
                                         std::uint32_t type, std::uint32_t size, std::uint32_t addr_or_align);
     std::int32_t free_partition_memory(std::int32_t uid);
+
+    // Memory without a SysMem UID (thread stacks). `argument` is the address
+    // for Addr and the alignment (a power of two) for the aligned types.
+    // Returns the start of the range, or nullopt when it does not fit.
+    std::optional<std::uint32_t> reserve(PspSysMemBlockType type, std::uint32_t size, std::uint32_t argument = 0u);
+    // Releases the range that starts at `address`; false if there is none.
+    bool release(std::uint32_t address);
+
     std::uint32_t get_block_head_addr(std::int32_t uid) const;
 
     [[nodiscard]] const PartitionBlock *find_block(std::int32_t uid) const;
     [[nodiscard]] std::size_t block_count() const noexcept { return blocks_.size(); }
-    [[nodiscard]] std::uint32_t total_free_memory(std::uint32_t partition_id = 2) const noexcept;
-    [[nodiscard]] std::uint32_t max_free_memory(std::uint32_t partition_id = 2) const noexcept;
-    [[nodiscard]] std::uint32_t user_heap_current() const noexcept { return user_heap_current_; }
+    [[nodiscard]] std::uint32_t total_free_memory() const;
+    [[nodiscard]] std::uint32_t max_free_memory() const;
 
 private:
+    // Free [start, end) ranges in address order.
+    [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint32_t>> free_ranges() const;
+
     std::uint32_t user_heap_base_{kDefaultUserHeapBase};
     std::uint32_t user_heap_end_{kDefaultUserHeapEnd};
-    std::uint32_t user_heap_current_{kDefaultUserHeapBase};
+    std::map<std::uint32_t, std::uint32_t> used_; // start -> end, multiples of kGranularity
     std::int32_t next_uid_{1};
     std::unordered_map<std::int32_t, PartitionBlock> blocks_;
 };

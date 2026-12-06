@@ -155,8 +155,8 @@ private:
     std::uint32_t compiled_sdk_version_{0};
     std::uint32_t compiler_version_{0};
     std::uint32_t system_flags_{0};
-    hle::ThreadManager thread_manager_;
     hle::SysMemManager sysmem_manager_;
+    hle::ThreadManager thread_manager_{sysmem_manager_}; // takes its stacks there
     hle::DisplayManager display_manager_;
     hle::GeManager ge_manager_;
 };
