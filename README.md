@@ -32,11 +32,9 @@ Defects found in the code review of 2026-10-08, not fixed yet (evidence and test
 | Issue | Effect | State |
 |---|---|---|
 | Back-face culling uses opposite rules for 2D and 3D draws (PPSSPP uses one rule) ([#6](https://github.com/endercodezz/P3P3DS/issues/6)) | may hide another orientation bug; risk for scenes not yet seen | suspected |
-| Thread stacks and the PSP heap can overlap; stacks and freed heap memory are never reused ([#7](https://github.com/endercodezz/P3P3DS/issues/7)) | memory corruption or out-of-memory in long sessions | reproduced in a unit test; P3P's own peak not measured |
 | GE finish callbacks run too early, SIGNAL handlers are never called ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) | timing differs from the PSP | confirmed in code |
 | FPU/VFPU edge cases (`vsin`/`vcos`, `divu` by zero, NaN signs) differ from hardware ([#12](https://github.com/endercodezz/P3P3DS/issues/12)) | small numeric differences | confirmed by pspautotests and host demos |
 | Every file read, also from the SD card and mods, is slowed to UMD speed in game time ([#17](https://github.com/endercodezz/P3P3DS/issues/17)) | longer loads; a candidate cause of the dorm frame drops | suspected; test on the PC route planned |
-| Save names from the game are not checked before building SD card paths ([#13](https://github.com/endercodezz/P3P3DS/issues/13)) | a corrupted or modded name could write or delete outside the save folder | confirmed in code |
 
 Reports help: the bottom screen and `sdmc:/p3p3ds/report.txt` show the build, speed and where the time goes.
 
