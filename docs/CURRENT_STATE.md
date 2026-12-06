@@ -2,6 +2,19 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## ThreadMan: request validation, and wake-ups that arrive during a callback (#91, 2026-12-07)
+
+From a code review; each defect was reproduced on `ce587d4` first. `test_threadman_sync` has 9 new cases: 25 failed checks before the fixes, 0 after.
+
+- [VERIFIED] A stack size of `0xFFFFFF01` or more wrapped to 0 when rounded up: the thread got an empty stack and 256 bytes of other memory were overwritten. Now `0x80020190`, as in `threads/threads/create.expected`.
+- [VERIFIED] A count above 1 on a held non-recursive lwmutex entered the wait queue, and the unlock handed the mutex over with it. `lock_lw_mutex` now refuses it before queueing. [INFERRED] the code `0x800201BD`: PPSSPP returns it, uOFW has no body for `_sceKernelLockLwMutex` and pspautotests has no such case. Try-lock still reports "locked" first, as in uOFW `TryLockLwMutex_600`.
+- [VERIFIED] Event flags refuse attribute `0x100`. The program `events/create/create.prx` went from 21 to 6 mismatches out of 30; the rest come after the diagnostic budget runs out.
+- [VERIFIED] A thread end or `sceKernelWakeupThread` that arrived while the waiter ran a callback was lost, and a vblank returned a timeout. A thread that exited inside a callback stayed in the wait queue. [UNVERIFIED] that P3P ever hit one of these.
+- [VERIFIED] A deleted thread takes its callbacks with it (`callbacks/delete.expected`). A finished thread can be started again; its priority is reset only when better than the caller's (`threads/threads/change.expected`).
+- `src_reserve` and `do_seek` had signed overflows for huge guest values. The Release build gave the right results before too, so their tests never failed.
+- [VERIFIED] CTest 32/32. Title (20M dispatches), `new_game.txt` to vblank 9000 and the first battle to vblank 32165: events, WAV and 54 battle frames identical to `ce587d4`. Events SHA-256 `1a5f566002148933...`, `0364bf64f29b9434...`, `f3f3168b80a91d9d...`.
+- Event-flag docs: the code and the 2026-11-05 section agree with the hardware transcript; the 2026-10-08 review, README and `NEXT_STEPS.md` still listed fixed issues as open and were corrected.
+
 ## Mutexes are released when their owner exits; lwmutexes are not (#8, 2026-11-06)
 
 - [VERIFIED] PSP behaviour, `references/pspautotests/tests/threads`: `mutex/lock.expected` has "Woke up after other thread exited", `lwmutex/lock.expected` has "Did not wake on thread exit: OK". A mutex is freed by the kernel; an lwmutex stays locked, its state is in the guest's workarea.
