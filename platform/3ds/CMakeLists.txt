@@ -23,6 +23,7 @@ set(P3P_ELF "${P3P_ROOT}/profiles/p3p/game/eboot.elf" CACHE FILEPATH "Decrypted 
 # Same flags as the P3P3DS Builder (platform/pc/builder/pipeline.cpp): GCSE and
 # scheduling cost 27 % of the compile time for 0.8 % of code (docs/3DS_PLATFORM.md 8.5).
 set(P3P_AOT_OPT "-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2" CACHE STRING "Optimization flags for the generated AOT units")
+set(P3P_AOT_HOT_OPT "-O2" CACHE STRING "Optimization flags for P3P_AOT_HOT_UNITS (profiles/p3p/config/aot_layout.cmake)")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -99,7 +100,12 @@ if(P3P_HAVE_GAME)
     target_include_directories(p3p_aot PRIVATE "${GEN_DIR}")
     target_link_libraries(p3p_aot PUBLIC psprecomp_runtime)
     separate_arguments(_aot_opt NATIVE_COMMAND "${P3P_AOT_OPT}")
-    target_compile_options(p3p_aot PRIVATE ${_aot_opt})
+    separate_arguments(_aot_hot_opt NATIVE_COMMAND "${P3P_AOT_HOT_OPT}")
+    # Per file, not per target: -O2 after -Os would keep the -fno-* flags.
+    set_source_files_properties(${AOT_SOURCES} PROPERTIES COMPILE_OPTIONS "${_aot_opt}")
+    foreach(_unit IN LISTS P3P_AOT_HOT_UNITS)
+        set_source_files_properties("${GEN_DIR}/generated_unit_${_unit}.cpp" PROPERTIES COMPILE_OPTIONS "${_aot_hot_opt}")
+    endforeach()
 endif()
 
 add_library(p3p3ds_core STATIC ${P3P3DS_CORE_SOURCES})

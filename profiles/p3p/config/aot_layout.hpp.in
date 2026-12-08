@@ -6,5 +6,7 @@ namespace p3p3ds::profile {
 inline constexpr unsigned kAotUnitCount = @P3P_AOT_UNIT_COUNT@;
 inline constexpr char kAotLoadBase[] = "@P3P_AOT_LOAD_BASE@";
 inline constexpr char kAotUnitSpan[] = "@P3P_AOT_UNIT_SPAN@";
+// Four-digit unit numbers separated by semicolons.
+inline constexpr char kAotHotUnits[] = "@P3P_AOT_HOT_UNITS@";
 
 } // namespace p3p3ds::profile
