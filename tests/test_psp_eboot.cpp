@@ -23,6 +23,7 @@ int main(int argc, char **argv) {
     const auto pt = aes128_cbc_decrypt(key, ct, 16);
     const std::uint8_t expect[16] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
     check(std::memcmp(pt.data(), expect, 16) == 0, "aes128 FIPS-197 C.1");
+    check(std::memcmp(aes128_cbc_encrypt(key, expect, 16).data(), ct, 16) == 0, "aes128 FIPS-197 C.1, encryption");
 
     if (argc > 1) {
         p3p3ds::vfs::IsoFileSystem iso(argv[1]);

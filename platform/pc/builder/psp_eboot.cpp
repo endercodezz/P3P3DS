@@ -17,7 +17,7 @@ constexpr std::uint8_t kTagKey[16] = {0xEB, 0xFF, 0x40, 0xD8, 0xB4, 0x1A, 0xE1, 
 constexpr std::uint8_t kHeaderKey[16] = {0x11, 0x5A, 0x5D, 0x20, 0xD5, 0x3A, 0x8D, 0xD3, 0x9C, 0xC5, 0xAF, 0x41, 0x0F, 0x0F, 0x18, 0x6F};
 constexpr std::uint8_t kPayloadWrappingKey[16] = {0x98, 0xC9, 0x40, 0x97, 0x5C, 0x1D, 0x10, 0xE8, 0x7F, 0xE6, 0x0E, 0xA3, 0xFD, 0x03, 0xA8, 0xBA};
 
-// ---- AES-128 (FIPS-197), decryption only -----------------------------------------
+// ---- AES-128 (FIPS-197) -----------------------------------------------------------
 constexpr std::uint8_t kSbox[256] = {
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
     0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
@@ -82,6 +82,21 @@ struct Aes128 {
         inv_shift_sub();
         for (int j = 0; j < 16; ++j) out[j] = static_cast<std::uint8_t>(s[j] ^ rk[j]);
     }
+    void encrypt_block(const std::uint8_t in[16], std::uint8_t out[16]) const {
+        std::uint8_t s[16];
+        for (int j = 0; j < 16; ++j) s[j] = static_cast<std::uint8_t>(in[j] ^ rk[j]);
+        for (int round = 1; round <= 10; ++round) {
+            std::uint8_t t[16]; // SubBytes and ShiftRows
+            for (int j = 0; j < 16; ++j) t[j] = kSbox[s[(j * 5) % 16]];
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < 4; ++r) {
+                    const std::uint8_t a = t[c * 4 + r], b = t[c * 4 + (r + 1) % 4];
+                    const std::uint8_t mixed = static_cast<std::uint8_t>(a ^ t[c * 4] ^ t[c * 4 + 1] ^ t[c * 4 + 2] ^ t[c * 4 + 3] ^ xtime(a ^ b));
+                    s[c * 4 + r] = static_cast<std::uint8_t>((round < 10 ? mixed : a) ^ rk[round * 16 + c * 4 + r]);
+                }
+        }
+        std::memcpy(out, s, 16);
+    }
 };
 
 std::uint32_t le32(const std::uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<std::uint32_t>(p[3]) << 24); }
@@ -128,6 +143,18 @@ std::vector<std::uint8_t> aes128_cbc_decrypt(const std::uint8_t key[16], const s
         aes.decrypt_block(data + i, block);
         for (int j = 0; j < 16; ++j) out[i + j] = static_cast<std::uint8_t>(block[j] ^ prev[j]);
         std::memcpy(prev, data + i, 16);
+    }
+    return out;
+}
+
+std::vector<std::uint8_t> aes128_cbc_encrypt(const std::uint8_t key[16], const std::uint8_t *data, std::size_t size) {
+    const Aes128 aes(key);
+    std::vector<std::uint8_t> out(size);
+    std::uint8_t block[16] = {};
+    for (std::size_t i = 0; i + 16 <= size; i += 16) {
+        for (int j = 0; j < 16; ++j) block[j] ^= data[i + j];
+        aes.encrypt_block(block, block);
+        std::memcpy(&out[i], block, 16);
     }
     return out;
 }

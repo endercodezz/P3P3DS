@@ -4,7 +4,10 @@
 // `P3P3DS-Builder.exe --cli --iso <iso> [--devkitpro <dir>] [--out <file>]
 // [--jobs <n>] [--work <dir>]` runs the same build in a console.
 // Linux and other POSIX hosts: console only, same options (`--cli` optional).
+// `--import-save <save folder> --sd <SD card> [--replace]` brings a PSP or
+// PPSSPP save to P3P3DS instead of building; the window has a tab for it.
 #include "pipeline.hpp"
+#include "save_import.hpp"
 #include "update_check.hpp"
 
 #ifdef _WIN32
@@ -63,31 +66,52 @@ int run_console(const Settings &s) {
     return 0;
 }
 
+int run_import(const fs::path &source, const fs::path &sd, bool replace) {
+    if (source.empty() || sd.empty()) {
+        std::printf("usage: --import-save <save folder> --sd <SD card> [--replace]\n");
+        return 2;
+    }
+    try {
+        const auto save = import_save(source, sd, replace);
+        std::printf("Imported %s: %s\n%s\n", save.slot.c_str(), save.title.c_str(), save.detail.c_str());
+        if (save.replaced) std::printf("The old save of this slot is in %s.old.\n", save.slot.c_str());
+    } catch (const SlotOccupied &e) {
+        std::printf("FAILED: %s Add --replace to replace it; the old save is kept in a folder ending in .old.\n", e.what());
+        return 1;
+    } catch (const std::exception &e) {
+        std::printf("FAILED: %s\n", e.what());
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace
 
 #ifdef _WIN32
 namespace {
 
-constexpr int kWidth = 620, kHeight = 470, kHeader = 64;
+constexpr int kWidth = 620, kHeight = 500, kHeader = 64, kTop = kHeader + 30; // kTop: below the tabs
 constexpr UINT WM_BUILD_PROGRESS = WM_APP + 1, WM_BUILD_LOG = WM_APP + 2, WM_BUILD_DONE = WM_APP + 3, WM_UPDATE_FOUND = WM_APP + 4;
 constexpr UINT_PTR kFactTimer = 1;
 enum Id : int {
     IdBack = 100, IdNext, IdCancel,
     IdIso, IdIsoBrowse, IdIsoStatus, IdDkp, IdDkpBrowse, IdDkpStatus, IdDkpLink, IdOut, IdOutBrowse, IdSdCheck, IdSdDrive,
     IdStep, IdBar, IdTime, IdFact, IdNextFact, IdLog, IdOpenFolder, IdUpdate, IdUpdateClose,
+    IdTabs, IdSave, IdSaveBrowse, IdSaveSd, IdSaveSdBrowse,
 };
-enum Page { Welcome, Setup, Build, Finish };
+enum Page { Welcome, Setup, Build, Finish, Import }; // Import: the second tab, the others: the first
 
 struct App {
     HINSTANCE inst{};
     HWND wnd{};
     HFONT font{}, bold{}, title{};
-    Page page{Welcome};
+    Page page{Welcome}, build_page{Welcome}; // build_page: where the first tab was left
     std::vector<std::pair<Page, HWND>> controls;
     HWND back{}, next{}, cancel{};
     HWND iso{}, iso_status{}, dkp{}, dkp_status{}, out{}, sd_check{}, sd_drive{};
     HWND step{}, bar{}, time{}, fact{}, log{}, finish_text{}, open_folder{};
     HWND update{}, update_close{};
+    HWND tabs{}, save{}, save_sd{};
     std::wstring update_page;
     fs::path exe_dir;
     std::unique_ptr<Pipeline> pipeline;
@@ -123,8 +147,9 @@ void show_page(Page p) {
     app.page = p;
     for (auto &[page, c] : app.controls) ShowWindow(c, page == p ? SW_SHOW : SW_HIDE);
     EnableWindow(app.back, p == Setup);
-    SetWindowTextW(app.next, p == Setup ? L"Build" : p == Finish ? L"Close" : L"Next >");
+    SetWindowTextW(app.next, p == Setup ? L"Build" : p == Finish ? L"Close" : p == Import ? L"Import" : L"Next >");
     EnableWindow(app.next, p != Build);
+    EnableWindow(app.tabs, p != Build); // Cancel belongs to the running build
     SetWindowTextW(app.cancel, p == Build ? L"Cancel" : L"Exit");
     EnableWindow(app.cancel, p != Finish);
     InvalidateRect(app.wnd, nullptr, TRUE);
@@ -146,6 +171,8 @@ void fill_drives() {
         if (!(mask & (1u << i))) continue;
         const wchar_t root[4] = {static_cast<wchar_t>(L'A' + i), L':', L'\\', 0};
         if (GetDriveTypeW(root) != DRIVE_REMOVABLE) continue;
+        std::error_code ec;
+        if (text_of(app.save_sd).empty() && fs::is_directory(fs::path(root) / "p3p3ds", ec)) SetWindowTextW(app.save_sd, root);
         wchar_t label[64] = L"";
         GetVolumeInformationW(root, label, 64, nullptr, nullptr, nullptr, nullptr, 0);
         std::wstring item = std::wstring(root, 2) + L"  " + label;
@@ -184,6 +211,37 @@ std::wstring browse_folder(const wchar_t *title) {
     const bool ok = SHGetPathFromIDListW(pidl, buf);
     CoTaskMemFree(pidl);
     return ok ? std::wstring(buf) : std::wstring();
+}
+
+void validate_import() { EnableWindow(app.next, !text_of(app.save).empty() && !text_of(app.save_sd).empty()); }
+
+void show_tab(bool import) {
+    if (import) {
+        app.build_page = app.page;
+        show_page(Import);
+        validate_import();
+    } else {
+        show_page(app.build_page);
+        if (app.page == Setup) validate();
+    }
+}
+
+void start_import() {
+    for (bool replace = false;; replace = true) {
+        try {
+            const auto save = import_save(text_of(app.save), text_of(app.save_sd), replace);
+            std::wstring text = L"The save is on your SD card:\n\n" + widen(save.title) + L"\n" + widen(save.detail);
+            if (save.replaced) text += L"\n\nThe old save of this slot is in the folder " + widen(save.slot) + L".old.";
+            MessageBoxW(app.wnd, text.c_str(), L"Import a save", MB_OK | MB_ICONINFORMATION);
+            return;
+        } catch (const SlotOccupied &e) {
+            const std::wstring text = widen(e.what()) + L"\n\nReplace it? The old save is kept in a folder ending in .old.";
+            if (MessageBoxW(app.wnd, text.c_str(), L"Import a save", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
+        } catch (const std::exception &e) {
+            MessageBoxW(app.wnd, widen(e.what()).c_str(), L"Import a save", MB_OK | MB_ICONERROR);
+            return;
+        }
+    }
 }
 
 void start_build() {
@@ -239,7 +297,17 @@ std::wstring minutes(double seconds) {
 
 void create_controls() {
     const int left = 24, width = kWidth - 48;
-    int y = kHeader + 20;
+    int y = kTop + 20;
+    app.tabs = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE, 8, kHeader + 6, kWidth - 16, 24, app.wnd,
+                               reinterpret_cast<HMENU>(IdTabs), app.inst, nullptr);
+    SendMessageW(app.tabs, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
+    int tab = 0;
+    for (const wchar_t *name : {L"Build the game", L"Import a save"}) {
+        TCITEMW item{};
+        item.mask = TCIF_TEXT;
+        item.pszText = const_cast<wchar_t *>(name);
+        SendMessageW(app.tabs, TCM_INSERTITEMW, static_cast<WPARAM>(tab++), reinterpret_cast<LPARAM>(&item));
+    }
     // Welcome
     add(Welcome, L"STATIC", L"Welcome to the P3P3DS Builder", SS_LEFT, left, y, width, 28, 0, app.title);
     add(Welcome, L"STATIC",
@@ -253,6 +321,17 @@ void create_controls() {
         L"The result contains code made from your game: it is for you only. Please do not share it.\n\n"
         L"P3P3DS by enderlit aka endercodezz. Persona 3 Portable © ATLUS. This project is not affiliated with ATLUS or SEGA.",
         SS_LEFT, left, y + 40, width, 260);
+    // Import
+    add(Import, L"STATIC",
+        L"Continue on the New 3DS where you stopped on a PSP or in PPSSPP. Saves of the North American version "
+        L"(ULUS-10512) work. Your original save is not changed.",
+        SS_LEFT, left, y, width, 40);
+    add(Import, L"STATIC", L"Save folder, for example PSP\\SAVEDATA\\ULUS10512DATA00:", SS_LEFT, left, y + 54, width, 18);
+    app.save = add(Import, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 74, width - 100, 24, IdSave);
+    add(Import, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 73, 92, 26, IdSaveBrowse);
+    add(Import, L"STATIC", L"SD card that P3P3DS is installed on:", SS_LEFT, left, y + 114, width, 18);
+    app.save_sd = add(Import, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 134, width - 100, 24, IdSaveSd);
+    add(Import, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 133, 92, 26, IdSaveSdBrowse);
     // Setup
     add(Setup, L"STATIC", L"Persona 3 Portable image (ULUS-10512, .iso):", SS_LEFT, left, y, width, 18);
     app.iso = add(Setup, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 20, width - 100, 24, IdIso);
@@ -276,7 +355,7 @@ void create_controls() {
     swprintf(jobs, 96, L"The build will use %u parallel compiler jobs on this PC.", Pipeline::automatic_jobs());
     add(Setup, L"STATIC", jobs, SS_LEFT, left, y, width, 18);
     // Build
-    y = kHeader + 20;
+    y = kTop + 20;
     app.step = add(Build, L"STATIC", L"Preparing", SS_LEFT, left, y, width, 20, IdStep, app.bold);
     app.bar = add(Build, PROGRESS_CLASSW, L"", 0, left, y + 26, width, 22, IdBar);
     SendMessageW(app.bar, PBM_SETRANGE32, 0, 1000);
@@ -323,9 +402,10 @@ void paint_header(HDC dc) {
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, app.bold);
     SetTextColor(dc, RGB(20, 20, 20));
-    static const wchar_t *titles[] = {L"P3P3DS Builder", L"Your game and tools", L"Building P3P3DS", L"Finished"};
+    static const wchar_t *titles[] = {L"P3P3DS Builder", L"Your game and tools", L"Building P3P3DS", L"Finished", L"Import a save"};
     static const wchar_t *subtitles[] = {L"Persona 3 Portable for New Nintendo 3DS", L"Choose the ISO, devkitPro and where to save the result",
-                                         L"Translating and compiling the game code for the 3DS", L"Your build"};
+                                         L"Translating and compiling the game code for the 3DS", L"Your build",
+                                         L"Bring your progress from a PSP or PPSSPP"};
     TextOutW(dc, 24, 14, titles[app.page], static_cast<int>(wcslen(titles[app.page])));
     SelectObject(dc, app.font);
     SetTextColor(dc, RGB(80, 80, 80));
@@ -356,17 +436,31 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (!t.empty()) SetTextColor(dc, t[0] == L'✔' ? RGB(0, 120, 40) : RGB(180, 30, 30));
         return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
     }
+    case WM_NOTIFY: {
+        const auto *n = reinterpret_cast<const NMHDR *>(lp);
+        if (n->idFrom == IdTabs && n->code == TCN_SELCHANGE) show_tab(SendMessageW(app.tabs, TCM_GETCURSEL, 0, 0) == 1);
+        return 0;
+    }
     case WM_COMMAND: {
         const int id = LOWORD(wp);
         if (id == IdNext) {
             if (app.page == Welcome) { show_page(Setup); validate(); }
             else if (app.page == Setup) start_build();
             else if (app.page == Finish) DestroyWindow(h);
+            else if (app.page == Import) start_import();
         } else if (id == IdBack && app.page == Setup) {
             show_page(Welcome);
         } else if (id == IdCancel) {
             if (app.building) { app.pipeline->cancel(); EnableWindow(app.cancel, FALSE); }
             else DestroyWindow(h);
+        } else if (id == IdSaveBrowse) {
+            const auto f = browse_folder(L"Choose the save's folder, for example ULUS10512DATA00");
+            if (!f.empty()) SetWindowTextW(app.save, f.c_str());
+        } else if (id == IdSaveSdBrowse) {
+            const auto f = browse_folder(L"Choose the SD card that P3P3DS is installed on");
+            if (!f.empty()) SetWindowTextW(app.save_sd, f.c_str());
+        } else if ((id == IdSave || id == IdSaveSd) && HIWORD(wp) == EN_CHANGE && app.page == Import) {
+            validate_import();
         } else if (id == IdIsoBrowse) {
             const auto f = browse_file(L"PSP disc image (*.iso)\0*.iso\0All files\0*.*\0", false, text_of(app.iso));
             if (!f.empty()) SetWindowTextW(app.iso, f.c_str());
@@ -523,6 +617,16 @@ int run_cli(int argc, wchar_t **argv) {
         if (!AttachConsole(ATTACH_PARENT_PROCESS)) AllocConsole();
         std::freopen("CONOUT$", "w", stdout);
     }
+    fs::path save, sd;
+    bool import = false, replace = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::wstring a = argv[i];
+        if (a == L"--import-save") import = true;
+        if (a == L"--replace") replace = true;
+        else if (a == L"--import-save" && i + 1 < argc) save = argv[++i];
+        else if (a == L"--sd" && i + 1 < argc) sd = argv[++i];
+    }
+    if (import) return run_import(save, sd, replace);
     Settings s = default_settings(app.exe_dir);
     for (int i = 1; i + 1 < argc; ++i) {
         const std::wstring a = argv[i];
@@ -545,7 +649,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i)
-        if (std::wstring(argv[i]) == L"--cli") return run_cli(argc, argv);
+        if (std::wstring(argv[i]) == L"--cli" || std::wstring(argv[i]) == L"--import-save") return run_cli(argc, argv);
     for (int i = 1; i < argc; ++i)
         if (std::wstring(argv[i]) == L"--check-update") { // console: the wizard's check, printed
             const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -569,7 +673,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         }
 
     SetProcessDPIAware();
-    INITCOMMONCONTROLSEX icc{sizeof icc, ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX icc{sizeof icc, ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES | ICC_TAB_CLASSES};
     InitCommonControlsEx(&icc);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     NONCLIENTMETRICSW ncm{};
@@ -617,19 +721,24 @@ int main(int argc, char **argv) {
     fs::path self = fs::read_symlink("/proc/self/exe", ec); // Linux; elsewhere fall back to argv[0]
     if (ec) self = fs::absolute(argv[0]);
     Settings s = default_settings(self.parent_path());
+    fs::path save, sd;
+    bool import = false, replace = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool has_value = i + 1 < argc;
         if (a == "--cli") continue;
+        if (a == "--replace") { replace = true; continue; }
         if (a == "--version") {
             std::printf("P3P3DS Builder %s\n", version_string(builder_version()).c_str());
             return 0;
         }
         if (a == "--help" || a == "-h") {
-            std::printf("usage: %s --iso <ULUS-10512.iso> [--devkitpro <dir>] [--out <file.3dsx>] [--jobs <n>] [--work <dir>]\n", argv[0]);
+            std::printf("usage: %s --iso <ULUS-10512.iso> [--devkitpro <dir>] [--out <file.3dsx>] [--jobs <n>] [--work <dir>]\n"
+                        "       %s --import-save <save folder> --sd <SD card> [--replace]\n", argv[0], argv[0]);
             return 0;
         }
-        if (!has_value || (a != "--iso" && a != "--devkitpro" && a != "--out" && a != "--jobs" && a != "--work")) {
+        if (!has_value || (a != "--iso" && a != "--devkitpro" && a != "--out" && a != "--jobs" && a != "--work" &&
+                           a != "--import-save" && a != "--sd")) {
             std::fprintf(stderr, "unknown or incomplete option: %s (see --help)\n", a.c_str());
             return 2;
         }
@@ -638,8 +747,11 @@ int main(int argc, char **argv) {
         else if (a == "--devkitpro") s.devkitpro = v;
         else if (a == "--out") s.output = v;
         else if (a == "--work") s.work = v;
+        else if (a == "--import-save") { save = v; import = true; }
+        else if (a == "--sd") sd = v;
         else s.jobs = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
     }
+    if (import) return run_import(save, sd, replace);
     if (s.iso.empty()) {
         std::fprintf(stderr, "--iso is required (see --help)\n");
         return 2;

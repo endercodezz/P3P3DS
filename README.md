@@ -24,7 +24,7 @@ Every known issue is tracked on [GitHub Issues](https://github.com/endercodezz/P
 | Dorm: 28-30 fps (0.3.0, hardware) ([#17](https://github.com/endercodezz/P3P3DS/issues/17)) | field | game targets 30 fps |
 | No sound ([#14](https://github.com/endercodezz/P3P3DS/issues/14)) | everywhere | not implemented on 3DS (the PC runner mixes it) |
 | Opening movie skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)) | boot | no H.264 / ATRAC3plus decoder |
-| Saves stored in their own format ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | `sdmc:/p3p3ds/ms0/PSP/SAVEDATA/` | not compatible with PSP or PPSSPP saves |
+| Saves are stored without the PSP's encryption ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | `sdmc:/p3p3ds/ms0/PSP/SAVEDATA/` | the Builder [imports PSP and PPSSPP saves](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves |
 | Old 3DS / 2DS stops at start with "Out of memory" ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | boot | not supported; needs a different approach (about 112 MB needed, at most 96 MB available) |
 
 Defects found in the code review of 2026-10-08, not fixed yet (evidence and tests: [`docs/CURRENT_STATE.md`](docs/CURRENT_STATE.md), "Code review"):
@@ -88,6 +88,7 @@ Measured on the PC runner (ULUS-10512, details and evidence in [`docs/CURRENT_ST
 - [x] P3P3DS Builder: ISO -> `.3dsx` on the user's PC (Windows wizard)
 - [x] Runs on a real New 3DS (about 30 fps in the first days)
 - [x] Savedata on hardware (bottom-screen menu)
+- [x] Import of PSP and PPSSPP saves (Builder)
 - [x] Battles rendered correctly (lighting, skinning on the GPU)
 - [ ] Battles at full speed, sound (ndsp), movie decoding
 - [ ] ndsp audio, live controls tested and `.cia` for New 3DS
@@ -116,6 +117,16 @@ When a newer Builder is released, the window shows **Update: Builder X.Y.Z is av
 On Linux the builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`, where devkitPro's prebuilt binaries work.
 
 The builder package (about 2 MB zipped) contains no game data: only the prebuilt P3P3DS runtime for the 3DS, the code generator and the community CWCheat patch list; everything made from the game is generated on your PC. Measured clean builds on a 12-thread CPU: 4 min 23 s with 12 compiler jobs, 4 min 55 s with 7 (the builder picks the number from CPU cores and free memory).
+
+### Import a save from a PSP or PPSSPP
+
+Saves of the North American version (`ULUS-10512`) can be continued on the New 3DS. In the Builder, open the **Import a save** tab, choose the save's folder (on the PSP's memory stick or in PPSSPP's memory stick folder: `PSP/SAVEDATA/ULUS10512DATA00`, the last two digits are the slot) and your SD card, and press **Import**. On Linux, or in a console:
+
+```bash
+P3P3DS-Builder --import-save <save folder> --sd <SD card> [--replace]
+```
+
+The save goes to the same slot. If that slot is taken, the Builder asks first (console: `--replace`) and keeps the old save in a folder ending in `.old`. The original save is not changed, and a damaged one is refused.
 
 ### By hand (developers)
 

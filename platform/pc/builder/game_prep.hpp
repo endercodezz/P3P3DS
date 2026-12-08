@@ -20,6 +20,12 @@ inline constexpr const char *kSupportedDiscId = "ULUS10512";
 
 std::vector<std::uint8_t> read_source(const std::shared_ptr<const vfs::Source> &src);
 
+// Where the value of `key` is in a PARAM.SFO; size 0 when absent.
+struct SfoValue {
+    std::size_t at = 0, size = 0;
+};
+SfoValue sfo_find(const std::vector<std::uint8_t> &sfo, const std::string &key);
+
 // PARAM.SFO -> value of `key` (string entries only), empty when absent.
 std::string sfo_string(const std::vector<std::uint8_t> &sfo, const std::string &key);
 
