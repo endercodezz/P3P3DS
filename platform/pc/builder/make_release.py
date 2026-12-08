@@ -56,6 +56,8 @@ How to use
        \\p3p3ds\\<your game>.iso
      and start P3P3DS from the Homebrew Launcher.
 
+To continue a save from a PSP or PPSSPP, use the "Import a save" tab.
+
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.
 
@@ -87,6 +89,9 @@ How to use
        /3ds/p3p3ds.3dsx              (from output/)
        /p3p3ds/<your game>.iso
      and start P3P3DS from the Homebrew Launcher.
+
+To continue a save from a PSP or PPSSPP:
+  ./P3P3DS-Builder --import-save <save folder> --sd <SD card> [--replace]
 
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.

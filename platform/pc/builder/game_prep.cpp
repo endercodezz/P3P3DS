@@ -17,7 +17,7 @@ std::vector<std::uint8_t> read_source(const std::shared_ptr<const vfs::Source> &
     return bytes;
 }
 
-std::string sfo_string(const std::vector<std::uint8_t> &d, const std::string &key) {
+SfoValue sfo_find(const std::vector<std::uint8_t> &d, const std::string &key) {
     auto le16 = [&](std::size_t o) { return static_cast<std::uint32_t>(d[o] | (d[o + 1] << 8)); };
     auto le32 = [&](std::size_t o) { return d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (static_cast<std::uint32_t>(d[o + 3]) << 24); };
     if (d.size() < 20 || std::memcmp(d.data(), "\0PSF", 4) != 0) return {};
@@ -30,9 +30,16 @@ std::string sfo_string(const std::vector<std::uint8_t> &d, const std::string &ke
         if (name != key) continue;
         const std::size_t at = values + le32(e + 12), len = le32(e + 4);
         if (at + len > d.size()) return {};
-        return std::string(reinterpret_cast<const char *>(&d[at]), strnlen(reinterpret_cast<const char *>(&d[at]), len));
+        return {at, len};
     }
     return {};
+}
+
+std::string sfo_string(const std::vector<std::uint8_t> &d, const std::string &key) {
+    const auto v = sfo_find(d, key);
+    if (v.size == 0) return {};
+    const auto *s = reinterpret_cast<const char *>(&d[v.at]);
+    return std::string(s, strnlen(s, v.size));
 }
 
 namespace {

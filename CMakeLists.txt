@@ -368,8 +368,8 @@ target_link_libraries(test_ge_renderer PRIVATE p3p3ds_core)
 add_test(NAME p3p_ge_renderer COMMAND test_ge_renderer)
 # Builder (ISO -> .3dsx) pieces that run on the host and are unit-tested here.
 add_library(p3p3ds_builder_core STATIC platform/pc/builder/psp_eboot.cpp platform/pc/builder/game_prep.cpp
-            platform/pc/builder/update_check.cpp)
-target_include_directories(p3p3ds_builder_core PUBLIC platform/pc/builder)
+            platform/pc/builder/update_check.cpp platform/pc/builder/save_import.cpp)
+target_include_directories(p3p3ds_builder_core PUBLIC platform/pc/builder profiles/p3p/config)
 target_link_libraries(p3p3ds_builder_core PUBLIC p3p3ds_core)
 # The Builder's version lives in one place, builder.rc (release.yml checks
 # release tags against it); the update check (#67) reads it from there.
@@ -406,6 +406,9 @@ target_include_directories(p3p3ds_builder PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/g
 add_executable(test_update_check tests/test_update_check.cpp)
 target_link_libraries(test_update_check PRIVATE p3p3ds_builder_core)
 add_test(NAME p3p_update_check COMMAND test_update_check "${P3P3DS_BUILDER_VERSION}")
+add_executable(test_save_import tests/test_save_import.cpp)
+target_link_libraries(test_save_import PRIVATE p3p3ds_builder_core)
+add_test(NAME p3p_save_import COMMAND test_save_import)
 add_executable(test_psp_eboot tests/test_psp_eboot.cpp)
 target_link_libraries(test_psp_eboot PRIVATE p3p3ds_builder_core p3p3ds_core)
 file(GLOB P3P_LOCAL_ISOS "${CMAKE_CURRENT_SOURCE_DIR}/*.iso")

@@ -2,6 +2,16 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Builder imports saves from a PSP or PPSSPP (#111, 2026-12-08)
+
+- `platform/pc/builder/save_import.cpp` decrypts `P3PSAVE.BIN` and copies the save to the SD card. The Windows window has a tab for it, the console `--import-save <save folder> --sd <SD card> [--replace]`. The folder name decides the slot. The checksum in `PARAM.SFO` is checked before anything is written; a replaced save stays in `<slot>.old`.
+- [VERIFIED] P3P's key (`profiles/p3p/config/savedata.hpp`) comes from its `sceUtilitySavedata` request: size 0x600, secure version 0, one key for the whole slot list. The cipher follows uOFW `src/kd/chnnlsv/chnnlsv.c` (steps and constants) and PSPSDK `samples/savedata` (file layout). PPSSPP was used only as a reference and to encrypt the test files.
+- [VERIFIED] Two public ULUS-10512 saves uploaded to GameFAQs in 2010 and 2026 decrypt with matching checksums (both format 0x41, 88,516 -> 88,500 bytes). The second one was loaded on the PC runner: LOAD GAME returns 0 and the classroom of 1/28 is shown and takes input.
+- [VERIFIED] Two P3P3DS saves encrypted with PPSSPP's code come back byte for byte. One of them, loaded on the PC runner to vblank 9900, gives the same events and frames as the original save.
+- [VERIFIED] New CTest `p3p_save_import`: all three formats, a damaged file, a wrong key, an occupied slot, a renamed folder, other games. CTest 35/35.
+- [INFERRED] P3P3DS saves load in PPSSPP when the folder is copied: its loader reads files without `SAVEDATA_PARAMS` as not encrypted. Not tried.
+- [UNVERIFIED] An imported save on a real New 3DS. A PSP cannot read P3P3DS saves (#20).
+
 ## Generated units register their entries from a table: 11.2 MiB more heap (#107, 2026-12-08)
 
 - [VERIFIED] Each generated unit registered its entries with one call per entry, 170,815 in total. `psp_recomp` now writes a loop over the unit's dispatch table (`kEntryIds_*`), whose non-zero slots are exactly those entries. Units without such a table keep the old form.
