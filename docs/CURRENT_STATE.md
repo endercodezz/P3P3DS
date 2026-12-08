@@ -2,6 +2,15 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Short wait timeouts last longer, as on the PSP (#113, 2026-12-08)
+
+- [VERIFIED] A thread that waited in a loop with a 1 µs timeout was ready again after one syscall, so threads with a lower priority never ran. On the PSP they do: `pspautotests/tests/threads/semaphores/shared.h` (`SETUP_SCHED_TEST`) waits like this, and `signal.expected` shows the main thread going on.
+- `ThreadManager::block_or_result` now makes timeouts of 1-3 µs last 25 µs and those of 4-249 µs last 250 µs. 0 still returns at once; 250 µs and more are unchanged. This covers every wait that takes a timeout (semaphores, event flags, mutexes, lwmutexes, thread end).
+- [INFERRED] The values. They are close to those PPSSPP uses for semaphores, mutexes and event flags, which its comments attribute to hardware; its limit for event flags is 209 µs instead of 249. The PSP transcripts only show that other threads get time. `sceKernelDelayThread` is not changed.
+- [VERIFIED] `test_threadman_sync`: 20 failed checks before the fix, 0 after.
+- [VERIFIED] `p3p_autotest_baseline` now has all 10 semaphore programs. `signal`, `wait`, `delete`, `priority` and `semaphores` match the PSP exactly, `poll` (2 of 13 lines) and `refer` (1 of 28) run to the end; `cancel`, `create` and `fifo` stop at missing imports. `events/wait` went from 11 to 6 differing lines of 44 and now ends by itself. The lines left in `poll` and `events/wait` are #115.
+- [VERIFIED] CTest 35/35, `--verify-bootstrap` PASS. Title (20M dispatches, twice), `new_game.txt` to vblank 9000 and the first battle to vblank 32165: events and WAV identical to the build without the change. Events SHA-256 `1a5f566002148933...`, `0364bf64f29b9434...`, `a45cd95d030b3cbb...`.
+
 ## Semaphore signals count the waiting threads (#96, 2026-12-08)
 
 - [VERIFIED] `pspautotests/tests/threads/semaphores/signal.expected`, "Same + 2": count 0, maximum 1, one waiter; a signal of 2 returns 0 and the waiter runs. `ThreadManager::signal_sema` returned `0x800201AE` and left the waiter blocked. The limit check now subtracts the number of waiting threads.

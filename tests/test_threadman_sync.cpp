@@ -193,6 +193,38 @@ void event_flags() {
     CHECK(env.tm(0x1FB15A32u, {flag, 1u}) == e(SCE_KERNEL_ERROR_UNKNOWN_EVFID));
 }
 
+// semaphores/shared.h SETUP_SCHED_TEST: a thread that keeps waiting with a 1 us timeout
+// leaves time for a lower-priority thread (signal.expected "Other + 1": C2E1).
+void short_timeouts() {
+    Env env;
+    auto &m = env.rt.memory();
+    env.b = env.spawn(40);
+    const auto sema = env.tm(0xD6DA4BA1u, {kName, 0u, 0u, 1u, 0u});
+    const auto flag = env.tm(0x55C20A00u, {kName, 0u, 0u, 0u});
+    // Virtual time of one expired wait, with B making syscalls meanwhile.
+    auto wait = [&](bool event_flag, std::uint32_t timeout) {
+        m.store32(kScratch, timeout);
+        const auto start = env.k.threads().now();
+        if (event_flag) env.tm(0x402FCF22u, {flag, 1u, 0u, 0u, kScratch});
+        else env.tm(0x4E3A1105u, {sema, 1u, kScratch});
+        int calls = 0;
+        while (env.current() == env.b && calls < 2000) { env.tm(0x293B45B8u, {}); ++calls; } // sceKernelGetThreadId
+        CHECK(calls >= 10);
+        CHECK(env.current() == env.a && env.rt.cpu().gpr[2] == e(SCE_KERNEL_ERROR_WAIT_TIMEOUT));
+        CHECK(m.load32(kScratch) == 0u);
+        return env.k.threads().now() - start;
+    };
+    for (const bool event_flag : {false, true}) {
+        for (int i = 0; i < 3; ++i) CHECK(wait(event_flag, 1u) >= 25u);
+        CHECK(wait(event_flag, 3u) < 100u);
+        CHECK(wait(event_flag, 4u) >= 250u);
+        CHECK(wait(event_flag, 249u) >= 250u);
+        const auto longer = wait(event_flag, 1000u); // not changed
+        CHECK(longer >= 1000u && longer < 1010u);
+    }
+    CHECK(!env.rt.stopped());
+}
+
 void event_flag_timeouts() {
     Env env;
     auto &m = env.rt.memory();
@@ -630,6 +662,7 @@ int main() {
     semaphore_signal_limits();
     event_flags();
     event_flag_timeouts();
+    short_timeouts();
     lw_mutexes();
     mutexes();
     mutex_released_when_owner_exits();

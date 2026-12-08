@@ -560,11 +560,16 @@ std::optional<std::int32_t> ThreadManager::block_or_result(psprecomp::Runtime &r
                                                            WaitInfo wait, std::uint32_t timeout_ptr) {
     // A zero timeout never blocks: it reports WAIT_TIMEOUT immediately.
     if (timeout_ptr != 0u && rt.memory().contains(timeout_ptr, 4u)) {
-        const std::uint32_t micros = rt.memory().load32(timeout_ptr);
+        std::uint32_t micros = rt.memory().load32(timeout_ptr);
         if (micros == 0u) {
             if (auto *cur = current_thread()) { cur->wait = wait; remove_from_object(*cur); cur->wait = {}; }
             return SCE_KERNEL_ERROR_WAIT_TIMEOUT;
         }
+        // A short timeout lasts longer than asked, so a thread that waits in a loop leaves time
+        // for others (semaphores/signal.expected "Other + 1"). [INFERRED] The values are close to
+        // the hardware timings PPSSPP uses for semaphores, mutexes and event flags.
+        if (micros <= 3u) micros = 25u;
+        else if (micros < 250u) micros = 250u;
         wait.deadline = now_us_ + micros;
         wait.timeout_ptr = timeout_ptr;
     }
