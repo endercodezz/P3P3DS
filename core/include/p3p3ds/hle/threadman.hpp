@@ -155,7 +155,9 @@ struct SemaphoreObject {
     std::int32_t uid{};
     std::string name;
     std::uint32_t attr{};
-    std::int32_t init{}, count{}, max{};
+    std::int32_t init{};
+    std::int64_t count{}; // negative signals have no lower limit, so 32 bits could wrap
+    std::int32_t max{};
     std::vector<std::int32_t> waiters;
 };
 

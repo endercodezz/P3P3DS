@@ -896,8 +896,9 @@ std::int32_t ThreadManager::signal_sema(psprecomp::Runtime &rt, psprecomp::Alleg
     auto it = semas_.find(uid);
     if (it == semas_.end()) return SCE_KERNEL_ERROR_UNKNOWN_SEMID;
     auto &sema = it->second;
-    // signal.expected: count + signal above max fails; negative signals are allowed.
-    if (static_cast<std::int64_t>(sema.count) + signal > sema.max) return SCE_KERNEL_ERROR_SEMA_OVERFLOW;
+    // signal.expected: count + signal above max fails, but each waiting thread makes room
+    // for one more ("Same + 2"); negative signals are allowed.
+    if (sema.count + signal - static_cast<std::int64_t>(sema.waiters.size()) > sema.max) return SCE_KERNEL_ERROR_SEMA_OVERFLOW;
     sema.count += signal;
     release_sema_waiters(rt, sema);
     ctx.set_gpr(2, 0u);

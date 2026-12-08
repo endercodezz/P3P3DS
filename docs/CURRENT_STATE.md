@@ -2,6 +2,15 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Semaphore signals count the waiting threads (#96, 2026-12-08)
+
+- [VERIFIED] `pspautotests/tests/threads/semaphores/signal.expected`, "Same + 2": count 0, maximum 1, one waiter; a signal of 2 returns 0 and the waiter runs. `ThreadManager::signal_sema` returned `0x800201AE` and left the waiter blocked. The limit check now subtracts the number of waiting threads.
+- [INFERRED] Each waiter makes room for one, whatever count it asked for (PPSSPP does the same). The transcript only has a waiter that asks for 1.
+- `SemaphoreObject::count` is 64-bit, so repeated large negative signals no longer wrap to a positive count. [UNVERIFIED] what the PSP does there.
+- [VERIFIED] `test_threadman_sync`: 4 new checks failed before the fix, 0 after. CTest 35/35, `--verify-bootstrap` PASS.
+- [VERIFIED] `p3p_autotest` now provides `sceKernelReferSemaStatus`. `signal.prx` still stops before "Same + 2", because its thread waits in a loop with a 1 µs timeout (#113). With timeouts raised to at least 250 µs in a temporary build, 1 of its 28 lines differed with the old check ("Same + 2") and 0 with the new one.
+- [VERIFIED] Replays unchanged. Title (20M dispatches, twice) and `new_game.txt` to vblank 9000: events SHA-256 `1a5f566002148933...` and `0364bf64f29b9434...`, as before. First battle to vblank 32165, run with and without the fix on the same save: events `a45cd95d030b3cbb...` and WAV `20e559297e275076...` both times. These events differ from the `f3f3168b80a91d9d...` of earlier sections also without the fix; [INFERRED] because another memory stick folder was used.
+
 ## Builder imports saves from a PSP or PPSSPP (#111, 2026-12-08)
 
 - `platform/pc/builder/save_import.cpp` decrypts `P3PSAVE.BIN` and copies the save to the SD card. The Windows window has a tab for it, the console `--import-save <save folder> --sd <SD card> [--replace]`. The folder name decides the slot. The checksum in `PARAM.SFO` is checked before anything is written; a replaced save stays in `<slot>.old`.
