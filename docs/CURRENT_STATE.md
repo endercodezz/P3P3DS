@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Builder 0.3.4 release preparation (#117, 2026-12-08)
+
+- `platform/pc/builder/builder.rc` FileVersion and ProductVersion 0.3.4. Contents since 0.3.3: no `report.txt` writes during play (#71), safe save writes (#101), save import (#111), table registration (#107), memory and thread fixes (#7, #8, #91, #94, #96, #97, #113, #115), CPK tool (#65).
+- The maintainer reports that the game works on a console (2026-12-08). Build, scenes and `report.txt` were not recorded, so the points below stay open.
+- [UNVERIFIED] On hardware: no freezes on a slow SD card (#66), an imported save, free memory with #107.
+
 ## Event flag delete and sceKernelPollSema results as on the PSP (#115, 2026-12-08)
 
 - [VERIFIED] Deleting an event flag writes its bits to the waiter's `outBits` (`pspautotests/tests/threads/events/wait/wait.expected`, "After delete"). Before, the old value stayed. [INFERRED] for flags that are not 0: the transcripts only delete flags whose bits are 0; PPSSPP writes the current bits.
