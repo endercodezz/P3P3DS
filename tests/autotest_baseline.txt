@@ -48,12 +48,19 @@ cpu/vfpu/vregs.prx	47	47	stop:Missing HLE import UtilsForUser::sceKernelIcacheIn
 cpu/vfpu/vrnd.prx	121	122	stop:Unsupported Allegrex instruction 0xD0200000 at 0x08800398: vfpu4 not lowered yet
 cpu/vfpu/vrot.prx	356	409	exit
 sysmem/partition.prx	10	136	stop:Missing HLE import ThreadManForUser::0x383F7BCC
-threads/events/wait/wait.prx	6	44	exit
+threads/events/cancel/cancel.prx	25	25	stop:Missing HLE import ThreadManForUser::0xCD203292
+threads/events/clear/clear.prx	0	27	exit
+threads/events/create/create.prx	0	30	exit
+threads/events/delete/delete.prx	0	7	exit
+threads/events/poll/poll.prx	37	37	stop:Missing HLE import ThreadManForUser::sceKernelPollEventFlag
+threads/events/refer/refer.prx	0	28	exit
+threads/events/set/set.prx	0	27	exit
+threads/events/wait/wait.prx	0	44	exit
 threads/semaphores/cancel.prx	37	37	stop:Missing HLE import ThreadManForUser::0x8FFDF9A2
 threads/semaphores/create.prx	48	48	stop:Missing HLE import ThreadManForUser::0x616403BA
 threads/semaphores/delete.prx	0	7	exit
 threads/semaphores/fifo.prx	8	8	stop:Missing HLE import ThreadManForUser::0x616403BA
-threads/semaphores/poll.prx	2	13	exit
+threads/semaphores/poll.prx	0	13	exit
 threads/semaphores/priority.prx	0	43	exit
 threads/semaphores/refer.prx	1	28	exit
 threads/semaphores/semaphores.prx	0	22	exit

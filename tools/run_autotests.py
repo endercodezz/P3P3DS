@@ -5,7 +5,7 @@ Usage:
   python tools/run_autotests.py [--exe build/p3p_autotest.exe] [--jobs N] [--update] [glob ...]
 
 Globs are relative to references/pspautotests/tests (default: CPU, systemparam,
-SysMem partitions, semaphores and the event flag wait test). The baseline tests/autotest_baseline.txt records,
+SysMem partitions, semaphores and event flags). The baseline tests/autotest_baseline.txt records,
 per program, the number of output lines that differ from the hardware
 `.expected` file and how the run stopped. --check (default) fails when any
 program gets worse (more mismatching lines, or a previously clean exit now
@@ -24,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "references", "pspautotests", "tests")
 BASELINE = os.path.join(ROOT, "tests", "autotest_baseline.txt")
 LINE = re.compile(r'^(?P<name>\S+\.prx): stop="(?P<stop>[^"]*)" lines=(?P<lines>\d+) mismatches=(?P<mis>\d+)')
-THREADS = ["threads/events/wait/wait.prx", "threads/semaphores/*.prx"]
+THREADS = ["threads/events/*/*.prx", "threads/semaphores/*.prx"]
 
 
 def run(exe, prx):

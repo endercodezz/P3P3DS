@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Event flag delete and sceKernelPollSema results as on the PSP (#115, 2026-12-08)
+
+- [VERIFIED] Deleting an event flag writes its bits to the waiter's `outBits` (`pspautotests/tests/threads/events/wait/wait.expected`, "After delete"). Before, the old value stayed. [INFERRED] for flags that are not 0: the transcripts only delete flags whose bits are 0; PPSSPP writes the current bits.
+- [VERIFIED] `sceKernelPollSema` checks the count first: 0 gives `0x800201BD` also for an empty semaphore and for id 0 (`semaphores/poll.expected`, lines 9-11). [WRONG] was the old note that an empty semaphore reports `0x800201AD` for a count of 0.
+- [VERIFIED] `test_threadman_sync`: 4 failed checks before the fix, 0 after. `events/wait`, `set`, `clear`, `delete`, `refer` and `semaphores/poll` now match the PSP exactly. `p3p_autotest_baseline` has all 8 event flag programs; `cancel` and `poll` stop at missing imports.
+- [VERIFIED] CTest 35/35, `--verify-bootstrap` PASS. Title (20M dispatches, twice), `new_game.txt` to vblank 9000 and the first battle to vblank 32165: events and WAV identical to the build before.
+
 ## Short wait timeouts last longer, as on the PSP (#113, 2026-12-08)
 
 - [VERIFIED] A thread that waited in a loop with a 1 µs timeout was ready again after one syscall, so threads with a lower priority never ran. On the PSP they do: `pspautotests/tests/threads/semaphores/shared.h` (`SETUP_SCHED_TEST`) waits like this, and `signal.expected` shows the main thread going on.

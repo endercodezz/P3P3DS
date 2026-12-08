@@ -493,8 +493,8 @@ void ThreadManager::finish_wait(psprecomp::Runtime &rt, ThreadControlBlock &t, s
         const std::uint64_t left = t.wait.deadline == kNoDeadline || t.wait.deadline <= now_us_ ? 0u : t.wait.deadline - now_us_;
         memory_->store32(t.wait.timeout_ptr, static_cast<std::uint32_t>(left));
     }
-    // pspautotests events/wait: an expired event wait reports the current bits.
-    if (result == SCE_KERNEL_ERROR_WAIT_TIMEOUT && t.wait.type == WaitType::EventFlag &&
+    // pspautotests events/wait: an expired event wait and a deleted flag report the current bits.
+    if ((result == SCE_KERNEL_ERROR_WAIT_TIMEOUT || result == SCE_KERNEL_ERROR_WAIT_DELETE) && t.wait.type == WaitType::EventFlag &&
         t.wait.c != 0u && rt.memory().contains(t.wait.c, 4u)) {
         if (const auto *flag = get_event_flag(t.wait.object)) rt.memory().store32(t.wait.c, flag->bits);
     }
@@ -929,12 +929,11 @@ std::optional<std::int32_t> ThreadManager::wait_sema(psprecomp::Runtime &rt, psp
 }
 
 std::int32_t ThreadManager::poll_sema(std::int32_t uid, std::int32_t count) {
+    // poll.expected: a bad count is reported even for an empty semaphore or a bad id.
+    if (count <= 0) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
     auto it = semas_.find(uid);
     if (it == semas_.end()) return SCE_KERNEL_ERROR_UNKNOWN_SEMID;
     auto &sema = it->second;
-    // poll.expected: an empty semaphore reports SEMA_ZERO even for count 0.
-    if (sema.count <= 0) return SCE_KERNEL_ERROR_SEMA_ZERO;
-    if (count <= 0) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
     if (!sema.waiters.empty() || count > sema.count) return SCE_KERNEL_ERROR_SEMA_ZERO;
     sema.count -= count;
     return 0;
@@ -977,9 +976,9 @@ const EventFlagObject *ThreadManager::get_event_flag(std::int32_t uid) const noe
 std::int32_t ThreadManager::delete_event_flag(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx, std::int32_t uid) {
     auto it = event_flags_.find(uid);
     if (it == event_flags_.end()) return SCE_KERNEL_ERROR_UNKNOWN_EVFID;
-    auto waiters = it->second.waiters;
+    const auto waiters = it->second.waiters;
+    for (const auto w : waiters) wake(rt, w, SCE_KERNEL_ERROR_WAIT_DELETE); // reads the flag's bits
     event_flags_.erase(it);
-    for (const auto w : waiters) wake(rt, w, SCE_KERNEL_ERROR_WAIT_DELETE);
     ctx.set_gpr(2, 0u);
     preempt_if_needed(rt, ctx);
     return 0;
