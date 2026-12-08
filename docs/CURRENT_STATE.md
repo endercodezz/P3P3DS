@@ -2,6 +2,11 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## `psp_recomp` compiles with clang and libc++ (#106, 2026-12-08)
+
+- [VERIFIED] `codegen_main.cpp` used a `std::vector<ImagePatch>` before the struct was defined. libstdc++ accepts that, libc++ does not. The definition now stands where the forward declaration was.
+- [VERIFIED] Built with `zig c++` 0.17.1 (clang 22.1.8) for Windows, `psp_recomp` writes the same 240 files as the GCC build, with and without `--no-transfer-records`. The GCC output is unchanged. `codegen_main.cpp` also compiles for `x86_64-macos` and `aarch64-macos`; nothing was linked or run there (#53). CTest 34/34.
+
 ## PC runner: `--sample` no longer hangs the game's thread (#105, 2026-12-08)
 
 - [VERIFIED] `platform/pc/sampler.hpp` counted an address while the sampled thread was suspended. A new address allocates, so if that thread held the heap lock, both waited forever. The address is now counted after `ResumeThread`.
