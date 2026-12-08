@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## PC runner: `--sample` no longer hangs the game's thread (#105, 2026-12-08)
+
+- [VERIFIED] `platform/pc/sampler.hpp` counted an address while the sampled thread was suspended. A new address allocates, so if that thread held the heap lock, both waited forever. The address is now counted after `ResumeThread`.
+- [VERIFIED] New CTest `p3p_sampler` samples a thread that allocates all the time (Windows; skipped elsewhere). The old code hung in 3 of 4 runs, the new code passed 20 of 20. CTest 34/34.
+- Only the PC runner with `--sample` was affected. The 3DS build does not contain it.
+
 ## Thread start accepts a NULL argument block (#97, 2026-12-08)
 
 - [VERIFIED] `pspautotests/tests/threads/threads/start.c` calls `sceKernelStartThread(thread, 8, NULL)` and `start.expected` records success and entry arguments `(0, NULL)`. The later source comment about NULL and a crash is at a separate probe that omits NULL. `ThreadManager::start_thread` now treats a NULL block as empty before sizing the stack arguments. The signed-length check still runs first.

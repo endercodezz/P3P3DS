@@ -275,6 +275,14 @@ if(Python3_FOUND)
     )
 endif()
 
+# --sample profiler of the PC runner (Windows only): a hang is a failure.
+add_executable(test_sampler tests/test_sampler.cpp)
+if(WIN32)
+    target_link_libraries(test_sampler PRIVATE winmm psapi)
+endif()
+add_test(NAME p3p_sampler COMMAND test_sampler)
+set_tests_properties(p3p_sampler PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+
 # Focused dispatch, resumable setup execution and zero-valued VRAM write accounting.
 add_executable(test_hle_graphics tests/test_hle_graphics.cpp)
 add_executable(test_hle_umd tests/test_hle_umd.cpp)

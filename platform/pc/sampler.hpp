@@ -41,8 +41,10 @@ public:
                 if (SuspendThread(target_) == static_cast<DWORD>(-1)) continue;
                 CONTEXT c{};
                 c.ContextFlags = CONTEXT_CONTROL;
-                if (GetThreadContext(target_, &c)) ++counts_[c.Rip];
+                const bool sampled = GetThreadContext(target_, &c) != 0;
                 ResumeThread(target_);
+                // Only now: a new address allocates, and the suspended thread may hold the heap lock.
+                if (sampled) ++counts_[c.Rip];
             }
         });
 #endif
