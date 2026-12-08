@@ -2,6 +2,15 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Thread start accepts a NULL argument block (#97, 2026-12-08)
+
+- [VERIFIED] `pspautotests/tests/threads/threads/start.c` calls `sceKernelStartThread(thread, 8, NULL)` and `start.expected` records success and entry arguments `(0, NULL)`. The later source comment about NULL and a crash is at a separate probe that omits NULL. `ThreadManager::start_thread` now treats a NULL block as empty before sizing the stack arguments. The signed-length check still runs first.
+- [VERIFIED] `test_threadman_sync` exercises the syscall and checks its return, the selected thread's entry PC, and `$a0`/`$a1`. Six checks failed before the fix. Both focused CTests pass after it, including `test_guest_memory`, which now uses an unmapped address to verify recovery from a failed module start.
+- [VERIFIED] Release build (`cmake --build build --config Release --parallel 6`), CTest (`ctest --test-dir build -j6`, 33/33), and `--verify-bootstrap --max-dispatches 100000` passed.
+- [VERIFIED] `--run-until-blocker --dump-events` (logs and dumps in `.tmp/issue97/`): both 20M-dispatch title replays and a third title replay on the standard Release build end at `0x08A87150`; `new_game.txt` reaches vblank 9000 at `0x08B7FE34`. The event files and WAVs match before and after. Event SHA-256: title `1a5f566002148933522c869ed3febb9eae3d652764501d20e8437b3b1898e605`, new game `0364bf64f29b94343542fa11382979c5f7d85692eaebd1a44271ae037d31be5d`.
+- [VERIFIED] First battle from a loaded save (`first_battle.txt`): vblank 32165, PC `0x08B7FE34`, with matching events, WAV and 54 frame dumps. Event SHA-256 `f3f3168b80a91d9da30799d1896eb55a9f6a263d36cb5ad08169059b915c5484`. The two title replays, new game and first battle used the Release objects linked with LLD.
+- [VERIFIED] Running `start.prx` directly in `p3p_autotest` stops before the NULL case on missing `sceKernelTerminateThread` (`0x616403BA`), before and after the fix.
+
 ## A failed or interrupted save keeps the old one (#101, 2026-12-07)
 
 - [VERIFIED] Overwriting a slot emptied `P3PSAVE.BIN` before the new data was written, so a save cut off at that moment lost both. An error in the last flush was not noticed.

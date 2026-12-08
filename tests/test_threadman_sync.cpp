@@ -59,6 +59,24 @@ struct Env {
 
 std::uint32_t e(std::int32_t code) { return static_cast<std::uint32_t>(code); }
 
+void start_thread_with_null_args() {
+    constexpr std::uint32_t entry = 0x08810000u;
+    constexpr std::uint32_t stack_size = 0x1000u;
+    // threads/threads/start.expected: "With NULL ptr" starts with (0, NULL).
+    // An absent argument block must also take up no space on the stack.
+    for (const auto size : {8u, stack_size}) {
+        Env env;
+        const auto uid = env.tm(0x446D8DE6u, {kName, entry, 40u, stack_size, 0u, 0u});
+        CHECK(static_cast<std::int32_t>(uid) > 0);
+        CHECK(env.tm(0xF475845Du, {uid, 0xFFFFFFFFu, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_ADDR));
+        CHECK(env.tm(0xF475845Du, {uid, size, 0u}) == 0u);
+        CHECK(env.current() == env.a && env.rt.cpu().pc == kRet);
+        env.tm(0xCEADEB47u, {1000u});
+        CHECK(e(env.current()) == uid && env.rt.cpu().pc == entry);
+        CHECK(env.rt.cpu().gpr[4] == 0u && env.rt.cpu().gpr[5] == 0u);
+    }
+}
+
 void semaphores() {
     Env env;
     CHECK(env.tm(0xD6DA4BA1u, {0u, 0u, 0u, 2u, 0u}) == e(SCE_KERNEL_ERROR_ERROR));          // NULL name
@@ -583,6 +601,7 @@ void finished_thread_starts_again() {
 
 namespace { void audio_contracts(); }
 int main() {
+    start_thread_with_null_args();
     semaphores();
     event_flags();
     event_flag_timeouts();
