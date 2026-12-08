@@ -19,7 +19,7 @@ Every known issue is tracked on [GitHub Issues](https://github.com/endercodezz/P
 | ATLUS and CRIWARE startup logos were missing ([#5](https://github.com/endercodezz/P3P3DS/issues/5)) | first seconds after start, 0.2.8-0.3.1 | fixed in 0.3.2 by rebinding textures after presenting a frame. The fix was verified in Azahar, and the maintainer reported working logos on console. |
 | Scene transitions: one or more black frames instead of a fade ([#3](https://github.com/endercodezz/P3P3DS/issues/3)); garbage on hardware until 0.3.0 | cutscene and scene changes | since 0.3.1 black on hardware and in Azahar alike (new render targets are filled black); in 0.3.2 a user reports normal transitions on a New 2DS XL, with no black screens or garbage ([#66](https://github.com/endercodezz/P3P3DS/issues/66)) |
 | Light fringe around changed facial expressions in dialogue portraits ([#4](https://github.com/endercodezz/P3P3DS/issues/4)) | dialogue | [UNVERIFIED] linear filtering of the overlay sprite samples outside its rectangle |
-| Up to 0.3.3: on a slow SD card the game freezes every 5 s while `report.txt` is rewritten (0.3.0: the game itself waited, 36 % speed; 0.3.1-0.3.3: the rewrite runs in the background but the game's reads can wait behind it, 64 % speed in one run) | everywhere | the report is no longer written during play unless you touch the bottom screen; not yet confirmed on hardware |
+| Up to 0.3.3: on a slow SD card the game freezes every 5 s while `report.txt` is rewritten (0.3.0: the game itself waited, 36 % speed; 0.3.1-0.3.3: the rewrite runs in the background but the game's reads can wait behind it, 64 % speed in one run) | everywhere | since 0.3.4 the report is no longer written during play unless you touch the bottom screen; not yet confirmed on hardware |
 | Battle: 16-25 fps, 63-86 % of real time (0.3.0, hardware; was 5-7.5 fps in 0.2.7) ([#16](https://github.com/endercodezz/P3P3DS/issues/16)) | battles | game targets 30 fps; the game's own code is now the largest share (`aot` 63-70 %) |
 | Dorm: 28-30 fps (0.3.0, hardware) ([#17](https://github.com/endercodezz/P3P3DS/issues/17)) | field | game targets 30 fps |
 | No sound ([#14](https://github.com/endercodezz/P3P3DS/issues/14)) | everywhere | not implemented on 3DS (the PC runner mixes it) |
@@ -42,7 +42,7 @@ On New 3DS (details in [`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md) sections 8
 
 | Milestone | Result |
 |---|---|
-| `.3dsx` build | devkitARM, 44 MB of recompiled ARM code (cut from 77 MB), clean build in about 9 minutes |
+| `.3dsx` build | devkitARM, 35 MB since 0.3.4 (before: 47 MB), clean build in about 9 minutes |
 | Boot | logos, title screen and main menu, drawn by the PICA200; logo positions pixel-identical to the PC renderer; the opening movie is skipped (no video decoder yet) |
 | Speed | 0.3.0: 28-30 game frames/s in the dorm, 30 most of the time in dialogue, 16-25 in battle; 90 % of real time on average over 7.6 minutes including a battle (CPU rendering at first: 5 %, 2 fps; first battle 5-7.5 fps in 0.2.7) |
 | Second CPU core | the GE back end (draw preparation and citro3d) runs on core 2 beside the game's code; start probe on hardware: `core2 ok, parallel x1.98` |
