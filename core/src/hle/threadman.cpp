@@ -166,7 +166,9 @@ std::int32_t ThreadManager::start_thread(std::int32_t thid, std::uint32_t arg_si
     if (target->status != InternalThreadState::Dormant && target->status != InternalThreadState::Stopped)
         return SCE_KERNEL_ERROR_NOT_DORMANT;
     if (static_cast<std::int32_t>(arg_size) < 0) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
-    if (arg_size > 0u && (arg_ptr == 0u || !memory.contains(arg_ptr, arg_size))) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
+    // pspautotests threads/threads/start: a NULL block gives the thread no arguments.
+    if (arg_ptr == 0u) arg_size = 0u;
+    if (arg_size > 0u && !memory.contains(arg_ptr, arg_size)) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
 
     const std::uint32_t aligned_arg_size = (arg_size + 15u) & ~15u;
     const std::uint32_t required_bytes = 256u + aligned_arg_size + 64u;
@@ -182,7 +184,7 @@ std::int32_t ThreadManager::start_thread(std::int32_t thid, std::uint32_t arg_si
     target->context.set_gpr(31, kThreadReturnSentinel);     // Return to trampoline
 
     std::uint32_t sp = target->stack_top - 256u;
-    if (arg_ptr != 0u && arg_size > 0u) {
+    if (arg_size > 0u) {
         sp -= aligned_arg_size;
         copy_guest_bytes(memory, sp, arg_ptr, arg_size);
         target->context.set_gpr(4, arg_size); // $a0 = arg_size

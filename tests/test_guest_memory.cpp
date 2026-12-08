@@ -329,7 +329,7 @@ void failed_module_start_can_be_repeated() {
     const auto uid = env.load("host0:/mod.prx");
     const auto loaded = env.max_free();
     const auto threads = env.k.threads().thread_count();
-    CHECK(env.mm(kStartModule, {uid, 4u, 0u, 0u, 0u}) == 0x800200D3u); // arguments at NULL
+    CHECK(env.mm(kStartModule, {uid, 4u, 0xDEADBEEFu, 0u, 0u}) == 0x800200D3u);
     CHECK(env.k.threads().thread_count() == threads && env.max_free() == loaded);
     CHECK(env.start(uid, 0u) == uid);
 }
