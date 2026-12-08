@@ -113,8 +113,10 @@ void semaphores() {
     CHECK(env.tm(0x4E3A1105u, {sema, 2u, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_COUNT));
     CHECK(env.tm(0x4E3A1105u, {sema, 0u, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_COUNT));
     CHECK(env.tm(0x4E3A1105u, {sema, 1u, 0u}) == 0u);
-    // poll.expected: empty -> SEMA_ZERO even for 0; signaled + 0 -> ILLEGAL_COUNT.
-    CHECK(env.tm(0x58B1F937u, {sema, 0u}) == e(SCE_KERNEL_ERROR_SEMA_ZERO));
+    // poll.expected: the count is checked first, also for an empty semaphore and id 0.
+    CHECK(env.tm(0x58B1F937u, {sema, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_COUNT));
+    CHECK(env.tm(0x58B1F937u, {0u, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_COUNT));
+    CHECK(env.tm(0x58B1F937u, {0u, 1u}) == e(SCE_KERNEL_ERROR_UNKNOWN_SEMID));
     CHECK(env.tm(0x3F53E640u, {sema, 1u}) == 0u);
     CHECK(env.tm(0x58B1F937u, {sema, 0u}) == e(SCE_KERNEL_ERROR_ILLEGAL_COUNT));
     CHECK(env.tm(0x58B1F937u, {sema, 1u}) == 0u);
@@ -223,6 +225,23 @@ void short_timeouts() {
         CHECK(longer >= 1000u && longer < 1010u);
     }
     CHECK(!env.rt.stopped());
+}
+
+// events/wait.expected "After delete": the waiter gets WAIT_DELETE and the flag's bits.
+void event_flag_delete() {
+    for (const std::uint32_t bits : {0u, 0x0Fu}) {
+        Env env;
+        auto &m = env.rt.memory();
+        env.b = env.spawn(40);
+        const auto flag = env.tm(0x55C20A00u, {kName, 0u, bits, 0u});
+        m.store32(kScratch, 0xDEADBEEFu);
+        env.tm(0x402FCF22u, {flag, 0xFFFFFFFFu, 0u, kScratch, 0u}); // A waits, B runs
+        CHECK(env.current() == env.b && m.load32(kScratch) == 0xDEADBEEFu);
+        env.tm(0xEF9E4C70u, {flag});
+        CHECK(env.current() == env.a && env.rt.cpu().gpr[2] == e(SCE_KERNEL_ERROR_WAIT_DELETE));
+        CHECK(m.load32(kScratch) == bits);
+        CHECK(env.k.threads().get_event_flag(static_cast<std::int32_t>(flag)) == nullptr);
+    }
 }
 
 void event_flag_timeouts() {
@@ -662,6 +681,7 @@ int main() {
     semaphore_signal_limits();
     event_flags();
     event_flag_timeouts();
+    event_flag_delete();
     short_timeouts();
     lw_mutexes();
     mutexes();
