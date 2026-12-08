@@ -2,6 +2,15 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Generated units register their entries from a table: 11.2 MiB more heap (#107, 2026-12-08)
+
+- [VERIFIED] Each generated unit registered its entries with one call per entry, 170,815 in total. `psp_recomp` now writes a loop over the unit's dispatch table (`kEntryIds_*`), whose non-zero slots are exactly those entries. Units without such a table keep the old form.
+- [VERIFIED] With and without `--no-transfer-records`, the generated code registers the same entries in the same order, and everything else in the 240 files is unchanged.
+- [VERIFIED] New 3DS build, same sources with the old and the new generator: `.3dsx` 47,228,196 -> 35,437,608 bytes, `.text` 35,859,840 -> 26,292,528, `.ARM.extab` 2,581,412 -> 366,512.
+- [VERIFIED] Azahar, both builds to vblank 4000 with the same input: heap 74,380 -> 85,884 KiB with the same 56,661 KiB in use, 14 of 14 frame dumps identical. Speed is the same (91 % and 92 % of real time).
+- [VERIFIED] PC: CTest 34/34, `--verify-bootstrap` PASS, two title replays of 20M dispatches with events and WAV identical to the build before the change. Event SHA-256 `1a5f566002148933522c869ed3febb9eae3d652764501d20e8437b3b1898e605`.
+- [UNVERIFIED] A real New 3DS: free memory, start time and speed.
+
 ## `psp_recomp` compiles with clang and libc++ (#106, 2026-12-08)
 
 - [VERIFIED] `codegen_main.cpp` used a `std::vector<ImagePatch>` before the struct was defined. libstdc++ accepts that, libc++ does not. The definition now stands where the forward declaration was.

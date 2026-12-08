@@ -964,6 +964,14 @@ struct GeneratedFunctionInput {
     const std::set<std::uint32_t> *import_stubs{};
 };
 
+// P3P3DS: whether emit_function_source writes the kEntryIds_ table for these
+// entries. Its non-zero slots are exactly the entries; generate_auto registers from it.
+bool uses_dense_dispatch(const std::set<std::uint32_t> &entry_labels) {
+    constexpr std::uint64_t kMaximumDenseSlots = 8192u;
+    return !entry_labels.empty() &&
+        (static_cast<std::uint64_t>(*entry_labels.rbegin() - *entry_labels.begin()) / 4u + 1u) <= kMaximumDenseSlots;
+}
+
 std::string emit_function_source(const GeneratedFunctionInput &function,
                                  const psprecomp::GuestMemory &memory,
                                  const std::string &cpp_name) {
@@ -976,10 +984,7 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
     // holes and lowers to a single jump table: two loads and one indirect jump.
     // The guarded offset/alignment test keeps the accepted PC set identical to
     // the exact comparisons it replaces.
-    constexpr std::uint64_t kMaximumDenseSlots = 8192u;
-    const bool dense_dispatch = !function.entry_labels.empty() &&
-        (static_cast<std::uint64_t>(*function.entry_labels.rbegin() - *function.entry_labels.begin()) / 4u + 1u)
-            <= kMaximumDenseSlots;
+    const bool dense_dispatch = uses_dense_dispatch(function.entry_labels);
     const std::uint32_t dense_base = function.entry_labels.empty() ? 0u : *function.entry_labels.begin();
     const std::uint32_t dense_span = function.entry_labels.empty()
         ? 0u
@@ -1771,10 +1776,20 @@ int generate_auto(const std::filesystem::path &elf_path,
             << psprecomp::hex32(generated_unit.address) << "u, " << unit_span_bytes
             << "u, &" << generated_unit.name << ", &"
             << generated_unit_cpp_entry_name(unit.bucket) << ");\n";
-        for (const auto label : unit.entries) {
-            out << "    runtime.register_function(" << psprecomp::hex32(label) << "u, &"
+        registered_entries += unit.entries.size();
+        if (uses_dense_dispatch(unit.entries)) {
+            // P3P3DS: a loop over the entry table. One call per entry made this
+            // run-once code 27 % of the 3DS .text (170,815 calls).
+            const auto first = *unit.entries.begin();
+            out << "    for (std::uint32_t i = 0u; i < " << ((*unit.entries.rbegin() - first) / 4u + 1u) << "u; ++i)\n"
+                << "        if (kEntryIds_" << generated_unit.name << "[i] != 0u) runtime.register_function("
+                << psprecomp::hex32(first) << "u + i * 4u, &"
                 << generated_unit.name << ", \"" << generated_unit.name << "\");\n";
-            ++registered_entries;
+        } else {
+            for (const auto label : unit.entries) {
+                out << "    runtime.register_function(" << psprecomp::hex32(label) << "u, &"
+                    << generated_unit.name << ", \"" << generated_unit.name << "\");\n";
+            }
         }
         out << "}\n} // namespace psprecomp\n";
         rewritten_units += write_text_if_changed(path, out.str()) ? 1u : 0u;

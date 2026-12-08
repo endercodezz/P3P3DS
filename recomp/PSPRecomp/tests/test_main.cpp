@@ -741,6 +741,10 @@ static void test_automatic_cross_unit_tail_chaining() {
             "Automatic codegen did not include cross-unit native declarations");
     require(text.find("runtime.register_generated_unit(0u, 0x08804000u, 64u, &recomp_unit_0000, &recomp_unit_0000_entry);") != std::string::npos,
             "Automatic codegen did not register the dense generated-unit fast table");
+    // P3P3DS: entries are registered by a loop over the dispatch table, not one call each.
+    require(text.find("if (kEntryIds_recomp_unit_0000[i] != 0u) runtime.register_function(0x08804000u + i * 4u, &recomp_unit_0000, \"recomp_unit_0000\");") != std::string::npos &&
+            text.find("runtime.register_function(") == text.rfind("runtime.register_function("),
+            "Automatic codegen did not register the unit entries from the dispatch table");
     std::filesystem::remove_all(root);
 #endif
 }
