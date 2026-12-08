@@ -25,7 +25,7 @@ Every known issue is tracked on [GitHub Issues](https://github.com/endercodezz/P
 | No sound ([#14](https://github.com/endercodezz/P3P3DS/issues/14)) | everywhere | not implemented on 3DS (the PC runner mixes it) |
 | Opening movie skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)) | boot | no H.264 / ATRAC3plus decoder |
 | Saves are stored without the PSP's encryption ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | `sdmc:/p3p3ds/ms0/PSP/SAVEDATA/` | the Builder [imports PSP and PPSSPP saves](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves |
-| Old 3DS / 2DS stops at start with "Out of memory" ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | boot | not supported; needs a different approach (about 112 MB needed, at most 96 MB available) |
+| Old 3DS / 2DS stops at start with "Out of memory" ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | boot | not supported; needs a different approach (about 112 MB needed up to 0.3.3, about 11 MB less since 0.3.4; at most 96 MB available) |
 
 Defects found in the code review of 2026-10-08, not fixed yet (evidence and tests: [`docs/CURRENT_STATE.md`](docs/CURRENT_STATE.md), "Code review"):
 
@@ -155,11 +155,18 @@ The top screen shows the game, the bottom screen authorship and a live debug rep
 | L / R, START, SELECT | L / R, START, SELECT |
 | START + SELECT | quit P3P3DS |
 
-What to expect today: logos, title screen, main menu, NEW GAME and the following scenes, rendered by the GPU at about 30 fps on a New 3DS (the runner never runs faster than real time); **no sound**; battles start but render almost black (no lighting or skinning yet); the opening movie is skipped automatically (no video decoder yet; an empty `sdmc:/p3p3ds/play_movies.txt` disables the skip); saves are chosen in a menu on the bottom screen (D-Pad, B confirm, A back) and stored in `sdmc:/p3p3ds/ms0/PSP/SAVEDATA/` - they are not compatible with PSP or PPSSPP saves; 3D scenes have no lighting yet.
+What to expect today:
 
-**Old 3DS / 2DS** cannot run P3P3DS yet. Support is planned, but not soon: today it needs about 112 MB of application memory and the New 3DS CPU speed, while the Old 3DS offers at most 96 MB and a 268 MHz CPU without L2 cache, so it needs a different approach rather than tuning (see [`docs/NEXT_STEPS.md`](docs/NEXT_STEPS.md)).
+- The game is drawn by the GPU and never runs faster than real time: 28-30 fps in the dorm, 30 fps most of the time in dialogue, 16-25 fps in battle (0.3.0 on a New 2DS XL). Battles are drawn correctly, with lighting. Parts of the game after the first battle are mostly untested.
+- **No sound** yet.
+- The opening movie is skipped, because there is no video decoder yet. An empty `sdmc:/p3p3ds/play_movies.txt` turns the skip off.
+- Saving and loading use a menu on the bottom screen (D-Pad to choose, B to confirm, A to go back). Saves are in `sdmc:/p3p3ds/ms0/PSP/SAVEDATA/`. PSP and PPSSPP saves can be [imported](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves.
 
-Memory [UNVERIFIED on hardware]: the runner needs about 112 MB of application memory (44 MB of code, 32 MB of PSP RAM, the runtime and GPU buffers). If the bottom screen reports that it ran out of memory, the Homebrew Launcher was started with a smaller memory mode than the game needs.
+The current problems are listed under [Known issues](#known-issues-new-3ds-maintainers-tests-on-a-new-2ds-xl).
+
+**Old 3DS / 2DS** cannot run P3P3DS yet. Support is planned, but not soon: it needed about 112 MB of application memory up to 0.3.3 (about 11 MB less since 0.3.4, measured in Azahar) and the New 3DS CPU speed, while the Old 3DS offers at most 96 MB and a 268 MHz CPU without L2 cache, so it needs a different approach rather than tuning (see [`docs/NEXT_STEPS.md`](docs/NEXT_STEPS.md)).
+
+Memory [UNVERIFIED on hardware]: up to 0.3.3 the runner needed about 112 MB of application memory (code, 32 MB of PSP RAM, the runtime and GPU buffers); 0.3.4 needs about 11 MB less in Azahar. If the bottom screen reports that it ran out of memory, the Homebrew Launcher was started with a smaller memory mode than the game needs.
 
 Emulator: Azahar works too — enable New 3DS mode, put the ISO in its virtual SD card under `p3p3ds/`, and open the `.3dsx`.
 
@@ -214,7 +221,7 @@ Decrypted P3P Executable (Allegrex MIPS ELF) + community CWCheat patches
 
 1. **Game Machine Code:** Recompiled offline into native C++ translation units; PCs the static analysis missed are executed by an interpreter whose semantics mirror the code generator (checked by a differential test).
 2. **PSP Kernel & Services:** A lightweight High-Level Emulation (HLE) runtime implementing only what P3P imports, with contracts taken from uOFW, PSPSDK and pspautotests hardware output.
-3. **Graphics Engine (GE):** Display lists are executed in `core/`; a renderer interface lets the PC reference rasterizer and a future PICA200 (`citro3d`) backend share the same command processing.
+3. **Graphics Engine (GE):** Display lists are executed in `core/`; a renderer interface lets the PC reference rasterizer and the PICA200 (`citro3d`) renderer share the same command processing.
 4. **Audio:** Guest PCM (`sceAudio`, `sceSasCore`, CRI middleware) is mixed on the virtual clock; on 3DS it is intended for the hardware DSP (`ndsp`).
 
 ---
@@ -223,8 +230,8 @@ Decrypted P3P Executable (Allegrex MIPS ELF) + community CWCheat patches
 
 This project targets the **New Nintendo 3DS / New 3DS XL / New 2DS XL** exclusively (Old 3DS / 2DS is not supported yet; planned for much later):
 - **CPU:** Quad-core ARM11 MPCore @ 804 MHz with L2 cache enabled via `osSetSpeedupEnable(true)` (vs 268 MHz on Old 3DS).
-- **RAM:** 256 MB FCRAM (vs 128 MB on Old 3DS). The `.3dsx` currently holds 44 MB of recompiled code plus the 32 MB guest RAM and the runtime; a `.cia` can request a larger memory mode.
-- **Worker Core:** Core 2 needs exheader kernel flag `0x2000` (libctru `thread.h`); whether the `.3dsx` can use it under the Homebrew Launcher is not yet tested. The runtime currently uses only Core 0 (`docs/3DS_PLATFORM.md` section 3).
+- **RAM:** 256 MB FCRAM (vs 128 MB on Old 3DS). The 35 MB `.3dsx` is loaded into it, next to the 32 MB guest RAM and the runtime's own memory; a `.cia` can request a larger memory mode.
+- **Worker Core:** since 0.3.0 the GE back end runs on core 2 beside the game's code on core 0. It works from the Homebrew Launcher on a New 2DS XL (start probe: `core2 ok, parallel x1.98`).
 
 ---
 
@@ -251,7 +258,7 @@ Modding support and fan translations are first-class architectural requirements:
   disc0:/PSP_GAME/USRDIR/umd0.cpk, umd1.cpk (original game archives)
   ```
   On PC, `--mods <dir>` maps `ms0:/PSP/P3P` to a host directory.
-- **Texture packs (work in progress, [#23](https://github.com/endercodezz/P3P3DS/issues/23), [#56](https://github.com/endercodezz/P3P3DS/issues/56)):** existing P3P packs are PPSSPP packs (`textures.ini` + PNG). `tools/texpack` (Rust, host only) checks a pack and encodes PNG into New 3DS texture data; the runtime does not load packs yet. From `tools/texpack`: `cargo run --release -- inspect <pack dir>` and `cargo run --release -- encode <image.png> --format rgba8|rgb8|rgb565|rgba5551|rgba4 --out <file>` (the same bytes as devkitPro `tex3ds -r -z none`). The runtime computes PPSSPP-compatible texture keys (`core/include/p3p3ds/ge/texture_replacement.hpp`); to see how much of a pack a PC run would find: `cargo run --release -- keys <pack dir> > keys.txt`, then `p3p_pc_bootstrap ... --texture-keys keys.txt --texture-keys-report keys.csv` (prints `[TEXKEYS]`, the CSV lists every texture key and whether the pack has it). `cargo run --release -- build <pack dir> <out dir> [--max-size 512] [--format auto|rgba8|...]` converts a pack into the New 3DS pack format (`index.bin` + `textures.bin`, documented in `tools/texpack/src/build.rs`): images downscaled to at most `--max-size` texels per side, RGB565 / RGBA5551 / RGBA4 chosen from the alpha channel. Using a converted pack: copy `index.bin` and `textures.bin` to `sdmc:/p3p3ds/textures/` on the New 3DS (the bottom-screen report's `texpack:` line shows the texture count, replaced uploads, KiB and the milliseconds spent reading them), or run the PC runner with `--texture-pack <out dir>`.
+- **Texture packs (work in progress, [#23](https://github.com/endercodezz/P3P3DS/issues/23), [#56](https://github.com/endercodezz/P3P3DS/issues/56)):** existing P3P packs are PPSSPP packs (`textures.ini` + PNG). `tools/texpack` (Rust, host only) checks and converts a pack. The PC runner replaces textures with a converted pack; the New 3DS build has the same support, but it is not yet tested on Azahar or a console. From `tools/texpack`: `cargo run --release -- inspect <pack dir>` and `cargo run --release -- encode <image.png> --format rgba8|rgb8|rgb565|rgba5551|rgba4 --out <file>` (the same bytes as devkitPro `tex3ds -r -z none`). The runtime computes PPSSPP-compatible texture keys (`core/include/p3p3ds/ge/texture_replacement.hpp`); to see how much of a pack a PC run would find: `cargo run --release -- keys <pack dir> > keys.txt`, then `p3p_pc_bootstrap ... --texture-keys keys.txt --texture-keys-report keys.csv` (prints `[TEXKEYS]`, the CSV lists every texture key and whether the pack has it). `cargo run --release -- build <pack dir> <out dir> [--max-size 512] [--format auto|rgba8|...]` converts a pack into the New 3DS pack format (`index.bin` + `textures.bin`, documented in `tools/texpack/src/build.rs`): images downscaled to at most `--max-size` texels per side, RGB565 / RGBA5551 / RGBA4 chosen from the alpha channel. Using a converted pack: copy `index.bin` and `textures.bin` to `sdmc:/p3p3ds/textures/` on the New 3DS (the bottom-screen report's `texpack:` line shows the texture count, replaced uploads, KiB and the milliseconds spent reading them), or run the PC runner with `--texture-pack <out dir>`.
 - **Translation & Mod Support (Future Goal):** The architecture aims to support community translations (such as Russian, Spanish, German, French) and mods via VFS redirection. Note that translations are not guaranteed to be drop-in asset-only packages: individual localizations may require custom font sheets, character encoding tables, `.bmd`/`.bf` script handling, or runtime executable hooks (such as glyph-spacing/kerning adjustments).
 
 ---
