@@ -77,6 +77,30 @@ void start_thread_with_null_args() {
     }
 }
 
+// signal.expected "Same + 2": waiting threads count against the maximum.
+void semaphore_signal_limits() {
+    Env env;
+    env.b = env.spawn(40);
+    const auto sema = env.tm(0xD6DA4BA1u, {kName, 0u, 0u, 1u, 0u});
+    const auto *object = env.k.threads().get_sema(static_cast<std::int32_t>(sema));
+    env.tm(0x4E3A1105u, {sema, 1u, 0u}); // A waits, B runs
+    CHECK(env.current() == env.b);
+    CHECK(env.tm(0x3F53E640u, {sema, 3u}) == e(SCE_KERNEL_ERROR_SEMA_OVERFLOW)); // one too many, even with A released
+    CHECK(env.current() == env.b && object->count == 0 && object->waiters.size() == 1u);
+    env.tm(0x3F53E640u, {sema, 2u});
+    CHECK(env.current() == env.a);
+    CHECK(env.rt.cpu().gpr[2] == 0u);
+    CHECK(object->count == 1 && object->waiters.empty());
+
+    // Negative signals are legal; large ones must not wrap to a positive count.
+    CHECK(env.tm(0x3F53E640u, {sema, 0x80000000u}) == 0u);
+    CHECK(env.tm(0x3F53E640u, {sema, 0x80000000u}) == 0u);
+    CHECK(env.tm(0x58B1F937u, {sema, 1u}) == e(SCE_KERNEL_ERROR_SEMA_ZERO));
+    CHECK(env.tm(0x3F53E640u, {sema, 1u}) == 0u);
+    CHECK(object->count < 0);
+    CHECK(!env.rt.stopped());
+}
+
 void semaphores() {
     Env env;
     CHECK(env.tm(0xD6DA4BA1u, {0u, 0u, 0u, 2u, 0u}) == e(SCE_KERNEL_ERROR_ERROR));          // NULL name
@@ -603,6 +627,7 @@ namespace { void audio_contracts(); }
 int main() {
     start_thread_with_null_args();
     semaphores();
+    semaphore_signal_limits();
     event_flags();
     event_flag_timeouts();
     lw_mutexes();

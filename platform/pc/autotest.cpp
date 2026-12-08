@@ -100,6 +100,25 @@ int main(int argc, char **argv) {
         }
         c.set_gpr(2, 0u);
     });
+    // The same for semaphores: every threads/semaphores program prints it.
+    rt.register_hle("ThreadManForUser", 0xBC6FEBC5u, [&kernel](psprecomp::Runtime &r, psprecomp::AllegrexContext &c) {
+        const auto *sema = kernel.threads().get_sema(static_cast<std::int32_t>(c.gpr[4]));
+        if (!sema) { c.set_gpr(2, static_cast<std::uint32_t>(p3p3ds::hle::SCE_KERNEL_ERROR_UNKNOWN_SEMID)); return; }
+        auto &m = r.memory();
+        const auto address = c.gpr[5];
+        constexpr std::uint32_t size = 56u; // SceKernelSemaInfo
+        if (!m.contains(address, size)) { c.set_gpr(2, 0x800200D3u); return; }
+        m.zero(address, size);
+        m.store32(address, size);
+        for (std::uint32_t i = 0; i < 31u && i < sema->name.size(); ++i)
+            m.store8(address + 4u + i, static_cast<std::uint8_t>(sema->name[i]));
+        m.store32(address + 36u, sema->attr);
+        m.store32(address + 40u, static_cast<std::uint32_t>(sema->init));
+        m.store32(address + 44u, static_cast<std::uint32_t>(sema->count));
+        m.store32(address + 48u, static_cast<std::uint32_t>(sema->max));
+        m.store32(address + 52u, static_cast<std::uint32_t>(sema->waiters.size()));
+        c.set_gpr(2, 0u);
+    });
     // Program exit and harness completion stop the run.
     for (const auto nid : {0x05572A5Fu, 0x2AC9954Bu}) // sceKernelExitGame, sceKernelExitGameWithStatus
         rt.register_hle("LoadExecForUser", nid, [](psprecomp::Runtime &r, psprecomp::AllegrexContext &) { r.stop("Program exited"); });
