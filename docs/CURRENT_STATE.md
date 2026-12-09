@@ -2,6 +2,14 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## 3DS renderer: a failed start is reported (#136, 2026-12-10)
+
+- [VERIFIED, source] `GpuRenderer::GpuRenderer` ignored the results of `C3D_Init`, `C3D_RenderTargetCreate`, `DVLB_ParseFile`, `linearAlloc` (vertex/index arena, 1.25 MiB), `vramAlloc` (depth buffer) and `C3D_TexInit` (framebuffer texture). [INFERRED] Out of linear memory or VRAM, the app went on with null buffers and crashed at the first draw.
+- Each step is checked now. On failure `GpuRenderer::fail` releases what was made (`release()`, also used by the destructor; every part only if it exists) and throws `GPU renderer: <what> (linear free N KiB, VRAM free N KiB)`; `main()` already reports exceptions under stage `init gpu`. The destructor also closes an unfinished GPU trace file.
+- [VERIFIED] Azahar (portable copy in `.tmp/repro/azahar`, own SD), autotest without input to vblank 1500: the build runs as before (10,038 draws, `stage: run`, `failed alloc: 0`). A temporary build asking 64 MiB for the arena (linear heap 12 MiB) stops with `Exception: GPU renderer: no linear memory for the vertex arena (linear free 9945 KiB, VRAM free 5769 KiB)`, `stage: init gpu`. The committed source rebuilds to the same `.3dsx`, byte for byte, as the one run.
+- [UNVERIFIED] On hardware.
+- Seen in the same report: `app mem free: 4165632 KiB / 98304 KiB` wraps below zero (in use 126,976 KiB is larger than the region size): to fix with the memory diagnostics item of the audit.
+
 ## One back-face culling rule for 2D and 3D draws (#6, 2026-12-09)
 
 - [VERIFIED] PSP hardware culls by one screen-space rule in through (2D) and transform (3D) mode: pspautotests `tests/gpu/commands/cull` draws the same boxes in both modes, and its `.expected` (recorded on a PSP) gives the same result for both. CULL (0x9B) = 1 keeps triangles with area > 0 on screen (y down; the test's "cw" fan), CULL = 0 keeps area < 0; sprites and clear mode are never culled. PPSSPP's software rasterizer does the same (`GPU/Software/TransformUnit.cpp` takes the cull type from the CULL bit in both modes; `BinManager::AddTriangle` tests screen-space winding). `p3p_autotest` cannot run that PRX (it stops at the GE finish callback), so `test_ge_renderer` case 6 now checks its table: 32 cases, 2D and 3D, normal and clear mode. 8 of them fail with the old code (2D culling and clear mode), 0 with the new.
