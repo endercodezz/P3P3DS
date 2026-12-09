@@ -7,7 +7,26 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+# Memory and undefined-behaviour checks for the host build and its tests, in a
+# separate build directory (CI job "Sanitizers"). Linux/macOS: ASan (with
+# LeakSanitizer on Linux) and UBSan, which need their runtime libraries, so
+# nothing is linked statically. MinGW has no ASan runtime: UBSan in trap mode
+# (an illegal instruction at the fault, no library) and libstdc++ assertions.
+option(P3P_SANITIZE "Build with AddressSanitizer, LeakSanitizer and UBSan (trap-mode UBSan on MinGW)" OFF)
+if(P3P_SANITIZE)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "P3P_SANITIZE needs GCC or Clang")
+    endif()
+    add_compile_definitions(_GLIBCXX_ASSERTIONS)
+    if(MINGW)
+        add_compile_options(-fsanitize=undefined -fsanitize-undefined-trap-on-error -fno-sanitize-recover=all)
+    else()
+        add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address,undefined)
+    endif()
+endif()
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT (P3P_SANITIZE AND NOT MINGW))
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static -static-libgcc -static-libstdc++")
 endif()
 
