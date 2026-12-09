@@ -3,7 +3,7 @@
 
 Lays out a release package in a scratch folder (P3P3DS-Builder + tools/ with
 p3p-texpack and p3p-cpk, as make_release.py does), then runs
-  --install-texture-pack <tools/texpack/tests/fixtures> --sd <fake SD>
+  --install-texture-pack <tools/texpack/tests/fixtures> --sd <fake SD or plain folder>
   --install-mod <mod folder> --iso <synthetic ULUS10512 image> --sd <fake SD>
 and checks what lands on the SD card. Everything is synthetic: the image has a
 PARAM.SFO with DISC_ID ULUS10512, an EBOOT.BIN placeholder and two tiny CPKs
@@ -97,8 +97,13 @@ def test_texture_pack(builder, release, scratch):
     fixtures = ROOT / "tools/texpack/tests/fixtures"
     sd = scratch / "sd_tex"
     (sd / "p3p3ds").mkdir(parents=True)
-    no_card = run(builder, "--install-texture-pack", fixtures, "--sd", scratch / "missing")
-    check(no_card.returncode == 1 and "no p3p3ds folder" in no_card.stdout, "a folder without p3p3ds/ is refused")
+    no_folder = run(builder, "--install-texture-pack", fixtures, "--sd", scratch / "missing")
+    check(no_folder.returncode == 1 and "does not exist" in no_folder.stdout, "a folder that does not exist is refused")
+    plain = scratch / "plain_folder"  # any folder: the console makes p3p3ds/ in it
+    plain.mkdir()
+    made = run(builder, "--install-texture-pack", fixtures, "--sd", plain)
+    check(made.returncode == 0 and "Made the folder" in made.stdout and (plain / "p3p3ds/textures/index.bin").is_file(),
+          "a folder without p3p3ds/ gets one")
     first = run(builder, "--install-texture-pack", fixtures, "--sd", sd)
     target = sd / "p3p3ds/textures"
     check(first.returncode == 0, "texture pack installs")
@@ -109,7 +114,7 @@ def test_texture_pack(builder, release, scratch):
     for name in ("index.bin", "textures.bin"):
         check((target / name).read_bytes() == (direct / name).read_bytes(), f"{name} equals p3p-texpack build")
     again = run(builder, "--install-texture-pack", fixtures, "--sd", sd)
-    check(again.returncode == 1 and "already has a texture pack" in again.stdout, "an installed pack is not replaced silently")
+    check(again.returncode == 1 and "already a texture pack" in again.stdout, "an installed pack is not replaced silently")
     replaced = run(builder, "--install-texture-pack", fixtures, "--sd", sd, "--replace")
     check(replaced.returncode == 0 and (sd / "p3p3ds/textures.old/index.bin").is_file(), "--replace keeps the old pack in textures.old")
     not_pack = run(builder, "--install-texture-pack", sd, "--sd", sd, "--replace")
@@ -147,7 +152,7 @@ def test_mod(builder, scratch):
     check((target / "data/other.bin").read_bytes() == b"OTHER", "changed file of umd1.cpk is in bind/")
     check("unresolved data/image/a.tmx" in first.stdout, "an unplaceable file is reported")
     again = run(builder, "--install-mod", mod, "--iso", image, "--sd", sd)
-    check(again.returncode == 1 and "already has a mod" in again.stdout, "an installed mod is not replaced silently")
+    check(again.returncode == 1 and "already a mod" in again.stdout, "an installed mod is not replaced silently")
     (mod / "data/plain.bin").write_bytes(b"newer plain")
     replaced = run(builder, "--install-mod", mod, "--iso", image, "--sd", sd, "--replace")
     check(replaced.returncode == 0 and (target / "data/plain.bin").read_bytes() == b"newer plain", "--replace installs the new mod")

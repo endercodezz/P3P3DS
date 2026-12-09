@@ -130,17 +130,19 @@ The save goes to the same slot. If that slot is taken, the Builder asks first (c
 
 ### Texture packs and mods
 
-The Builder package has the mod tools in `tools/`: `p3p-texpack` (texture packs) and `p3p-cpk` (CPK archives), described under [Development Workflow](#cpk-tool-zig-0171) and [Modding](#modding--localization-architecture-design-goals). The Builder's **Mods** tab runs them for you, with your SD card chosen:
+The Builder package has the mod tools in `tools/`: `p3p-texpack` (texture packs) and `p3p-cpk` (CPK archives), described under [Development Workflow](#cpk-tool-zig-0171) and [Modding](#modding--localization-architecture-design-goals). The Builder's **Mods** tab runs them for you. Everything goes into the `p3p3ds` folder of the place you choose under **Install to**: your 3DS SD card, where P3P3DS reads it (`sdmc:/p3p3ds/`), or any folder whose `p3p3ds` folder you copy to the root of the card later. If that place has no `p3p3ds` folder yet, the Builder asks before it makes one (a wrong drive is the usual cause).
 
 - **Install texture pack**: a pack made for PPSSPP (the folder with `textures.ini`) is converted for the 3DS (`p3p-texpack build`, at most 512 texels per side) into `p3p3ds/textures/`.
-- **Install mod**: a mod folder laid out like `bind/` (`data/...`) or a mod's `.cpk` is compared with your ISO and built into `p3p3ds/mods/bind/` (`p3p-cpk bind` against `umd0.cpk` and `umd1.cpk`). Files it cannot place, such as ones inside an `.spr`, are listed; the game keeps its own copies of those.
+- **Install mod**: a mod's folder (the one with `data` inside, laid out like `bind/`) or its `.cpk` is compared with your ISO and built into `p3p3ds/mods/bind/` (`p3p-cpk bind` against `umd0.cpk` and `umd1.cpk`). Files it cannot place, such as ones inside an `.spr`, are listed; the game keeps its own copies of those.
 
 An installed pack or mod is replaced only after you agree (console: `--replace`), and the old one is kept in a folder ending in `.old`. **Open tools folder** opens `tools/` for using the tools from a command prompt. On Linux, or in a console:
 
 ```bash
-P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card> [--max-size <n>] [--replace]
-P3P3DS-Builder --install-mod <mod folder|mod.cpk> --iso <your ISO> --sd <SD card> [--replace]
+P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]
+P3P3DS-Builder --install-mod <mod folder|mod.cpk> --iso <your ISO> --sd <SD card or folder> [--replace]
 ```
+
+In a console the `p3p3ds` folder is made without asking.
 
 ### By hand (developers)
 

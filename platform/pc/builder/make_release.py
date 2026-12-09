@@ -63,10 +63,12 @@ How to use
 To continue a save from a PSP or PPSSPP, use the "Import a save" tab.
 
 Mods
-  The "Mods" tab puts a texture pack made for PPSSPP (the folder with
-  textures.ini) on the SD card, converted for the 3DS (\\p3p3ds\\textures), and a
-  mod (a folder laid out like bind\\, or a .cpk) compared with your ISO
-  (\\p3p3ds\\mods\\bind). An installed one is kept in a folder ending in .old.
+  The "Mods" tab installs a texture pack made for PPSSPP (the folder with
+  textures.ini), converted for the 3DS, into p3p3ds\\textures, and a mod (its
+  folder with data inside, or its .cpk), compared with your ISO, into
+  p3p3ds\\mods\\bind. "Install to" is your 3DS SD card, or any folder whose
+  p3p3ds folder you copy to the root of the card later. An installed one is
+  kept in a folder ending in .old.
   The tools behind it are in the tools folder and work from a command prompt:
     tools\\p3p-texpack.exe   inspect / keys / build / encode   (texture packs)
     tools\\p3p-cpk.exe       list / extract / diff / bind / patch  (CPK archives)
@@ -107,11 +109,12 @@ How to use
 To continue a save from a PSP or PPSSPP:
   ./P3P3DS-Builder --import-save <save folder> --sd <SD card> [--replace]
 
-Mods (texture packs made for PPSSPP, mods laid out like bind/ or as a .cpk):
-  ./P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card> [--replace]
-      -> /p3p3ds/textures (converted for the 3DS)
-  ./P3P3DS-Builder --install-mod <mod folder|mod.cpk> --iso <your ISO> --sd <SD card> [--replace]
-      -> /p3p3ds/mods/bind
+Mods (texture packs made for PPSSPP, mods as a folder with data/ or a .cpk):
+  ./P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card or folder> [--replace]
+      -> <SD card or folder>/p3p3ds/textures (converted for the 3DS)
+  ./P3P3DS-Builder --install-mod <mod folder|mod.cpk> --iso <your ISO> --sd <SD card or folder> [--replace]
+      -> <SD card or folder>/p3p3ds/mods/bind
+  A folder that is not the SD card: copy its p3p3ds folder to the root of the card.
   An installed one is kept in a folder ending in .old. The tools themselves:
     tools/p3p-texpack   inspect / keys / build / encode   (texture packs)
     tools/p3p-cpk       list / extract / diff / bind / patch  (CPK archives)

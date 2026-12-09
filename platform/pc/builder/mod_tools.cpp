@@ -29,11 +29,19 @@ std::string tail(const std::vector<std::string> &lines, std::size_t n = 12) {
     return s;
 }
 
-fs::path p3p3ds_folder(const fs::path &sd) {
+// <destination>/p3p3ds; it is made only when the tool succeeded (put_in_place).
+fs::path p3p3ds_folder(const fs::path &destination, const InstallOptions &options, InstalledMod &result) {
     std::error_code ec;
-    if (!fs::is_directory(sd / "p3p3ds", ec))
-        throw std::runtime_error("There is no p3p3ds folder here. Choose the SD card that P3P3DS is installed on.");
-    return sd / "p3p3ds";
+    if (destination.empty() || !fs::is_directory(destination, ec))
+        throw std::runtime_error("The folder " + destination.string() + " does not exist.");
+    const fs::path folder = destination / "p3p3ds";
+    if (!fs::is_directory(folder, ec)) {
+        if (!options.create_folder)
+            throw NoP3P3DSFolder("There is no p3p3ds folder in " + destination.string() +
+                                 ". P3P3DS makes it on the SD card when it first starts.");
+        result.created_folder = true;
+    }
+    return folder;
 }
 
 bool occupied(const fs::path &target) {
@@ -82,21 +90,21 @@ fs::path mod_tool(const fs::path &tools_dir, const char *name) {
 #endif
 }
 
-InstalledMod install_texture_pack(const fs::path &tools_dir, const fs::path &pack, const fs::path &sd, const fs::path &work,
-                                  bool replace, const std::atomic<bool> &cancel, unsigned max_size) {
+InstalledMod install_texture_pack(const fs::path &tools_dir, const fs::path &pack, const fs::path &destination, const fs::path &work,
+                                  const InstallOptions &options, const std::atomic<bool> &cancel) {
     std::error_code ec;
     if (!fs::is_regular_file(pack / "textures.ini", ec))
         throw std::runtime_error("This folder has no textures.ini: choose the folder of a texture pack made for PPSSPP.");
     InstalledMod result;
-    result.target = p3p3ds_folder(sd) / "textures";
+    result.target = p3p3ds_folder(destination, options, result) / "textures";
     const bool was_occupied = occupied(result.target);
-    if (was_occupied && !replace) throw TargetOccupied("The SD card already has a texture pack.");
+    if (was_occupied && !options.replace) throw TargetOccupied("There is already a texture pack in " + result.target.string() + ".");
     const fs::path exe = require_tool(tools_dir, "p3p-texpack");
 
     fs::create_directories(work);
     const fs::path out = fresh(work / "texpack");
     const fs::path log = work / "texpack.log";
-    const int code = run_program({exe, "build", pack, out, "--max-size", std::to_string(max_size)}, log, cancel);
+    const int code = run_program({exe, "build", pack, out, "--max-size", std::to_string(options.max_size)}, log, cancel);
     const auto lines = read_lines(log);
     if (code != 0) throw std::runtime_error("p3p-texpack could not convert the pack:\n" + tail(lines));
     for (const auto &l : lines)
@@ -106,18 +114,18 @@ InstalledMod install_texture_pack(const fs::path &tools_dir, const fs::path &pac
     return result;
 }
 
-InstalledMod install_mod(const fs::path &tools_dir, const fs::path &mod, const fs::path &iso, const fs::path &sd,
-                         const fs::path &work, bool replace, const std::atomic<bool> &cancel) {
+InstalledMod install_mod(const fs::path &tools_dir, const fs::path &mod, const fs::path &iso, const fs::path &destination,
+                         const fs::path &work, const InstallOptions &options, const std::atomic<bool> &cancel) {
     std::error_code ec;
     std::string ext = mod.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (!fs::is_directory(mod, ec) && !(fs::is_regular_file(mod, ec) && ext == ".cpk"))
-        throw std::runtime_error("Choose a mod folder (laid out like bind/, with data/...) or a mod's .cpk file.");
+        throw std::runtime_error("Choose the mod's folder (the one with data inside) or the mod's .cpk file.");
     if (const auto problem = Pipeline::check_iso(iso); !problem.empty()) throw std::runtime_error(problem);
     InstalledMod result;
-    result.target = p3p3ds_folder(sd) / "mods" / "bind";
+    result.target = p3p3ds_folder(destination, options, result) / "mods" / "bind";
     const bool was_occupied = occupied(result.target);
-    if (was_occupied && !replace) throw TargetOccupied("The SD card already has a mod in p3p3ds\\mods\\bind.");
+    if (was_occupied && !options.replace) throw TargetOccupied("There is already a mod in " + result.target.string() + ".");
     const fs::path exe = require_tool(tools_dir, "p3p-cpk");
 
     fs::create_directories(work);

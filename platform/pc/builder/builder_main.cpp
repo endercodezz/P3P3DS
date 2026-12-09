@@ -6,8 +6,9 @@
 // Linux and other POSIX hosts: console only, same options (`--cli` optional).
 // `--import-save <save folder> --sd <SD card> [--replace]` brings a PSP or
 // PPSSPP save to P3P3DS instead of building; the window has a tab for it.
-// `--install-texture-pack <pack> --sd <SD card>` and `--install-mod <mod>
-// --iso <iso> --sd <SD card>` run the mod tools in tools/ (Mods tab, mod_tools.hpp).
+// `--install-texture-pack <pack> --sd <SD card or folder>` and `--install-mod
+// <mod> --iso <iso> --sd <SD card or folder>` run the mod tools in tools/ (Mods
+// tab, mod_tools.hpp); the result goes to <SD card or folder>/p3p3ds/.
 #include "mod_tools.hpp"
 #include "pipeline.hpp"
 #include "save_import.hpp"
@@ -99,16 +100,22 @@ struct ModRequest {
 
 int run_mod_install(const fs::path &exe_dir, const ModRequest &r) {
     if (r.sd.empty() || r.texture_pack.empty() == r.mod.empty() || (!r.mod.empty() && r.iso.empty())) {
-        std::printf("usage: --install-texture-pack <pack folder> --sd <SD card> [--max-size <n>] [--replace]\n"
-                    "       --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card> [--replace]\n");
+        std::printf("usage: --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
+                    "       --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
+                    "The result goes to <SD card or folder>/p3p3ds/ (made when missing).\n");
         return 2;
     }
     const std::atomic<bool> never{false};
     try {
         const fs::path tools = exe_dir / "tools", work = exe_dir / "work" / "mods";
-        const auto done = r.mod.empty() ? install_texture_pack(tools, r.texture_pack, r.sd, work, r.replace, never, r.max_size)
-                                        : install_mod(tools, r.mod, r.iso, r.sd, work, r.replace, never);
+        InstallOptions options;
+        options.replace = r.replace;
+        options.create_folder = true; // named on the command line: no question to ask
+        options.max_size = r.max_size;
+        const auto done = r.mod.empty() ? install_texture_pack(tools, r.texture_pack, r.sd, work, options, never)
+                                        : install_mod(tools, r.mod, r.iso, r.sd, work, options, never);
         for (const auto &n : done.notes) std::printf("%s\n", n.c_str());
+        if (done.created_folder) std::printf("Made the folder %s.\n", (r.sd / "p3p3ds").string().c_str());
         std::printf("%s\nInstalled in %s\n", done.summary.c_str(), done.target.string().c_str());
         if (done.replaced) std::printf("The previous one is in %s.old.\n", done.target.string().c_str());
     } catch (const TargetOccupied &e) {
@@ -142,7 +149,7 @@ enum Page { Welcome, Setup, Build, Finish, Import, Mods }; // Import, Mods: the 
 
 // What a Mods tab worker posts back (WM_MOD_DONE).
 struct ModOutcome {
-    bool texture_pack{}, occupied{};
+    bool texture_pack{}, occupied{}, no_folder{};
     std::string error; // empty: done
     InstalledMod result;
 };
@@ -161,6 +168,7 @@ struct App {
     HWND mod_sd{}, pack{}, pack_install{}, mod{}, mod_iso{}, mod_install{}, mod_status{};
     std::thread mod_worker;
     std::atomic<bool> mod_cancel{false};
+    InstallOptions mod_options; // of the running install, for the follow-up questions
     bool mod_busy{};
     std::wstring update_page;
     fs::path exe_dir;
@@ -309,24 +317,28 @@ void start_import() {
 }
 
 // Runs one Mods tab action on a worker thread; WM_MOD_DONE reports it.
-void start_mod_install(bool texture_pack, bool replace) {
+void start_mod_install(bool texture_pack, InstallOptions options) {
     const fs::path tools = app.exe_dir / "tools", work = app.exe_dir / "work" / "mods";
     const fs::path sd = text_of(app.mod_sd), pack = text_of(app.pack), mod = text_of(app.mod), iso = text_of(app.mod_iso);
     if (app.mod_worker.joinable()) app.mod_worker.join();
+    app.mod_options = options;
     app.mod_busy = true;
     app.mod_cancel = false;
     validate_mods();
     EnableWindow(app.tabs, FALSE);
     SetWindowTextW(app.cancel, L"Cancel");
     SetWindowTextW(app.mod_status, texture_pack ? L"Converting the texture pack for the 3DS. A large pack takes a few minutes..."
-                                                : L"Comparing the mod with your game and preparing it...");
+                                                : L"Comparing the mod with your ISO and preparing it...");
     const HWND wnd = app.wnd;
     app.mod_worker = std::thread([=] {
         auto *out = new ModOutcome;
         out->texture_pack = texture_pack;
         try {
-            out->result = texture_pack ? install_texture_pack(tools, pack, sd, work, replace, app.mod_cancel)
-                                       : install_mod(tools, mod, iso, sd, work, replace, app.mod_cancel);
+            out->result = texture_pack ? install_texture_pack(tools, pack, sd, work, options, app.mod_cancel)
+                                       : install_mod(tools, mod, iso, sd, work, options, app.mod_cancel);
+        } catch (const NoP3P3DSFolder &e) {
+            out->no_folder = true;
+            out->error = e.what();
         } catch (const TargetOccupied &e) {
             out->occupied = true;
             out->error = e.what();
@@ -337,7 +349,7 @@ void start_mod_install(bool texture_pack, bool replace) {
     });
 }
 
-void mod_done(std::unique_ptr<ModOutcome> o) {
+void mod_done(std::unique_ptr<ModOutcome> o, InstallOptions options) {
     if (app.mod_worker.joinable()) app.mod_worker.join();
     app.mod_busy = false;
     EnableWindow(app.tabs, TRUE);
@@ -346,18 +358,31 @@ void mod_done(std::unique_ptr<ModOutcome> o) {
     SetWindowTextW(app.mod_status, L"");
     validate_mods();
     const wchar_t *caption = o->texture_pack ? L"Install a texture pack" : L"Install a mod";
+    if (o->no_folder) {
+        const std::wstring text = widen(o->error) +
+            L"\n\nIs this the right place? Create the p3p3ds folder here and install into it? "
+            L"If this is not your 3DS SD card, copy the p3p3ds folder to the root of the card afterwards.";
+        options.create_folder = true;
+        if (MessageBoxW(app.wnd, text.c_str(), caption, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES)
+            start_mod_install(o->texture_pack, options);
+        return;
+    }
     if (o->occupied) {
         const std::wstring text = widen(o->error) + L"\n\nReplace it? The old one is kept in a folder ending in .old.";
+        options.replace = true;
         if (MessageBoxW(app.wnd, text.c_str(), caption, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES)
-            start_mod_install(o->texture_pack, true);
+            start_mod_install(o->texture_pack, options);
         return;
     }
     if (!o->error.empty()) {
         MessageBoxW(app.wnd, widen(o->error).c_str(), caption, MB_OK | MB_ICONERROR);
         return;
     }
-    std::wstring text = std::wstring(o->texture_pack ? L"The texture pack is on your SD card:\n" : L"The mod is on your SD card:\n") +
+    std::wstring text = std::wstring(o->texture_pack ? L"The texture pack is installed in\n" : L"The mod is installed in\n") +
                         o->result.target.wstring() + L"\n\n" + widen(o->result.summary);
+    const std::wstring root = o->result.target.root_path().wstring();
+    if (GetDriveTypeW(root.c_str()) != DRIVE_REMOVABLE)
+        text += L"\n\n" + root + L" is not a removable drive: copy the p3p3ds folder from there to the root of your 3DS SD card.";
     if (o->result.replaced) text += L"\n\nThe previous one is in " + o->result.target.filename().wstring() + L".old.";
     if (!o->result.notes.empty()) {
         text += o->texture_pack ? L"\n\nTextures left out:" : L"\n\nFiles that could not be put in (the game keeps its own):";
@@ -457,21 +482,21 @@ void create_controls() {
     add(Import, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 133, 92, 26, IdSaveSdBrowse);
     // Mods (#125): front ends for tools\p3p-texpack.exe and tools\p3p-cpk.exe (mod_tools.hpp)
     add(Mods, L"STATIC",
-        L"Put texture packs and mods on the SD card that P3P3DS is installed on. The tools that do it, p3p-texpack "
-        L"and p3p-cpk, are in the tools folder next to the Builder and also work from a command prompt.",
+        L"Install a texture pack or a mod for P3P3DS. It goes into the p3p3ds folder of your 3DS SD card, "
+        L"or of any folder that you copy to the card later.",
         SS_LEFT, left, y, width, 34);
-    add(Mods, L"STATIC", L"SD card that P3P3DS is installed on:", SS_LEFT, left, y + 40, width, 18);
+    add(Mods, L"STATIC", L"Install to (your 3DS SD card, or any folder):", SS_LEFT, left, y + 40, width, 18);
     app.mod_sd = add(Mods, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 58, width - 100, 24, IdModSd);
     add(Mods, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 57, 92, 26, IdModSdBrowse);
-    add(Mods, L"STATIC", L"Texture pack made for PPSSPP (the folder with textures.ini):", SS_LEFT, left, y + 94, width, 18);
+    add(Mods, L"STATIC", L"Texture pack for PPSSPP (the folder with textures.ini):", SS_LEFT, left, y + 94, width, 18);
     app.pack = add(Mods, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 112, width - 100, 24, IdPack);
     add(Mods, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 111, 92, 26, IdPackBrowse);
     app.pack_install = add(Mods, L"BUTTON", L"Install texture pack", BS_PUSHBUTTON, left + width - 170, y + 142, 170, 26, IdPackInstall);
-    add(Mods, L"STATIC", L"Mod: a folder laid out like bind\\ (data\\...), or a .cpk file:", SS_LEFT, left, y + 176, width, 18);
+    add(Mods, L"STATIC", L"Mod: its folder (the one with data inside), or its .cpk file:", SS_LEFT, left, y + 176, width, 18);
     app.mod = add(Mods, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 194, width - 196, 24, IdMod);
     add(Mods, L"BUTTON", L"Folder...", BS_PUSHBUTTON, left + width - 188, y + 193, 92, 26, IdModFolder);
     add(Mods, L"BUTTON", L".cpk...", BS_PUSHBUTTON, left + width - 92, y + 193, 92, 26, IdModCpk);
-    add(Mods, L"STATIC", L"Your Persona 3 Portable ISO (the mod is compared with it):", SS_LEFT, left, y + 226, width, 18);
+    add(Mods, L"STATIC", L"Your Persona 3 Portable ISO (needed to install a mod):", SS_LEFT, left, y + 226, width, 18);
     app.mod_iso = add(Mods, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 244, width - 100, 24, IdModIso);
     add(Mods, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 243, 92, 26, IdModIsoBrowse);
     add(Mods, L"BUTTON", L"Open tools folder", BS_PUSHBUTTON, left, y + 278, 150, 26, IdOpenTools);
@@ -600,13 +625,13 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (app.mod_busy) { app.mod_cancel = true; EnableWindow(app.cancel, FALSE); }
             else DestroyWindow(h);
         } else if (id == IdModSdBrowse) {
-            const auto f = browse_folder(L"Choose the SD card that P3P3DS is installed on");
+            const auto f = browse_folder(L"Choose your 3DS SD card, or a folder to copy to it later");
             if (!f.empty()) SetWindowTextW(app.mod_sd, f.c_str());
         } else if (id == IdPackBrowse) {
             const auto f = browse_folder(L"Choose the texture pack's folder (it contains textures.ini)");
             if (!f.empty()) SetWindowTextW(app.pack, f.c_str());
         } else if (id == IdModFolder) {
-            const auto f = browse_folder(L"Choose the mod's folder (laid out like bind, with data\\...)");
+            const auto f = browse_folder(L"Choose the mod's folder (the one with data inside)");
             if (!f.empty()) SetWindowTextW(app.mod, f.c_str());
         } else if (id == IdModCpk) {
             const auto f = browse_file(L"CPK archive (*.cpk)\0*.cpk\0All files\0*.*\0", false, text_of(app.mod));
@@ -615,7 +640,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             const auto f = browse_file(L"PSP disc image (*.iso)\0*.iso\0All files\0*.*\0", false, text_of(app.mod_iso));
             if (!f.empty()) SetWindowTextW(app.mod_iso, f.c_str());
         } else if ((id == IdPackInstall || id == IdModInstall) && !app.mod_busy) {
-            start_mod_install(id == IdPackInstall, false);
+            start_mod_install(id == IdPackInstall, InstallOptions{});
         } else if (id == IdOpenTools) {
             ShellExecuteW(h, L"open", (app.exe_dir / "tools").wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         } else if ((id == IdModSd || id == IdPack || id == IdMod || id == IdModIso) && HIWORD(wp) == EN_CHANGE && app.page == Mods) {
@@ -687,7 +712,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOD_DONE:
-        mod_done(std::unique_ptr<ModOutcome>(reinterpret_cast<ModOutcome *>(lp)));
+        mod_done(std::unique_ptr<ModOutcome>(reinterpret_cast<ModOutcome *>(lp)), app.mod_options);
         return 0;
     case WM_BUILD_DONE: {
         std::unique_ptr<std::string> err(reinterpret_cast<std::string *>(lp));
@@ -920,9 +945,9 @@ int main(int argc, char **argv) {
         if (a == "--help" || a == "-h") {
             std::printf("usage: %s --iso <ULUS-10512.iso> [--devkitpro <dir>] [--out <file.3dsx>] [--jobs <n>] [--work <dir>]\n"
                         "       %s --import-save <save folder> --sd <SD card> [--replace]\n"
-                        "       %s --install-texture-pack <pack folder> --sd <SD card> [--max-size <n>] [--replace]\n"
-                        "       %s --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card> [--replace]\n"
-                        "The mod tools themselves are in tools/ next to the builder (p3p-texpack, p3p-cpk).\n",
+                        "       %s --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
+                        "       %s --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
+                        "Mods go to <SD card or folder>/p3p3ds/; the tools themselves are in tools/ (p3p-texpack, p3p-cpk).\n",
                         argv[0], argv[0], argv[0], argv[0]);
             return 0;
         }

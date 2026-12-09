@@ -15,33 +15,49 @@
 namespace p3p3ds::builder {
 
 struct InstalledMod {
-    std::filesystem::path target;   // the folder on the SD card
+    std::filesystem::path target;   // e.g. <destination>/p3p3ds/textures
     std::string summary;            // the tool's last output line
     std::vector<std::string> notes; // lines the user should see (e.g. unresolved files)
     bool replaced = false;          // the old folder is now <target>.old
+    bool created_folder = false;    // <destination>/p3p3ds was made for it
 };
 
-// The SD card already has a texture pack / a bind folder and `replace` was not
-// set. Nothing was changed.
+struct InstallOptions {
+    bool replace = false;       // replace an installed pack / mod (the old one becomes .old)
+    bool create_folder = false; // make <destination>/p3p3ds when it is missing
+    unsigned max_size = 512;    // texture packs: largest side in texels
+};
+
+// The destination already has a texture pack / a mod and `replace` was not set.
+// Nothing was changed.
 struct TargetOccupied : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+// The destination has no p3p3ds folder and `create_folder` was not set (the
+// Builder asks first: a wrong drive is the likely cause). Nothing was changed.
+struct NoP3P3DSFolder : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
 // tools_dir / name with the host executable suffix.
 std::filesystem::path mod_tool(const std::filesystem::path &tools_dir, const char *name);
 
-// `pack`: a PPSSPP texture pack folder (textures.ini). `sd`: the SD card, or any
-// folder that holds p3p3ds/. Result: <sd>/p3p3ds/textures/{index.bin,textures.bin}.
+// `destination`: the 3DS SD card, or any folder to copy to it later; the result
+// goes to <destination>/p3p3ds/, where the 3DS build looks (sdmc:/p3p3ds/).
 // Throws std::runtime_error with a user-facing message.
+
+// `pack`: a PPSSPP texture pack folder (textures.ini).
+// Result: <destination>/p3p3ds/textures/{index.bin,textures.bin}.
 InstalledMod install_texture_pack(const std::filesystem::path &tools_dir, const std::filesystem::path &pack,
-                                  const std::filesystem::path &sd, const std::filesystem::path &work, bool replace,
-                                  const std::atomic<bool> &cancel, unsigned max_size = 512);
+                                  const std::filesystem::path &destination, const std::filesystem::path &work,
+                                  const InstallOptions &options, const std::atomic<bool> &cancel);
 
 // `mod`: a folder laid out like bind/ (data/...), or a .cpk. `iso`: the user's
-// ULUS-10512 image (the mod is compared with its archives). Result: <sd>/p3p3ds/mods/bind/.
-// Files p3p-cpk cannot place are listed in notes; the rest is still installed.
+// ULUS-10512 image (the mod is compared with its archives). Result:
+// <destination>/p3p3ds/mods/bind/. Files p3p-cpk cannot place are listed in
+// notes; the rest is still installed.
 InstalledMod install_mod(const std::filesystem::path &tools_dir, const std::filesystem::path &mod,
-                         const std::filesystem::path &iso, const std::filesystem::path &sd,
-                         const std::filesystem::path &work, bool replace, const std::atomic<bool> &cancel);
+                         const std::filesystem::path &iso, const std::filesystem::path &destination,
+                         const std::filesystem::path &work, const InstallOptions &options, const std::atomic<bool> &cancel);
 
 } // namespace p3p3ds::builder
