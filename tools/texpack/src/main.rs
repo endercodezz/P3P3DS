@@ -102,6 +102,9 @@ fn inspect(dir: &Path) -> Result<(), String> {
     for w in &pack.warnings {
         println!("warning  {w}");
     }
+    for p in pack::runtime_problems(&pack.options) {
+        println!("problem  {p}");
+    }
     for (name, lines) in &pack.other_sections {
         println!("section  [{name}] {lines} lines (not used yet)");
     }
@@ -115,6 +118,9 @@ fn inspect(dir: &Path) -> Result<(), String> {
 /// entries included): the list the PC runner checks with --texture-keys.
 fn keys(dir: &Path) -> Result<(), String> {
     let pack = pack::load(dir).map_err(|e| e.to_string())?;
+    for p in pack::runtime_problems(&pack.options) {
+        eprintln!("warning: {p}");
+    }
     if pack.options.ignore_address {
         println!("# ignoreAddress");
     }
@@ -126,14 +132,18 @@ fn keys(dir: &Path) -> Result<(), String> {
 
 fn build_pack(dir: &Path, out: &Path, options: &build::Options) -> Result<(), String> {
     let pack = pack::load(dir).map_err(|e| e.to_string())?;
+    let problems = pack::runtime_problems(&pack.options);
+    if !problems.is_empty() {
+        return Err(format!("textures.ini: {}", problems.join("; ")));
+    }
     let start = std::time::Instant::now();
     let s = build::build(dir, &pack, out, options, &load_png)?;
     for e in &s.skipped {
         println!("skipped  {e}");
     }
-    println!("entries={} keep_original={} skipped={} data_bytes={} rgba8={} rgba5551={} rgb565={} rgba4={} seconds={:.1}",
-             s.entries, s.keep_original, s.skipped.len(), s.data_bytes, s.by_format[0], s.by_format[2], s.by_format[3],
-             s.by_format[4], start.elapsed().as_secs_f64());
+    println!("entries={} keep_original={} skipped={} data_bytes={} rgba8={} rgb8={} rgba5551={} rgb565={} rgba4={} seconds={:.1}",
+             s.entries, s.keep_original, s.skipped.len(), s.data_bytes, s.by_format[0], s.by_format[1], s.by_format[2],
+             s.by_format[3], s.by_format[4], start.elapsed().as_secs_f64());
     Ok(())
 }
 

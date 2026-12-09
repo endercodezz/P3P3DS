@@ -2,6 +2,14 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Review fixes for p3p-cpk and p3p-texpack (#127, 2026-12-09)
+
+- [WRONG] "`bind` writes a folder with the mod's changed files": files the base archives do not have were dropped without a word (the `added` branch of `diff` only printed them). Now written under their own path, counted in `bind ... added=N`; files at the top of a mod folder (Aemulus `Package.xml`, preview pictures) are `ignored`. The Builder passes `ignored` lines on like `unresolved`.
+- [VERIFIED] A TOC of rows of 0 bytes passed the size check: 0x7FFFFFF rows in a 2,184-byte CPK made `list` run 35 s. `Table.parse` now refuses `row_size == 0` with more than one row (`BadTable`, immediately).
+- [VERIFIED] `extract` of `A.bin` + `a.bin`, or `%83.bin` + the byte 0x83, left one file on Windows; `data/x` + `data/x/y` failed halfway. `refuseCollisions` lists such pairs and stops with `PathCollision` before anything is written.
+- [VERIFIED] `p3p-texpack build` accepted `hash = xxh32`, `hash = quick` and `reduceHash = true`, which the runtime does not compute (`core/src/ge/texture_replacement.cpp`: xxh64 of the whole texture): such a pack would replace nothing. `build` refuses them; `inspect` prints `problem`, `keys` warns. Absolute paths and drives in `[hashes]` (`C:/...`, `/etc/...`, `a.png:stream`) are skipped with a warning like `..`. An entry with mip levels but no level 0 is listed under `skipped`; the summary shows `rgb8`.
+- [VERIFIED] Windows: `tools/cpk/check.py` 13/13 Zig tests and 41 CLI tests; `cargo clippy --all-targets -D warnings` clean, `cargo test` 17 passed; CTest 0 of 33 failed (6 skipped without game data), `p3p_builder_mod_tools` checks a new file and an ignored `Package.xml`.
+
 ## Mod tools in the release package and a Mods tab in the Builder (#125, 2026-12-09)
 
 - [VERIFIED] Before: `make_release.py` packaged the Builder, `sdk/` and README only; `release.yml` built neither `tools/texpack` nor `tools/cpk`. The only Rust mod tool is `p3p-texpack`; `p3p-cpk` (Zig) is the other user-facing one. `p3p-bindiff` stays a developer tool and is not shipped.

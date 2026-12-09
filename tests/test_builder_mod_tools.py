@@ -139,6 +139,8 @@ def test_mod(builder, scratch):
     (mod / "data/other.bin").write_bytes(b"OTHER")
     (mod / "data/image").mkdir()
     (mod / "data/image/a.tmx").write_bytes(b"tmx")  # inside data/image.spr: unresolved, p3p-cpk exits 1
+    (mod / "data/new.bin").write_bytes(b"NEW")  # not in the game: written too (#127)
+    (mod / "Package.xml").write_bytes(b"<x/>")  # mod manager data: ignored (#127)
     sd = scratch / "sd_mod"
     (sd / "p3p3ds").mkdir(parents=True)
     wrong = scratch / "wrong.iso"
@@ -151,6 +153,8 @@ def test_mod(builder, scratch):
     check((target / "data/plain.bin").read_bytes() == b"new plain", "changed file of umd0.cpk is in bind/")
     check((target / "data/other.bin").read_bytes() == b"OTHER", "changed file of umd1.cpk is in bind/")
     check("unresolved data/image/a.tmx" in first.stdout, "an unplaceable file is reported")
+    check((target / "data/new.bin").read_bytes() == b"NEW", "a file new to the game is in bind/")
+    check("ignored Package.xml" in first.stdout and not (target / "Package.xml").exists(), "mod manager data is reported, not installed")
     again = run(builder, "--install-mod", mod, "--iso", image, "--sd", sd)
     check(again.returncode == 1 and "already a mod" in again.stdout, "an installed mod is not replaced silently")
     (mod / "data/plain.bin").write_bytes(b"newer plain")

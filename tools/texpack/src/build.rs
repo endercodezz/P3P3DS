@@ -111,6 +111,9 @@ fn build_one(dir: &Path, key: Key, file: &str, options: &Options, load: &dyn Fn(
 pub fn build(dir: &Path, pack: &Pack, out: &Path, options: &Options, load: &(dyn Fn(&Path) -> Result<Image, String> + Sync)) -> Result<Summary, String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let jobs: Vec<(Key, Option<String>)> = pack.entries.iter().filter_map(|(k, e)| e.levels.get(&0).map(|f| (*k, f.clone()))).collect();
+    // Only level 0 is converted: an entry with mip levels alone has nothing to use (#127).
+    let no_level_0: Vec<String> =
+        pack.entries.iter().filter(|(_, e)| !e.levels.contains_key(&0)).map(|(k, _)| format!("{k}: only mip levels, no level 0")).collect();
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<Option<Result<Built, String>>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -131,7 +134,7 @@ pub fn build(dir: &Path, pack: &Pack, out: &Path, options: &Options, load: &(dyn
         }
     });
     let mut built = Vec::new();
-    let mut summary = Summary { entries: 0, keep_original: 0, skipped: Vec::new(), data_bytes: 0, by_format: [0; 5] };
+    let mut summary = Summary { entries: 0, keep_original: 0, skipped: no_level_0, data_bytes: 0, by_format: [0; 5] };
     for r in results.into_inner().unwrap().into_iter().flatten() {
         match r {
             Ok(b) => built.push(b),
@@ -183,6 +186,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn names_entries_without_level_0() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/texpack/test-levels");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        std::fs::copy(fixtures.join("gray_8x8.png"), root.join("a.png")).unwrap();
+        let ini = "[options]\nhash = xxh64\n[hashes]\n0000000000000001aaaaaaaa_1 = a.png\n0000000000000002bbbbbbbb = a.png\n";
+        let pack = crate::pack::parse_ini(ini, &[]).unwrap();
+        let options = Options { max_size: 8, format: Some(Format::Rgb8) };
+        let summary = build(&root, &pack, &root.join("out"), &options, &crate::load_png).unwrap();
+        assert_eq!(summary.entries, 1);
+        assert_eq!(summary.skipped, vec!["0000000000000001aaaaaaaa: only mip levels, no level 0".to_string()]);
+        assert_eq!(summary.by_format[gpu_format(Format::Rgb8) as usize], 1);
+    }
+
+    #[test]
     fn flips_rows() {
         let img = Image { width: 1, height: 3, rgba: vec![1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3] };
         assert_eq!(flip_vertical(img).rgba, vec![3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1]);
@@ -212,6 +231,7 @@ mod tests {
         let options = Options { max_size: 8, format: Some(Format::Rgba8) };
         let summary = build(&src, &pack, &out, &options, &crate::load_png).unwrap();
         assert_eq!((summary.entries, summary.keep_original), (3, 1));
+        assert!(summary.skipped.is_empty(), "{:?}", summary.skipped);
         let index = std::fs::read(out.join("index.bin")).unwrap();
         assert_eq!(&index[..8], MAGIC);
         assert_eq!(u32::from_le_bytes(index[12..16].try_into().unwrap()), 1);

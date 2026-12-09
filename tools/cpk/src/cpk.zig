@@ -91,6 +91,9 @@ const Table = struct {
         const rows_bytes = std.math.mul(usize, row_size, row_count) catch return error.BadTable;
         const rows_end = std.math.add(usize, rows_offset, rows_bytes) catch return error.BadTable;
         if (rows_end > data.len or strings_offset > data.len) return error.BadTable;
+        // Rows of 0 bytes take no room, so the bound above does not limit their
+        // count: a 2 KB TOC could list billions of files (#127).
+        if (row_size == 0 and row_count > 1) return error.BadTable;
 
         var table: Table = .{
             .data = data,
@@ -480,6 +483,18 @@ test "safe paths keep their directories" {
     const encoded = try safePath(testing.allocator, "", "\x83\xA0.bin");
     defer testing.allocator.free(encoded);
     try testing.expectEqualStrings("%83%A0.bin", encoded);
+}
+
+test "rows of no bytes cannot be counted in billions" {
+    var data: [0x40]u8 = @splat(0);
+    @memcpy(data[0..4], "@UTF");
+    std.mem.writeInt(u16, data[0x0A..0x0C], 0x18, .big); // rows at 0x20
+    std.mem.writeInt(u32, data[0x0C..0x10], 0x18, .big); // strings at 0x20
+    std.mem.writeInt(u32, data[0x1C..0x20], 0xFFFF_FFFF, .big);
+    try testing.expectError(error.BadTable, Table.parse(testing.allocator, &data));
+    std.mem.writeInt(u32, data[0x1C..0x20], 1, .big);
+    const table = try Table.parse(testing.allocator, &data);
+    table.deinit(testing.allocator);
 }
 
 test "table masking is its own inverse" {
