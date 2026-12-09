@@ -663,13 +663,12 @@ void GpuRenderer::apply_fragment_state(const ge::GeRegisters &regs, bool texture
     C3D_DepthTest(depth_test, depth_test ? static_cast<GPU_TESTFUNC>(r24(regs, 0xDE) & 7u) : GPU_ALWAYS,
                   static_cast<GPU_WRITEMASK>(mask));
 
-    // Culling (0x1D): CULL bit 0 selects the culled winding; see the software
-    // renderer. Through mode: measured in Azahar, this mapping draws the logos
-    // and title screen (the opposite one culled them all). Transform mode culls
-    // the opposite winding [VERIFIED on the PC renderer, first battle: the
-    // through-mode mapping culled the faces turned to the camera].
-    const bool through = (r24(regs, 0x12) & (1u << 23)) != 0u;
-    if (on(regs, 0x1D) && !no_cull) C3D_CullFace(((r24(regs, 0x9B) & 1u) != 0u) == through ? GPU_CULL_FRONT_CCW : GPU_CULL_BACK_CCW);
+    // Culling (0x1D): one rule for through and transform mode, as in the
+    // software renderer (CULL = 1 keeps triangles with area > 0 in PSP screen
+    // space) [VERIFIED, pspautotests gpu/commands/cull.expected]. Both modes
+    // reach PICA with the same y orientation (kTargetYSign); this mapping is
+    // [VERIFIED] on hardware in transform mode (first battle, 2026-10).
+    if (on(regs, 0x1D) && !no_cull) C3D_CullFace((r24(regs, 0x9B) & 1u) != 0u ? GPU_CULL_BACK_CCW : GPU_CULL_FRONT_CCW);
     else C3D_CullFace(GPU_CULL_NONE); // sprites are never culled
 }
 
