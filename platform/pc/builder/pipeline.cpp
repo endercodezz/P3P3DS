@@ -28,6 +28,7 @@ extern char **environ;
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -36,14 +37,26 @@ namespace fs = std::filesystem;
 namespace p3p3ds::builder {
 namespace {
 
-// Measured on the largest unit and the whole program (docs/3DS_PLATFORM.md
-// section 8.5): GCSE and instruction scheduling cost 27 % of the compile
-// time for 0.8 % of code size.
 constexpr const char *kCompileFlags =
     "-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations -ffunction-sections "
-    "-D__3DS__ -DNDEBUG -std=gnu++20 -Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2 "
+    "-D__3DS__ -DNDEBUG -std=gnu++20 "
     "-DPSPRECOMP_AOT_PRODUCTION_FASTPATHS=1 -DPSPRECOMP_NO_FRONTIER_DIAGNOSTICS=1 -DPSPRECOMP_CHAIN_NOINLINE=1 "
     "-DPSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH=1";
+// Same as P3P_AOT_OPT and P3P_AOT_HOT_OPT in platform/3ds/CMakeLists.txt.
+// Measured on the largest unit and the whole program (docs/3DS_PLATFORM.md
+// section 8.5): GCSE and instruction scheduling cost 27 % of the compile
+// time for 0.8 % of code size. The units battles spend their time in
+// (profiles/p3p/config/aot_layout.cmake) are built for speed.
+constexpr const char *kSizeFlags = "-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2";
+constexpr const char *kHotFlags = "-O2";
+
+const char *opt_flags(const fs::path &source) {
+    const std::string stem = source.stem().string();
+    constexpr std::string_view prefix = "generated_unit_";
+    const bool hot = stem.rfind(prefix, 0) == 0 &&
+                     std::string_view(profile::kAotHotUnits).find(stem.substr(prefix.size())) != std::string_view::npos;
+    return hot ? kHotFlags : kSizeFlags;
+}
 constexpr const char *kArchFlags = "-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations";
 #ifdef _WIN32
 constexpr const char *kExe = ".exe";
@@ -244,9 +257,9 @@ unsigned Pipeline::automatic_jobs() {
         if (line.rfind("MemAvailable:", 0) == 0) avail_mib = std::atoll(line.c_str() + 13) / 1024;
     if (avail_mib < 0) return cores;
 #endif
-    // Measured: 383 MiB peak working set per compiler on the largest units
-    // (-Os, devkitARM GCC 16.1); 450 MiB leaves headroom. Keep 1.5 GiB for the system.
-    const unsigned by_memory = static_cast<unsigned>(std::max<long long>(1, (avail_mib - 1536) / 450));
+    // Measured: 521 MiB peak working set per compiler with -O2, 505 MiB with
+    // -Os (devkitARM GCC 16.1); 550 MiB leaves headroom. Keep 1.5 GiB for the system.
+    const unsigned by_memory = static_cast<unsigned>(std::max<long long>(1, (avail_mib - 1536) / 550));
     return std::max<unsigned>(1, std::min(cores, by_memory));
 }
 
@@ -309,17 +322,18 @@ void Pipeline::compile() {
     common.insert(common.end(), {joined("-I", gen_), joined("-I", s_.sdk / "include"), "-isystem", s_.devkitpro / "libctru" / "include"});
     const std::string flags_stamp = std::string(kCompileFlags) + " " + read_text(gen_ / "builder.stamp", 400);
 
-    struct Unit { fs::path src, obj; std::uint64_t bytes; };
+    struct Unit { fs::path src, obj; std::uint64_t bytes; std::string stamp; };
     std::vector<Unit> pending;
     std::uint64_t total_bytes = 0, done_bytes = 0;
     unsigned total = 0, done = 0;
     for (const auto &e : fs::directory_iterator(gen_)) {
         if (e.path().extension() != ".cpp") continue;
-        Unit u{e.path(), obj_ / (e.path().stem().string() + ".o"), file_size_or_zero(e.path())};
+        Unit u{e.path(), obj_ / (e.path().stem().string() + ".o"), file_size_or_zero(e.path()),
+               std::string(opt_flags(e.path())) + " " + flags_stamp};
         total_bytes += u.bytes;
         ++total;
         const fs::path stamp = fs::path(u.obj).replace_extension(".stamp");
-        if (fs::exists(u.obj) && read_text(stamp, 1000) == flags_stamp) { done_bytes += u.bytes; ++done; continue; }
+        if (fs::exists(u.obj) && read_text(stamp, 1000) == u.stamp) { done_bytes += u.bytes; ++done; continue; }
         pending.push_back(u);
     }
     // Largest units first: they dominate the tail of a parallel build.
@@ -350,6 +364,7 @@ void Pipeline::compile() {
             const Unit &u = pending[next++];
             const fs::path log = fs::path(u.obj).replace_extension(".log");
             Args cmd = common;
+            append_words(cmd, opt_flags(u.src));
             cmd.insert(cmd.end(), {"-c", u.src, "-o", u.obj});
             try {
                 active.push_back({spawn_child(cmd, log, job_, true), u, log});
@@ -369,7 +384,7 @@ void Pipeline::compile() {
                 kill_all();
                 throw std::runtime_error("Compiling " + a.unit.src.filename().string() + " failed:\n" + read_text(a.log));
             }
-            write_text(fs::path(a.unit.obj).replace_extension(".stamp"), flags_stamp);
+            write_text(fs::path(a.unit.obj).replace_extension(".stamp"), a.unit.stamp);
             done_bytes += a.unit.bytes;
             ++done;
             finished = true;

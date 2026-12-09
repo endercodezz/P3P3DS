@@ -13,3 +13,14 @@
 set(P3P_AOT_LOAD_BASE "0x08804000")
 set(P3P_AOT_UNIT_SPAN "16384")
 set(P3P_AOT_UNIT_COUNT 237)
+
+# Units where the first battle spends its time: the New 3DS build and the P3P3DS
+# Builder compile them for speed, the rest for size.
+# [VERIFIED] PC runner --sample, first battle (vblanks 22165-32165): these 40
+# units hold 85 % of the samples in generated code (docs/3DS_PLATFORM.md 8.5).
+# Valid only for the span and load base above.
+set(P3P_AOT_HOT_UNITS
+    0000 0035 0038 0094 0096 0101 0103 0155 0156 0158
+    0160 0161 0162 0163 0164 0165 0167 0168 0169 0170
+    0171 0173 0176 0179 0181 0196 0197 0198 0199 0200
+    0201 0209 0210 0211 0212 0213 0214 0215 0216 0219)

@@ -2,6 +2,16 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Hot generated units built with -O2 (#16, 2026-12-09)
+
+- `P3P_AOT_HOT_UNITS` in `profiles/p3p/config/aot_layout.cmake` lists the 40 of 237 units that hold 85 % of the generated-code samples in the first battle (PC production runner, `--sample`). The New 3DS build (`P3P_AOT_HOT_OPT`) and the P3P3DS Builder compile them with `-O2`, the others with the `-Os` flags as before.
+- [VERIFIED] PC production runner, median of 6 runs: first battle (vblanks 22165-32165) 3.41 -> 2.70 s (-21 %), a window that was not used to choose the units (9600-20600) 3.13 -> 2.51 s (-20 %). All units with `-O2`: 2.56 and 2.47 s.
+- [VERIFIED] `.3dsx` 35,437,744 -> 35,830,608 bytes (+1.1 %), heap in Azahar 85,884 -> 85,504 KiB, clean 3DS build with `-j6` 383 -> 414 s.
+- [VERIFIED] Azahar to vblank 4000: both builds run to the end, the 14 dumped frames are identical, no failed allocation.
+- [VERIFIED] A clean build with the P3P3DS Builder (6 jobs, 271 s) gives the same `.3dsx` as CMake, byte for byte; a second run compiles 0 of 238 files. Peak compiler working set 521 MiB, more than the 450 MiB the Builder reserved per job: now 550.
+- [VERIFIED] CTest 35/35, `--verify-bootstrap` PASS. First battle to vblank 32165: events and WAV of the host build unchanged (`a45cd95d030b3cbb...`, `20e559297e275076...`); the production runner gives the same WAV with and without the `-O2` units.
+- [UNVERIFIED] Speed on hardware. The ARM11 has other caches than the PC: compare fps and speed in the Evoker and command menu scenes of the first battle.
+
 ## Builder 0.3.4 release preparation (#117, 2026-12-08)
 
 - `platform/pc/builder/builder.rc` FileVersion and ProductVersion 0.3.4. Contents since 0.3.3: no `report.txt` writes during play (#71), safe save writes (#101), save import (#111), table registration (#107), memory and thread fixes (#7, #8, #91, #94, #96, #97, #113, #115), CPK tool (#65).
