@@ -36,6 +36,12 @@ struct Progress {
     unsigned units_done{}, units_total{};
 };
 
+// Runs a program (argv[0]: its full path) with stdout and stderr in log_file and
+// returns its exit code. Kills it and throws "Cancelled." once `cancel` is set.
+// `job`: a Windows job object to put the child in (nullptr: none; unused on POSIX).
+int run_program(const std::vector<std::filesystem::path> &argv, const std::filesystem::path &log_file,
+                const std::atomic<bool> &cancel, void *job = nullptr);
+
 class Pipeline {
 public:
     using Report = std::function<void(const Progress &)>;
