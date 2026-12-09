@@ -121,7 +121,28 @@ struct Stats {
     std::uint64_t dump_every{};
     bool skip_movies{true};
     std::uint64_t movie_vblanks{}, movie_frames_seen{};
+    // Memory over the run (sample_memory, once per second): heap in use now,
+    // at the start of the run and at its highest; linear memory free now and
+    // at its lowest. Growth over a long session shows here.
+    std::size_t heap_now{}, heap_at_start{}, heap_peak{};
+    std::uint32_t linear_now{}, linear_lowest{0xFFFFFFFFu};
 };
+
+// Application memory in use and the region size. libctru's osGetMemRegionFree
+// is size - used in u32 and wraps when used is larger than the size the
+// kernel config reports (seen in Azahar: 126,976 KiB used of 98,304 KiB).
+struct AppMemory {
+    std::uint32_t used, size;
+    std::uint32_t free() const { return used < size ? size - used : 0u; }
+};
+AppMemory app_memory() { return {osGetMemRegionUsed(MEMREGION_APPLICATION), osGetMemRegionSize(MEMREGION_APPLICATION)}; }
+
+void sample_memory(Stats &s) {
+    s.heap_now = mallinfo().uordblks;
+    s.heap_peak = std::max(s.heap_peak, s.heap_now);
+    s.linear_now = linearSpaceFree();
+    s.linear_lowest = std::min(s.linear_lowest, s.linear_now);
+}
 
 // A second CPU core for the GE back end: can this .3dsx create a thread on
 // another core, and does it really run in parallel (an emulator may run all
@@ -611,7 +632,7 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
     const u64 now = osGetTime();
     const double wall = static_cast<double>(now - s.start_ms) / 1000.0;
     const double guest = static_cast<double>(k.threads().now()) / 1e6;
-    char buf[1536];
+    char buf[2048];
     std::snprintf(buf, sizeof buf,
         "P3P3DS - Persona 3 Portable (ULUS-10512)\n"
         "static recompilation port\n"
@@ -624,8 +645,9 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         "guest  : %.1f s   wall: %.1f s\n"
         "frames : %llu   vblank: %llu\n"
         "input  : %08lx\n"
-        "app mem free: %lu KiB / %lu KiB\n"
-        "linear free : %lu KiB  sd max %lu ms\n"
+        "app mem: %lu KiB used / %lu KiB\n"
+        "heap   : %lu KiB in use (run start %lu, peak %lu)\n"
+        "linear : %lu KiB free (lowest %lu)  sd max %lu ms\n"
         "cores  : %s\n"
         "iso    : %s\n"
         "stop   : %s\n"
@@ -634,9 +656,11 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         kAuthor, P3P3DS_BUILD_ID, static_cast<unsigned long>(g_report_writes.load(std::memory_order_relaxed)), s.status.c_str(), s.fps, s.vblank_rate, wall > 0 ? 100.0 * guest / wall : 0.0, guest, wall,
         static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(k.threads().vblank_count()),
         static_cast<unsigned long>(s.buttons),
-        static_cast<unsigned long>(osGetMemRegionFree(MEMREGION_APPLICATION) / 1024u),
-        static_cast<unsigned long>(osGetMemRegionSize(MEMREGION_APPLICATION) / 1024u),
-        static_cast<unsigned long>(linearSpaceFree() / 1024u),
+        static_cast<unsigned long>(app_memory().used / 1024u), static_cast<unsigned long>(app_memory().size / 1024u),
+        static_cast<unsigned long>(s.heap_now / 1024u), static_cast<unsigned long>(s.heap_at_start / 1024u),
+        static_cast<unsigned long>(s.heap_peak / 1024u),
+        static_cast<unsigned long>(s.linear_now / 1024u),
+        static_cast<unsigned long>((s.linear_lowest == 0xFFFFFFFFu ? s.linear_now : s.linear_lowest) / 1024u),
         static_cast<unsigned long>(g_report_write_max_ms.load(std::memory_order_relaxed)), s.cores.c_str(), s.iso.c_str(),
         rt.stopped() ? rt.stop_reason().c_str() : "-", profile_text(s).c_str());
     return buf;
@@ -787,8 +811,7 @@ int main() {
         std::snprintf(buf, sizeof buf,
                       "app mem: %lu KiB / %lu KiB\nheap: %lu KiB  in use: %lu KiB\nlinear free: %lu KiB\n"
                       "failed alloc: %lu bytes from %p\n",
-                      static_cast<unsigned long>((osGetMemRegionSize(MEMREGION_APPLICATION) - osGetMemRegionFree(MEMREGION_APPLICATION)) / 1024u),
-                      static_cast<unsigned long>(osGetMemRegionSize(MEMREGION_APPLICATION) / 1024u),
+                      static_cast<unsigned long>(app_memory().used / 1024u), static_cast<unsigned long>(app_memory().size / 1024u),
                       static_cast<unsigned long>(envGetHeapSize() / 1024u),
                       static_cast<unsigned long>(mi.uordblks / 1024u),
                       static_cast<unsigned long>(linearSpaceFree() / 1024u),
@@ -922,6 +945,8 @@ int main() {
         psprecomp::runtime_profile().enabled = true;
         p3p3ds::host_profile().enabled = true;
         stats.run_start_ticks = svcGetSystemTick();
+        sample_memory(stats);
+        stats.heap_at_start = stats.heap_now;
         // on_vblank fires once per guest vblank wait, several times per virtual
         // vblank (5,808 calls for 1,854 vblanks in Azahar): present once per vblank.
         std::uint64_t last_presented_vblank = ~0ull;
@@ -1019,6 +1044,7 @@ int main() {
                 stats.frames_at_last_fps = stats.frames;
                 stats.last_fps_ms = now;
                 g_samples.push_back(time_sample(stats, kernel.threads().now()));
+                sample_memory(stats);
                 if (g_samples.size() > 11u) g_samples.pop_front();
                 if (g_seconds_log && g_samples.size() >= 2u) {
                     const u64 log_start = svcGetSystemTick();
