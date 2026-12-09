@@ -4,6 +4,7 @@
 
 #include "p3p3ds/hle/hle_modules.hpp"
 #include "p3p3ds/kernel_state.hpp"
+#include "p3p3ds/sfo.hpp"
 #include "psprecomp/runtime.hpp"
 
 #include <algorithm>
@@ -65,64 +66,11 @@ void put_guest_string(psprecomp::GuestMemory &m, std::uint32_t at, const std::st
     for (std::uint32_t i = 0; i < max; ++i) m.store8(at + i, i < s.size() ? static_cast<std::uint8_t>(s[i]) : 0u);
 }
 
-// ---- PARAM.SFO (PSF) ----------------------------------------------------------------
-// Layout: "\0PSF", version 0x0101, key table, data table, 16-byte index entries
-// (key offset u16, format u16: 0x0204 UTF-8 string / 0x0404 int32, length, max length, data offset).
-std::vector<std::uint8_t> write_sfo(const std::map<std::string, std::string> &strings, const std::map<std::string, std::uint32_t> &ints) {
-    struct Entry { std::string key; bool is_int; std::string s; std::uint32_t v; };
-    std::vector<Entry> entries;
-    for (const auto &[k, v] : strings) entries.push_back({k, false, v, 0});
-    for (const auto &[k, v] : ints) entries.push_back({k, true, {}, v});
-    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) { return a.key < b.key; });
-    std::vector<std::uint8_t> keys, data, index;
-    auto put16 = [](std::vector<std::uint8_t> &b, std::uint32_t v) { b.push_back(v & 0xFF); b.push_back((v >> 8) & 0xFF); };
-    auto put32 = [](std::vector<std::uint8_t> &b, std::uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back((v >> (8 * i)) & 0xFF); };
-    for (const auto &e : entries) {
-        put16(index, static_cast<std::uint32_t>(keys.size()));
-        keys.insert(keys.end(), e.key.begin(), e.key.end());
-        keys.push_back(0);
-        const auto data_at = static_cast<std::uint32_t>(data.size());
-        if (e.is_int) {
-            put16(index, 0x0404); put32(index, 4); put32(index, 4); put32(index, data_at);
-            put32(data, e.v);
-        } else {
-            const auto len = static_cast<std::uint32_t>(e.s.size() + 1);
-            const auto max = (len + 3u) & ~3u;
-            put16(index, 0x0204); put32(index, len); put32(index, max); put32(index, data_at);
-            data.insert(data.end(), e.s.begin(), e.s.end());
-            data.resize(data_at + max, 0);
-        }
-    }
-    while (keys.size() % 4) keys.push_back(0);
-    std::vector<std::uint8_t> out = {0, 'P', 'S', 'F'};
-    put32(out, 0x0101);
-    const auto key_start = static_cast<std::uint32_t>(20 + index.size());
-    put32(out, key_start);
-    put32(out, key_start + static_cast<std::uint32_t>(keys.size()));
-    put32(out, static_cast<std::uint32_t>(entries.size()));
-    out.insert(out.end(), index.begin(), index.end());
-    out.insert(out.end(), keys.begin(), keys.end());
-    out.insert(out.end(), data.begin(), data.end());
-    return out;
-}
-
+// PARAM.SFO of a save folder (p3p3ds/sfo.hpp): its string entries, nothing when unreadable.
 std::map<std::string, std::string> read_sfo_strings(const fs::path &path) {
-    std::map<std::string, std::string> out;
     std::ifstream in(path, std::ios::binary);
-    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(in)), {});
-    if (d.size() < 20 || std::memcmp(d.data(), "\0PSF", 4) != 0) return out;
-    auto le16 = [&](std::size_t o) { return static_cast<std::uint32_t>(d[o] | (d[o + 1] << 8)); };
-    auto le32 = [&](std::size_t o) { return d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (static_cast<std::uint32_t>(d[o + 3]) << 24); };
-    const auto keys = le32(8), values = le32(12), count = le32(16);
-    for (std::uint32_t i = 0; i < count && 20 + i * 16 + 16 <= d.size(); ++i) {
-        const std::size_t e = 20 + i * 16;
-        if (le16(e + 2) != 0x0204) continue;
-        const std::size_t k = keys + le16(e), v = values + le32(e + 12), len = le32(e + 4);
-        if (k >= d.size() || v + len > d.size()) continue;
-        out[std::string(reinterpret_cast<const char *>(&d[k]))] =
-            std::string(reinterpret_cast<const char *>(&d[v]), strnlen(reinterpret_cast<const char *>(&d[v]), len));
-    }
-    return out;
+    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    return sfo::strings(bytes);
 }
 
 fs::path with_suffix(fs::path path, const char *suffix) { return path += suffix; }
@@ -299,12 +247,12 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
                 const struct { std::uint32_t at; const char *name; } extras[] = {
                     {kIcon0, "ICON0.PNG"}, {kIcon1, "ICON1.PMF"}, {kPic1, "PIC1.PNG"}, {kSnd0, "SND0.AT3"}};
                 for (const auto &x : extras) write_file(dir / x.name, m, m.load32(p + x.at), m.load32(p + x.at + 8));
-                const auto sfo = write_sfo({{"CATEGORY", "MS"}, {"SAVEDATA_DIRECTORY", game + save},
-                                            {"TITLE", guest_string(m, p + kSfoTitle, 0x80)},
-                                            {"SAVEDATA_TITLE", guest_string(m, p + kSfoSavedataTitle, 0x80)},
-                                            {"SAVEDATA_DETAIL", guest_string(m, p + kSfoDetail, 0x400)}},
-                                           {{"PARENTAL_LEVEL", m.load8(p + kSfoParental)}});
-                replace_file(dir / "PARAM.SFO", sfo); // only the texts of the list: the save itself is complete
+                const auto param = sfo::write({{"CATEGORY", "MS"}, {"SAVEDATA_DIRECTORY", game + save},
+                                              {"TITLE", guest_string(m, p + kSfoTitle, 0x80)},
+                                              {"SAVEDATA_TITLE", guest_string(m, p + kSfoSavedataTitle, 0x80)},
+                                              {"SAVEDATA_DETAIL", guest_string(m, p + kSfoDetail, 0x400)}},
+                                             {{"PARENTAL_LEVEL", m.load8(p + kSfoParental)}});
+                replace_file(dir / "PARAM.SFO", param); // only the texts of the list: the save itself is complete
                 break;
             }
             case Sizes: {
