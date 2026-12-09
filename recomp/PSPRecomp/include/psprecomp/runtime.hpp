@@ -14,6 +14,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set> // P3P3DS: Runtime::function_names_
 #include <vector>
 
 namespace psprecomp {
@@ -311,9 +312,13 @@ public:
     void report_hle_histogram(std::size_t limit = 25u) const;
 
 private:
+    // P3P3DS: the name points into function_names_. P3P registers ~171,000
+    // entries under a few hundred distinct names; a 16-char "recomp_unit_NNNN"
+    // is past the short-string limit, so a std::string per entry was a heap block each.
     struct FunctionEntry {
         RecompiledFunction function{};
-        std::string name;
+        const std::string *name_ptr{};
+        [[nodiscard]] const std::string &name() const noexcept { return *name_ptr; }
     };
 
     struct TransparentStringHash {
@@ -344,6 +349,9 @@ private:
     NidRegistry nids_;
     AllegrexContext cpu_;
     std::unordered_map<std::uint32_t, FunctionEntry> functions_;
+    // P3P3DS: interned FunctionEntry names; set elements never move, so the
+    // pointers stay valid across rehashes. Never shrinks (names are few).
+    std::unordered_set<std::string, TransparentStringHash, std::equal_to<>> function_names_;
     // Direct PC table, covering only the registered code window rather than all
     // of guest RAM.  direct_base_ is its 1 MiB-aligned first canonical address.
     std::vector<RecompiledFunction> direct_functions_;

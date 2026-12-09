@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Function table names stored once: 6.5 MiB more free heap (#18, 2026-12-09)
+
+- `Runtime::FunctionEntry` (`recomp/PSPRecomp`) points into a set of interned names instead of holding its own `std::string`. The generated code registers its entries under 458 distinct names (237 units, 221 import stubs); a `recomp_unit_NNNN` is 16 characters, one past libstdc++'s short-string limit, so before, every entry also had its own heap block.
+- [VERIFIED] Azahar, New 3DS build of the same commit with and without the change, autotest with no input to vblank 600: heap in use 58,864 -> 52,210 KiB (-6,654 KiB) out of 85,720 KiB; same frames (599), HLE calls (172,991) and `linear free` (6,617 KiB) in both runs, no failed allocation.
+- [VERIFIED] CTest 35/35. Two title replays of 20M dispatches identical, event SHA-256 `1a5f566002148933522c869ed3febb9eae3d652764501d20e8437b3b1898e605` (the same as before, #107).
+- [UNVERIFIED] Free heap on a real New 3DS.
+
 ## Hot generated units built with -O2 (#16, 2026-12-09)
 
 - `P3P_AOT_HOT_UNITS` in `profiles/p3p/config/aot_layout.cmake` lists the 40 of 237 units that hold 85 % of the generated-code samples in the first battle (PC production runner, `--sample`). The New 3DS build (`P3P_AOT_HOT_OPT`) and the P3P3DS Builder compile them with `-O2`, the others with the `-Os` flags as before.
@@ -424,7 +431,7 @@ Speed and memory (3DS):
 - [VERIFIED] The profiling timers are always on (`platform/3ds/main.cpp`): two `steady_clock::now()` (an SVC plus 64-bit divisions) per HLE call and per GE PRIM. [INFERRED] 1-5 % of the time, and they inflate the hle/ge shares.
 - [VERIFIED] AOT guest memory access: a `lw` is 10 ARM instructions with 4 loads (view base and limit reloaded after every guest store through possible aliasing); a local copy of the fast view cuts unit 0049 by 2.7 %, `PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH` by 1.1 %. AOT units build with `-Os -fno-schedule-insns2`; only size, never run time, was measured for these flags.
 - [INFERRED] Vertex unpack: the battle's main vertex types (`0x00015A`: s16 position/normal, u16 UV, 4444 colour; skinned `0x014342`: u8 weights) are formats the PICA200 reads natively except u16 (sign fix-up in the shader) and packed colours. Copying the raw bytes and folding the scale factors into the matrices may remove most of the 26.5 % instead of caching unpacked vertices. Time the steps inside the `vtx` bucket on hardware first.
-- [INFERRED] `Runtime::functions_` holds about 170,000 entries, each with a 16-character `std::string` (one past the short-string limit, so a heap allocation each): roughly 10 MiB of the 10.7 MiB of free heap could be freed by storing a unit index.
+- **Fixed** in #18. [WRONG] (the size) `Runtime::functions_` held about 170,000 entries, each with a 16-character `std::string` (one past the short-string limit, so a heap allocation each): it cost 6.5 MiB in Azahar, not about 10 MiB.
 - [INFERRED] Field drops: every file read, including `ms0:` and SD mods, holds the caller for 200 us + 0.5 us per byte of virtual time (UMD speed, `IoManager::transfer_us`), and the 3DS pacing then sleeps that difference. At 89-91 % speed, 30 fps would show as 27, but the dorm shows 21-26, so frames are lost in virtual time too. Test: dorm route on the PC runner with near-zero read latency, compare game frames per virtual second.
 - [INFERRED] Virtual-time policy: guest code costs 0 us, so slow scenes play in slow motion (never frame-skipped), and a future NDSP output fed by the virtual clock will underrun; a thread spinning on memory without HLE calls never lets deadlines expire (hang risk; the PSP would preempt).
 

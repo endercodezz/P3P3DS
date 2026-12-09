@@ -16,7 +16,7 @@ Updated 2026-12-08. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 16-25 fps / 63-86 % of real time on hardware (0.3.0); 0.2.7 measured 5-7.5 fps. Goal: the game's full 30 (in battle the game shows 30 frames per game second). With the GE on core 2 the game's thread rarely waits for the worker (`wait` 0.0-4.3 %) and `aot` is 63-70 %: the battle is bound by the game's own code [VERIFIED, `CURRENT_STATE.md` 2026-10-11].
 
 1. Profile a battle window on the PC production build (`--sample`, `tools/profile_symbols.py`) and on hardware (`sdmc:/p3p3ds/profile_seconds.txt`).
-2. Candidates, each measured before it is kept: hot guest units with `-O2` (40 units since 2026-12-09, -21 % time in battle on the PC; hardware not measured yet); a cheaper path for the ~360 `sceKernelCpuSuspendIntr`/`ResumeIntr` pairs per frame; free heap first if larger code needs it ([#18](https://github.com/endercodezz/P3P3DS/issues/18)).
+2. Candidates, each measured before it is kept: hot guest units with `-O2` (40 units since 2026-12-09, -21 % time in battle on the PC; hardware not measured yet); a cheaper path for the ~360 `sceKernelCpuSuspendIntr`/`ResumeIntr` pairs per frame; larger code can use the 6.5 MiB of heap freed in [#18](https://github.com/endercodezz/P3P3DS/issues/18).
 3. Do not wait for the GPU every frame if GPU wait becomes visible on hardware.
 
 ## 2. Field at a stable 30 fps — [#17](https://github.com/endercodezz/P3P3DS/issues/17)
