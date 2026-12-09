@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Builder: window messages no longer leak or get lost (#134, 2026-12-09)
+
+- [VERIFIED] The Windows Builder posted heap payloads from its worker threads with `PostMessageW(..., new T)` and ignored the result in six places (`builder_main.cpp`: build progress x3, log lines, build done, mod done); only the update check freed its payload on failure. `PostMessageW` refuses when the window is gone or its queue holds 10,000 messages (measured by `test_post_owned`); a long compiler log posts one message per line. A refused post leaked the payload, and a refused build-done or mod-done message left the window busy for good.
+- `platform/pc/builder/post_owned.hpp`: `post_owned(wnd, msg, unique_ptr<T>, Delivery)` hands the payload over only when the post succeeds and frees it otherwise; `Delivery::UntilWindowGone` (build done, mod done) retries every 10 ms while the window exists. All seven posts use it.
+- [VERIFIED] New CTest `p3p_post_owned` (Windows) with a real message-only window: delivered payload freed by the window procedure; full queue and destroyed window free it in `post_owned` (live-object count 0); a completion message posted to a full queue waits and arrives once the window reads its queue. CTest 34/34 (game-free build); `builder_main.cpp` also compiles on Linux (g++-14).
+- [UNVERIFIED] A build in the window with a log long enough to fill the queue.
+
 ## One back-face culling rule for 2D and 3D draws (#6, 2026-12-09)
 
 - [VERIFIED] PSP hardware culls by one screen-space rule in through (2D) and transform (3D) mode: pspautotests `tests/gpu/commands/cull` draws the same boxes in both modes, and its `.expected` (recorded on a PSP) gives the same result for both. CULL (0x9B) = 1 keeps triangles with area > 0 on screen (y down; the test's "cw" fan), CULL = 0 keeps area < 0; sprites and clear mode are never culled. PPSSPP's software rasterizer does the same (`GPU/Software/TransformUnit.cpp` takes the cull type from the CULL bit in both modes; `BinManager::AddTriangle` tests screen-space winding). `p3p_autotest` cannot run that PRX (it stops at the GE finish callback), so `test_ge_renderer` case 6 now checks its table: 32 cases, 2D and 3D, normal and clear mode. 8 of them fail with the old code (2D culling and clear mode), 0 with the new.
