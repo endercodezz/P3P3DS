@@ -29,9 +29,13 @@ const usage =
     \\in-container: a mod manager has to build it into that file. Names match without
     \\regard to case; a match that differs in case is marked case-differs. With
     \\several base archives the first that has a file wins.
-    \\bind runs diff and writes a folder for the mod chain's bind/: changed files, and
-    \\the base containers (nested ones too) with in-container files put in. A file it
-    \\can't put in, such as one inside an .spr, is listed as unresolved, and exit is 1.
+    \\bind runs diff and writes a folder for the mod chain's bind/: changed files, files
+    \\new to the game, and the base containers (nested ones too) with in-container
+    \\files put in. Files at the top of a mod dir (Package.xml, a preview picture) are
+    \\mod manager data: listed as ignored, not written. A file it can't put in, such
+    \\as one inside an .spr, is listed as unresolved, and exit is 1.
+    \\extract refuses an archive whose names would land on the same output file
+    \\(names that differ only in case, %XX) or on a folder another file needs.
     \\patch applies a VCDIFF patch as xdelta3 writes it, checking its checksums; patches
     \\with secondary compression are refused. Compare with p3p-bindiff --elf.
     \\check-trace verifies the reads of p3p_pc_bootstrap --io-trace: each read of a
@@ -222,6 +226,7 @@ fn extractFiles(init: std.process.Init, writer: *std.Io.Writer, source: cpk.Sour
         try paths.append(allocator, path);
         try selected.append(allocator, file);
     }
+    try refuseCollisions(allocator, writer, paths.items);
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, out_dir);
     var out = try cwd.openDir(io, out_dir, .{});
@@ -234,6 +239,35 @@ fn extractFiles(init: std.process.Init, writer: *std.Io.Writer, source: cpk.Sour
     }
     try writer.print("extracted {d} files\n", .{selected.items.len});
     return 0;
+}
+
+/// Output paths that would overwrite each other on Windows or macOS (case is
+/// ignored there; `%XX` names meet encoded bytes), or a file where another one
+/// needs a folder: listed, then error.PathCollision, before anything is written.
+fn refuseCollisions(allocator: std.mem.Allocator, writer: *std.Io.Writer, paths: []const []u8) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var seen: std.StringHashMapUnmanaged([]const u8) = .empty;
+    var collisions: usize = 0;
+    for (paths) |path| {
+        const slot = try seen.getOrPut(arena, try std.ascii.allocLowerString(arena, path));
+        if (slot.found_existing) {
+            try writer.print("collision {s} and {s}: the same file\n", .{ slot.value_ptr.*, path });
+            collisions += 1;
+        } else slot.value_ptr.* = path;
+    }
+    for (paths) |path| {
+        const lower = try std.ascii.allocLowerString(arena, path);
+        var from: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, lower, from, '/')) |slash| : (from = slash + 1) {
+            if (seen.get(lower[0..slash])) |file| {
+                try writer.print("collision {s} and {s}: a file where a folder is needed\n", .{ file, path });
+                collisions += 1;
+            }
+        }
+    }
+    if (collisions != 0) return error.PathCollision;
 }
 
 const BaseFile = struct {
@@ -283,6 +317,9 @@ const Bind = struct {
     written: u64 = 0,
     containers: u64 = 0,
     unresolved: u64 = 0,
+    /// Files new to the game, and mod manager files at the top of a mod dir.
+    added: u64 = 0,
+    ignored: u64 = 0,
 
     /// A changed container of the mod comes first, then the base's.
     fn loadContainer(self: *Bind, allocator: std.mem.Allocator, diff: *const Diff, key: []const u8, path: []const u8) ![]u8 {
@@ -351,13 +388,15 @@ const Bind = struct {
             }
             start = end;
         }
-        try writer.print("bind files={d} containers={d} unresolved={d}\n", .{ self.written, self.containers, self.unresolved });
+        try writer.print("bind files={d} containers={d} unresolved={d} added={d} ignored={d}\n", .{ self.written, self.containers, self.unresolved, self.added, self.ignored });
     }
 };
 
 const Diff = struct {
     bind: ?*Bind = null,
     base_files: *const std.StringHashMapUnmanaged(BaseFile),
+    /// The mod is a folder (bind/ layout), not a CPK.
+    mod_is_directory: bool = false,
     /// Lower-case base paths without their extension -> the base file's path.
     stems: *const std.StringHashMapUnmanaged([]const u8),
     files: u64 = 0,
@@ -399,6 +438,20 @@ const Diff = struct {
             } else {
                 self.added += 1;
                 try writer.print("added {s}/{s} extract=0x{X}\n", .{ file.dir, file.name, file.extract_size });
+                if (self.bind) |bind| {
+                    if (self.mod_is_directory and file.dir.len == 0) {
+                        bind.ignored += 1;
+                        try writer.print("ignored {s}: top of the mod folder (mod manager data)\n", .{file.name});
+                    } else {
+                        // New to the game: under the mod's own name (#127).
+                        const path = try cpk.safePath(allocator, file.dir, file.name);
+                        defer allocator.free(path);
+                        const data = try cpk.extract(allocator, source, file);
+                        defer allocator.free(data);
+                        try writeBound(bind.io, bind.out, path, data);
+                        bind.added += 1;
+                    }
+                }
             }
             return;
         };
@@ -517,7 +570,7 @@ fn diffCommand(init: std.process.Init, writer: *std.Io.Writer, args: []const []c
         }
     }
 
-    var diff: Diff = .{ .base_files = &base_files, .stems = &stems };
+    var diff: Diff = .{ .base_files = &base_files, .stems = &stems, .mod_is_directory = mod_dir != null };
     var bind: Bind = undefined;
     var bind_out: ?std.Io.Dir = null;
     defer if (bind_out) |dir| dir.close(io);

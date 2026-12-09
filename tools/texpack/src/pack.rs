@@ -5,7 +5,8 @@
 //! reference only, AGENTS.md section 4): `[options] hash` is required;
 //! `[hashes]` maps `<cachekey: up to 16 hex><hash: up to 8 hex>[_<mip level>]`
 //! to a file name (empty or `|` = "do not replace"); files named after a key in
-//! the pack root are entries too. Path traversal (`..`) is rejected.
+//! the pack root are entries too. Paths that leave the pack (`..`, absolute,
+//! a drive letter) are rejected.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -97,8 +98,30 @@ fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
-fn has_parent_component(path: &str) -> bool {
-    path.split('/').any(|c| c == "..")
+/// `..`, an absolute path or a drive (`C:`; `:` is not valid in a Windows name).
+fn leaves_pack(path: &str) -> bool {
+    path.starts_with('/') || path.contains(':') || path.split('/').any(|c| c == "..")
+}
+
+/// Options the P3P3DS runtime does not reproduce: it looks textures up by the
+/// xxh64 of the whole texture (core/src/ge/texture_replacement.cpp), so a pack
+/// keyed otherwise would never match (#127).
+pub fn runtime_problems(options: &Options) -> Vec<String> {
+    let mut problems = Vec::new();
+    match options.hash {
+        Some(HashKind::Xxh64) | None => {}
+        Some(kind) => problems.push(format!(
+            "hash = {}: P3P3DS finds textures by xxh64 keys only, so none of this pack would be used",
+            match kind {
+                HashKind::Quick => "quick",
+                _ => "xxh32",
+            }
+        )),
+    }
+    if options.reduce_hash {
+        problems.push("reduceHash = true: P3P3DS hashes whole textures, so none of this pack would be used".into());
+    }
+    problems
 }
 
 /// Parses textures.ini text. `root_files` are the file names in the pack root
@@ -142,7 +165,7 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
                     continue;
                 };
                 let file = value.replace('\\', "/");
-                if has_parent_component(&file) {
+                if leaves_pack(&file) {
                     pack.warnings.push(format!("line {}: '{file}' leaves the pack directory, ignored", n + 1));
                     continue;
                 }
@@ -239,6 +262,28 @@ mod tests {
         );
         assert_eq!(pack.other_sections["hashranges"], 1);
         assert_eq!(pack.warnings.len(), 2, "{:?}", pack.warnings);
+    }
+
+    #[test]
+    fn refuses_paths_outside_the_pack() {
+        let ini = "[options]\nhash = xxh64\n[hashes]\n\
+                   000000000000000011111111 = C:/Windows/a.png\n\
+                   000000000000000022222222 = /etc/a.png\n\
+                   000000000000000033333333 = \\\\server\\a.png\n\
+                   000000000000000044444444 = a.png:stream\n\
+                   000000000000000055555555 = ok/b.png\n";
+        let pack = parse_ini(ini, &[]).unwrap();
+        assert_eq!(pack.entries.len(), 1, "{:?}", pack.entries);
+        assert_eq!(pack.warnings.len(), 4, "{:?}", pack.warnings);
+    }
+
+    #[test]
+    fn names_options_the_runtime_cannot_match() {
+        let options = |ini: &str| parse_ini(ini, &[]).unwrap().options;
+        assert!(runtime_problems(&options("[options]\nhash = xxh64\n")).is_empty());
+        assert_eq!(runtime_problems(&options("[options]\nhash = xxh32\n")).len(), 1);
+        assert_eq!(runtime_problems(&options("[options]\nhash = quick\n")).len(), 1);
+        assert_eq!(runtime_problems(&options("[options]\nhash = xxh64\nreduceHash = true\n")).len(), 1);
     }
 
     #[test]

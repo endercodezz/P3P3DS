@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 EXE = None
@@ -267,6 +268,39 @@ class Cli(unittest.TestCase):
         self.assertEqual((out / "data/b/packed.bin").read_bytes(), ORIGINAL)
         self.assertEqual((out / "root.txt").read_bytes(), b"hello")
         self.assertEqual((out / "data/a/empty.bin").read_bytes(), b"")
+
+    def test_extract_refuses_names_that_land_on_one_file(self):
+        # #127: the second file overwrote the first on Windows; data/x then data/x/y
+        # failed halfway. Nothing is written now.
+        cases = {
+            "case": [("data", "A.bin", b"upper", 5), ("data", "a.bin", b"lower", 5)],
+            "percent": [("", "%83.bin", b"ascii", 5), ("", "\x83.bin", b"sjis", 4)],
+            "folder": [("data", "x", b"file", 4), ("data/x", "y", b"inner", 5)],
+        }
+        for name, entries in cases.items():
+            with self.subTest(name):
+                archive = self.diff_fixture(entries, f"{name}.cpk")
+                out = self.dir / f"out_{name}"
+                result = run("extract", archive, out)
+                self.assert_clean_error(result)
+                self.assertIn("PathCollision", result.stderr)
+                self.assertIn("collision ", result.stdout)
+                self.assertFalse(out.exists(), "nothing is written")
+
+    def test_toc_of_empty_rows_is_refused(self):
+        # #127: rows of 0 bytes passed the size check; 134 M of them took 35 s.
+        columns = [("DirName", STRING, DEFAULT, "d"), ("FileName", STRING, DEFAULT, "f"),
+                   ("FileSize", U32, DEFAULT, 0), ("FileOffset", U64, DEFAULT, 0)]
+        toc = bytearray(utf_table(columns, [()]))
+        toc[0x1C:0x20] = struct.pack(">I", 0xFFFFFFFF)
+        header = utf_table([("TocOffset", U64, ROW), ("ContentOffset", U64, ROW), ("Files", U32, DEFAULT, 1)], [(0x800, 0x800)])
+        image = bytearray(0x800)
+        head = chunk(b"CPK ", header)
+        image[:len(head)] = head
+        self.cpk.write_bytes(bytes(image) + chunk(b"TOC ", bytes(toc)))
+        start = time.monotonic()
+        self.assert_clean_error(run("list", self.cpk))
+        self.assertLess(time.monotonic() - start, 10)
 
     def test_extract_filtered(self):
         out = self.dir / "out"
@@ -577,6 +611,33 @@ class Cli(unittest.TestCase):
         self.assertIn("unresolved data/image/a.tmx container=data/image.spr", result.stdout)
         self.assertIn("unresolved data/pack/missing.bf container=data/pack.bin", result.stdout)
         self.assertIn("unresolved=2", result.stdout)
+
+    def test_bind_writes_files_new_to_the_game(self):
+        # #127: files the base archives do not have were dropped without a word.
+        base, _ = self.bind_fixture()
+        root = self.mod_directory({
+            "data/plain.bin": b"new",
+            "data/fonts/extra.fnt": b"new font",
+            "Package.xml": b"<x/>",
+            "Preview.png": b"png",
+        })
+        out = self.dir / "out"
+        result = run("bind", out, root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("bind files=1 containers=0 unresolved=0 added=1 ignored=2", result.stdout)
+        self.assertIn("ignored Package.xml", result.stdout)
+        self.assertEqual((out / "data/fonts/extra.fnt").read_bytes(), b"new font")
+        self.assertEqual(sorted(p.name for p in out.rglob("*") if p.is_file()), ["extra.fnt", "plain.bin"])
+
+    def test_bind_of_a_mod_cpk_writes_its_new_files(self):
+        base, _ = self.bind_fixture()
+        mod = self.diff_fixture([("", "readme.txt", b"top", 3), ("data/new", "a.bin", b"aa", 2)])
+        out = self.dir / "out"
+        result = run("bind", out, mod, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("added=2 ignored=0", result.stdout)
+        self.assertEqual((out / "readme.txt").read_bytes(), b"top")
+        self.assertEqual((out / "data/new/a.bin").read_bytes(), b"aa")
 
     def test_bind_mutated_container_never_crashes(self):
         _, container = self.bind_fixture()

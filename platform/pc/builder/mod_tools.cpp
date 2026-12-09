@@ -137,7 +137,7 @@ InstalledMod install_mod(const fs::path &tools_dir, const fs::path &mod, const f
     const auto lines = read_lines(log);
     if (code != 0 && code != 1) throw std::runtime_error("p3p-cpk could not prepare the mod:\n" + tail(lines));
     for (const auto &l : lines)
-        if (l.rfind("unresolved", 0) == 0) result.notes.push_back(l);
+        if (l.rfind("unresolved", 0) == 0 || l.rfind("ignored", 0) == 0) result.notes.push_back(l);
     if (!lines.empty()) result.summary = lines.back();
     if (!fs::is_directory(out, ec) || fs::is_empty(out, ec))
         throw std::runtime_error("The mod changes nothing in the game's archives:\n" + tail(lines));
