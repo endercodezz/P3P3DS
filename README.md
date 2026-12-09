@@ -116,7 +116,7 @@ When a newer Builder is released, the window shows **Update: Builder X.Y.Z is av
 
 On Linux the builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`, where devkitPro's prebuilt binaries work.
 
-The builder package (about 2 MB zipped) contains no game data: only the prebuilt P3P3DS runtime for the 3DS, the code generator and the community CWCheat patch list; everything made from the game is generated on your PC. Measured clean builds on a 12-thread CPU: 4 min 23 s with 12 compiler jobs, 4 min 55 s with 7 (the builder picks the number from CPU cores and free memory).
+The builder package contains no game data: only the prebuilt P3P3DS runtime for the 3DS, the code generator, the community CWCheat patch list and the mod tools; everything made from the game is generated on your PC. Measured clean builds on a 12-thread CPU: 4 min 23 s with 12 compiler jobs, 4 min 55 s with 7 (the builder picks the number from CPU cores and free memory).
 
 ### Import a save from a PSP or PPSSPP
 
@@ -127,6 +127,20 @@ P3P3DS-Builder --import-save <save folder> --sd <SD card> [--replace]
 ```
 
 The save goes to the same slot. If that slot is taken, the Builder asks first (console: `--replace`) and keeps the old save in a folder ending in `.old`. The original save is not changed, and a damaged one is refused.
+
+### Texture packs and mods
+
+The Builder package has the mod tools in `tools/`: `p3p-texpack` (texture packs) and `p3p-cpk` (CPK archives), described under [Development Workflow](#cpk-tool-zig-0171) and [Modding](#modding--localization-architecture-design-goals). The Builder's **Mods** tab runs them for you, with your SD card chosen:
+
+- **Install texture pack**: a pack made for PPSSPP (the folder with `textures.ini`) is converted for the 3DS (`p3p-texpack build`, at most 512 texels per side) into `p3p3ds/textures/`.
+- **Install mod**: a mod folder laid out like `bind/` (`data/...`) or a mod's `.cpk` is compared with your ISO and built into `p3p3ds/mods/bind/` (`p3p-cpk bind` against `umd0.cpk` and `umd1.cpk`). Files it cannot place, such as ones inside an `.spr`, are listed; the game keeps its own copies of those.
+
+An installed pack or mod is replaced only after you agree (console: `--replace`), and the old one is kept in a folder ending in `.old`. **Open tools folder** opens `tools/` for using the tools from a command prompt. On Linux, or in a console:
+
+```bash
+P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card> [--max-size <n>] [--replace]
+P3P3DS-Builder --install-mod <mod folder|mod.cpk> --iso <your ISO> --sd <SD card> [--replace]
+```
 
 ### By hand (developers)
 
@@ -356,7 +370,7 @@ cmake --build build --target p3p3ds_builder          # P3P3DS-Builder.exe (Win32
 python platform/pc/builder/make_release.py --version 0.1.0 --devkitpro <devkitPro folder>
 ```
 
-`make_release.py` needs the host build (`psp_recomp.exe`) and the New 3DS build in `build/3ds/` (runtime objects, CWCheat patch list); it packages the build of the platform it runs on: `out/P3P3DS-Builder-<version>/` and a `.zip` on Windows, `out/P3P3DS-Builder-<version>-linux/` and a `.tar.gz` on Linux. `P3P3DS-Builder.exe --cli --iso <iso> [--devkitpro <dir>] [--jobs <n>]` runs the same build without the window. Sources: `platform/pc/builder/` (pipeline, EBOOT decryption, wizard, trivia).
+`make_release.py` needs the host build (`psp_recomp.exe`), the New 3DS build in `build/3ds/` (runtime objects, CWCheat patch list) and the mod tools for `tools/` (`cargo build --release --locked` in `tools/texpack`, `python tools/cpk/check.py`; other paths with `--texpack` / `--cpk`); it packages the build of the platform it runs on: `out/P3P3DS-Builder-<version>/` and a `.zip` on Windows, `out/P3P3DS-Builder-<version>-linux/` and a `.tar.gz` on Linux. `P3P3DS-Builder.exe --cli --iso <iso> [--devkitpro <dir>] [--jobs <n>]` runs the same build without the window. Sources: `platform/pc/builder/` (pipeline, EBOOT decryption, wizard, trivia).
 
 ### BinDiff developer tool (Zig 0.17.1)
 
@@ -409,7 +423,7 @@ Without the game files (no `profiles/p3p/game/eboot.elf`) both CMake projects bu
 - `.github/workflows/ci.yml`, on every push to `master` and every pull request: Linux (GCC 14) and Windows (MSYS2 UCRT64 GCC) host build + CTest, New 3DS runtime in the `devkitpro/devkitarm` container (which also regenerates the `tools/texpack` fixtures with its `tex3ds` and fails on any difference), and `tools/texpack` clippy + tests with the pinned Rust toolchain.
 - The same workflow independently builds/tests BinDiff and the CPK tool on Windows/Linux using SHA-256-verified Zig 0.17.1 archives and synthetic fixtures; it requires no game data.
 - `.github/workflows/automerge.yml`: a pull request opened by the maintainer (not a draft) is merged automatically, with a merge commit, once the required CI jobs pass (the host and New 3DS builds, texpack, and BinDiff and the CPK tool on both systems); `master` requires them and takes changes only through pull requests.
-- `.github/workflows/release.yml`: pushing a tag `v<version>` that matches `FileVersion` in `platform/pc/builder/builder.rc` builds the New 3DS runtime (debug info stripped), the Windows and Linux Builder packages with `make_release.py`, and publishes them as a GitHub release (an existing release of that tag gets the files replaced). Started by hand (Actions -> Release -> Run workflow, with a branch or commit) it only builds the packages as workflow artifacts, for a dry run.
+- `.github/workflows/release.yml`: pushing a tag `v<version>` that matches `FileVersion` in `platform/pc/builder/builder.rc` builds the New 3DS runtime (debug info stripped), the mod tools (`p3p-texpack`: static CRT on Windows, static musl on Linux; `p3p-cpk` with the verified Zig), the Windows and Linux Builder packages with `make_release.py`, runs `tests/test_builder_mod_tools.py` on the packaged Builder and tools, and publishes them as a GitHub release (an existing release of that tag gets the files replaced). Started by hand (Actions -> Release -> Run workflow, with a branch or commit) it only builds the packages as workflow artifacts, for a dry run.
 
 To release: bump the version in `builder.rc` in a pull request; after it is merged, tag `master`: `git tag v<version>` and `git push origin v<version>`.
 

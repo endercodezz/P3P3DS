@@ -2,8 +2,9 @@
 # builds and publishes a GitHub release; the tag must match the version in
 # platform/pc/builder/builder.rc. Run by hand (Actions -> Release -> Run
 # workflow) it builds the packages of any ref as workflow artifacts without
-# publishing (a dry run). Contents: the Builder, psp_recomp and the prebuilt
-# New 3DS runtime; nothing from the game (README.md, "Continuous integration").
+# publishing (a dry run). Contents: the Builder, psp_recomp, the prebuilt
+# New 3DS runtime and the mod tools in tools/ (p3p-texpack, p3p-cpk, #125);
+# nothing from the game (README.md, "Continuous integration").
 name: Release
 
 on:
@@ -94,6 +95,15 @@ jobs:
           ref: ${{ env.REF }}
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14
+      - name: Build the mod tools (p3p-texpack static for musl, p3p-cpk)
+        # Before CTest, so p3p_builder_mod_tools finds p3p-cpk in build/cpk/bin.
+        run: |
+          cd tools/texpack
+          cargo --version  # installs the toolchain pinned in rust-toolchain.toml
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          cd ../..
+          python3 tools/cpk/check.py --download
       - name: Build host tools and tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14
@@ -105,7 +115,15 @@ jobs:
           name: n3ds-runtime
           path: build/3ds
       - name: Package
-        run: python3 platform/pc/builder/make_release.py --version "${{ needs.check.outputs.version }}"
+        run: |
+          python3 platform/pc/builder/make_release.py --version "${{ needs.check.outputs.version }}" \
+            --texpack build/texpack/x86_64-unknown-linux-musl/release/p3p-texpack
+      - name: Mods tab back end with the packaged tools
+        run: |
+          pkg=$(ls -d out/P3P3DS-Builder-*/)
+          file "$pkg"P3P3DS-Builder "$pkg"tools/*
+          python3 tests/test_builder_mod_tools.py --builder "$pkg"P3P3DS-Builder --texpack "$pkg"tools/p3p-texpack \
+            --cpk "$pkg"tools/p3p-cpk --scratch build/release_mod_tools --require-all
       - uses: actions/upload-artifact@v7
         with:
           name: package-linux
@@ -133,6 +151,20 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
             git
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build the mod tools (p3p-texpack with a static CRT, p3p-cpk)
+        # The runner's rustup (MSVC) and Zig 0.17.1, as in ci.yml; before CTest.
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          Push-Location tools/texpack
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          python tools/cpk/check.py --download
       - name: Build host tools and tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -145,6 +177,11 @@ jobs:
           path: build/3ds
       - name: Package
         run: python platform/pc/builder/make_release.py --version "${{ needs.check.outputs.version }}"
+      - name: Mods tab back end with the packaged tools
+        run: |
+          pkg=$(ls -d out/P3P3DS-Builder-*/)
+          python tests/test_builder_mod_tools.py --builder "$pkg"P3P3DS-Builder.exe --texpack "$pkg"tools/p3p-texpack.exe \
+            --cpk "$pkg"tools/p3p-cpk.exe --scratch build/release_mod_tools --require-all
       - uses: actions/upload-artifact@v7
         with:
           name: package-windows

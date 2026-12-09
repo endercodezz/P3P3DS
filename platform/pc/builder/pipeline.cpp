@@ -263,16 +263,18 @@ unsigned Pipeline::automatic_jobs() {
     return std::max<unsigned>(1, std::min(cores, by_memory));
 }
 
-int Pipeline::run_tool(const Args &argv, const fs::path &log_file) {
-    Child child = spawn_child(argv, log_file, job_, false);
+int run_program(const Args &argv, const fs::path &log_file, const std::atomic<bool> &cancel, void *job) {
+    Child child = spawn_child(argv, log_file, job, false);
     int code = 1;
     while (!child_done(child, code)) {
-        if (cancelled_) { kill_child(child); throw std::runtime_error("Cancelled."); }
+        if (cancel) { kill_child(child); throw std::runtime_error("Cancelled."); }
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
-    if (cancelled_) throw std::runtime_error("Cancelled.");
+    if (cancel) throw std::runtime_error("Cancelled.");
     return code;
 }
+
+int Pipeline::run_tool(const Args &argv, const fs::path &log_file) { return run_program(argv, log_file, cancelled_, job_); }
 
 void Pipeline::decrypt() {
     progress("Reading the game image", 0.0);

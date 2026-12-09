@@ -389,7 +389,8 @@ if(MINGW)
 endif()
 if(WIN32)
     enable_language(RC)
-    add_executable(p3p3ds_builder WIN32 platform/pc/builder/builder_main.cpp platform/pc/builder/pipeline.cpp platform/pc/builder/builder.rc)
+    add_executable(p3p3ds_builder WIN32 platform/pc/builder/builder_main.cpp platform/pc/builder/pipeline.cpp
+                   platform/pc/builder/mod_tools.cpp platform/pc/builder/builder.rc)
     target_link_libraries(p3p3ds_builder PRIVATE p3p3ds_builder_core p3p3ds_core comctl32 comdlg32 shell32 ole32 winhttp)
     target_compile_definitions(p3p3ds_builder PRIVATE UNICODE _UNICODE)
     if(MINGW)
@@ -397,7 +398,8 @@ if(WIN32)
     endif()
 else()
     # Console builder for Linux (statically linked like every host target above).
-    add_executable(p3p3ds_builder platform/pc/builder/builder_main.cpp platform/pc/builder/pipeline.cpp)
+    add_executable(p3p3ds_builder platform/pc/builder/builder_main.cpp platform/pc/builder/pipeline.cpp
+                   platform/pc/builder/mod_tools.cpp)
     target_link_libraries(p3p3ds_builder PRIVATE p3p3ds_builder_core p3p3ds_core)
 endif()
 set_target_properties(p3p3ds_builder PROPERTIES OUTPUT_NAME "P3P3DS-Builder")
@@ -420,6 +422,23 @@ else()
     add_test(NAME p3p_psp_eboot COMMAND test_psp_eboot)
 endif()
 set_tests_properties(p3p_psp_eboot PROPERTIES SKIP_RETURN_CODE 77)
+# Mods tab back end (#125): the Builder's --install-texture-pack / --install-mod
+# with the real tools where they are built (p3p-texpack by the cargo tests above,
+# p3p-cpk by python tools/cpk/check.py); a missing tool's part is skipped.
+set(_tool_exe "")
+if(WIN32)
+    set(_tool_exe ".exe")
+endif()
+add_test(NAME p3p_builder_mod_tools
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_mod_tools.py"
+                 --builder $<TARGET_FILE:p3p3ds_builder>
+                 --texpack "${CMAKE_CURRENT_SOURCE_DIR}/build/texpack/release/p3p-texpack${_tool_exe}"
+                 --cpk "${CMAKE_CURRENT_SOURCE_DIR}/build/cpk/bin/p3p-cpk${_tool_exe}"
+                 --scratch "${CMAKE_CURRENT_BINARY_DIR}/builder_mod_tools")
+set_tests_properties(p3p_builder_mod_tools PROPERTIES SKIP_RETURN_CODE 77)
+if(P3P_CARGO)
+    set_tests_properties(p3p_builder_mod_tools PROPERTIES FIXTURES_REQUIRED texpack_roundtrip_packs)
+endif()
 if(Python3_FOUND)
     # Native/Python parity of tools/prepare_game.py; the local-ISO case runs only with an ISO.
     set(_prepare_env "P3P_PREPARE_ELF=$<TARGET_FILE:p3p_prepare_elf>")

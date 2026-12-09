@@ -5,12 +5,16 @@ Windows: out/P3P3DS-Builder-<version>/ + .zip. Linux: out/P3P3DS-Builder-<versio
 + .tar.gz (keeps the executable bits).
 
 Prerequisites (maintainer machine): the host build in build/ (P3P3DS-Builder,
-psp_recomp) and the New 3DS build in build/3ds/ (runtime objects). Nothing
-derived from the game goes into the package: sdk/ holds only the prebuilt
-P3P3DS runtime for the 3DS, the code generator, its headers and the CWCheat
-patch list, which are all project code or community data.
+psp_recomp), the New 3DS build in build/3ds/ (runtime objects) and the mod
+tools: tools/texpack (`cargo build --release --locked`, build/texpack/release)
+and tools/cpk (`python tools/cpk/check.py`, build/cpk/bin). Nothing derived
+from the game goes into the package: sdk/ holds only the prebuilt P3P3DS
+runtime for the 3DS, the code generator, its headers and the CWCheat patch
+list, tools/ the two mod tools (#125), which are all project code or community
+data.
 
 Usage: python platform/pc/builder/make_release.py [--version 0.1.0]
+           [--texpack <p3p-texpack>] [--cpk <p3p-cpk>]
 """
 import argparse
 import shutil
@@ -58,6 +62,16 @@ How to use
 
 To continue a save from a PSP or PPSSPP, use the "Import a save" tab.
 
+Mods
+  The "Mods" tab puts a texture pack made for PPSSPP (the folder with
+  textures.ini) on the SD card, converted for the 3DS (\\p3p3ds\\textures), and a
+  mod (a folder laid out like bind\\, or a .cpk) compared with your ISO
+  (\\p3p3ds\\mods\\bind). An installed one is kept in a folder ending in .old.
+  The tools behind it are in the tools folder and work from a command prompt:
+    tools\\p3p-texpack.exe   inspect / keys / build / encode   (texture packs)
+    tools\\p3p-cpk.exe       list / extract / diff / bind / patch  (CPK archives)
+  Run either without arguments (p3p-cpk: --help) for its usage.
+
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.
 
@@ -93,6 +107,16 @@ How to use
 To continue a save from a PSP or PPSSPP:
   ./P3P3DS-Builder --import-save <save folder> --sd <SD card> [--replace]
 
+Mods (texture packs made for PPSSPP, mods laid out like bind/ or as a .cpk):
+  ./P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card> [--replace]
+      -> /p3p3ds/textures (converted for the 3DS)
+  ./P3P3DS-Builder --install-mod <mod folder|mod.cpk> --iso <your ISO> --sd <SD card> [--replace]
+      -> /p3p3ds/mods/bind
+  An installed one is kept in a folder ending in .old. The tools themselves:
+    tools/p3p-texpack   inspect / keys / build / encode   (texture packs)
+    tools/p3p-cpk       list / extract / diff / bind / patch  (CPK archives)
+  Run either without arguments (p3p-cpk: --help) for its usage.
+
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.
 
@@ -114,12 +138,16 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", default="0.1.0")
     parser.add_argument("--devkitpro", default="", help="devkitPro folder: strips debug info from the runtime objects")
+    parser.add_argument("--texpack", type=Path, default=BUILD / "texpack/release" / f"p3p-texpack{EXE}",
+                        help="p3p-texpack executable (release.yml: the static musl build on Linux)")
+    parser.add_argument("--cpk", type=Path, default=BUILD / "cpk/bin" / f"p3p-cpk{EXE}", help="p3p-cpk executable")
     args = parser.parse_args()
 
     builder, recomp = f"P3P3DS-Builder{EXE}", f"psp_recomp{EXE}"
+    tools = {f"p3p-texpack{EXE}": args.texpack, f"p3p-cpk{EXE}": args.cpk}
     required = {builder: BUILD / builder,
                 recomp: BUILD / "recomp/PSPRecomp" / recomp,
-                "patches.txt": BUILD3DS / "generated/patches.txt", **RUNTIME_OBJECTS}
+                "patches.txt": BUILD3DS / "generated/patches.txt", **RUNTIME_OBJECTS, **tools}
     missing = [name for name, path in required.items() if not path.exists()]
     if missing:
         print("missing build outputs: " + ", ".join(missing), file=sys.stderr)
@@ -133,6 +161,9 @@ def main() -> int:
     (sdk / "bin").mkdir(parents=True)
     (sdk / "lib").mkdir()
     shutil.copy2(required[builder], out / builder)
+    (out / "tools").mkdir()
+    for tool, path in tools.items():  # the Mods tab runs them from here (mod_tools.hpp)
+        shutil.copy2(path, out / "tools" / tool)
     shutil.copy2(required[recomp], sdk / "bin" / recomp)
     shutil.copy2(required["patches.txt"], sdk / "patches.txt")
     strip = Path(args.devkitpro) / f"devkitARM/bin/arm-none-eabi-strip{EXE}" if args.devkitpro else None
