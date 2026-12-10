@@ -1,100 +1,52 @@
 ---
 name: p3p-modding-vfs
-description: Guide Persona 3 Portable asset extraction, CriWare CPK parsing, Atlus script/message patching, runtime mod loading, and Russian fan-translation integration.
+description: Guide Persona 3 Portable asset extraction, CriWare CPK parsing, Atlus script/message patching, runtime mod loading, and fan-translation integration (for example the Russian translation).
 ---
 
-# P3P Modding & Virtual File System (VFS) Workflow
+# P3P mods and the VFS
 
-Use this skill when:
-- Designing or modifying the Virtual File System (VFS) for asset loading;
-- Implementing the multi-tier mod override pipeline on SDMC;
-- Integrating the Russian fan translation (русификатор) or community mod packages;
-- Handling Atlus-specific formats (CPK, PAC/BIN, BMD, BF, GIM, TM2, SPR);
-- Applying game-specific EBOOT patches or event script hooks.
+Use when changing the VFS or the mod chain, integrating a mod or a fan translation, handling Atlus formats (CPK, PAC/BIN, BMD, BF, GIM, TM2, SPR), or applying EBOOT patches and script hooks.
 
----
+## 1. Classify every mod by mechanism
 
-## 1. Mod Type Categorization
+Do not assume a mod only replaces files. Identify which of these it uses:
+1. loose file override (`.bin`, `.tm2`, `.gim`, `.bmd`);
+2. CPK archive (`mod.cpk`, `mod1.cpk`);
+3. event script hook (compiled `.bf`, e.g. `p3p/Persona-3-Portable-Mod-Menu/hook/`);
+4. dialogue patch (`.bmd` message tables);
+5. font and glyph patch (font textures, character tables);
+6. EBOOT patch (CWCheat codes such as `p3p/p3p-patches/ULUS10512.ini`, or an xdelta).
 
-Do **not** assume all mods are purely asset replacements. For every modification, identify its exact mechanism:
+## 2. The mod chain
 
-1. **Loose Asset Override:** Raw replaced files (`.bin`, `.tm2`, `.gim`, `.bmd`).
-2. **CPK Archive Override:** Packed archive containing replaced files (`mod.cpk`, `mod1.cpk`).
-3. **Event Script Modification:** Compiled `.bf` bytecode hooking into flow logic (e.g. `p3p/Persona-3-Portable-Mod-Menu/hook/`).
-4. **Dialogue / Text Patch:** Compiled `.bmd` message data with modified string tables.
-5. **Font & Glyph Patch:** Replaced bitmap font textures (`font.fnt`, `.gim`) and character code tables.
-6. **Binary / EBOOT Patch:** Code or data modifications applied to the executable (e.g. CWCheat patches in `p3p/p3p-patches/ULUS10512.ini`).
+The community CWCheat "Mod Support" patch (`p3p/p3p-patches/ULUS10512.ini`, applied by the recompiler) makes the game look up files in this order; the VFS serves it. `<root>` is `sdmc:/p3p3ds` on the 3DS, and `<root>/mods/` is the PSP's `ms0:/PSP/P3P/` (PC runner: `--mods <dir>`).
 
----
+1. `<root>/mods/bind/<relative path>` (loose files);
+2. `<root>/mods/mod.cpk`;
+3. `<root>/mods/mod1.cpk` ... `mod3.cpk`, in order;
+4. `disc0:/PSP_GAME/USRDIR/umd0.cpk`, `umd1.cpk` (ULUS-10512 has no `data.cpk`, `docs/VERIFICATION.md`); otherwise `SCE_ERROR_ERRNO_FILE_NOT_FOUND` (`0x80010002`, `core/include/p3p3ds/hle/iofilemgr.hpp`).
 
-## 2. Key References
+Path mapping lives in `profiles/p3p/config/mod_paths.hpp` and the VFS; never hardcode host or `sdmc:` paths in generic VFS code.
 
-- `p3p/p3p-patches/ULUS10512.ini` — Verified memory offsets for intro skip and mod loader string pointers.
-- `p3p/Persona-3-Portable-Mod-Menu/` — Field script hooks (`.flow` / `.bf`) and menu initialization.
-- `tools/cpk/` — Our Zig CLI: lists and extracts a CPK from the ISO or a loose `mod.cpk`, which also checks that the archive is readable, `diff` shows which game files a mod, a `bind/` folder or an Aemulus package replaces, `bind` builds a `bind/` folder from such a package, and `patch` applies an EBOOT xdelta (`build/cpk/bin/p3p-cpk --help`).
-- `tools/CriFsV2Lib/` — Modern C# library for reading and parsing CriWare CPK archives.
-- `tools/CriPakTools/` — C# CLI tool for unpacking and repacking CPK files with CRILAYLA compression.
-- `tools/AtlusFileSystemLibrary/` — Comprehensive library for Atlus PAC, BIN, GIM, and TMX containers.
-- `tools/Atlus-Script-Tools/` — AtlusScriptCompiler for compiling `.flow` and `.msg` into `.bf` and `.bmd`.
-- `tools/Amicitia/` — GUI asset inspector for 3D models, textures, and sprites.
+## 3. Tools
 
----
+- `tools/cpk` (`p3p-cpk`, [README](../../../tools/cpk/README.md)): list and extract CPKs from the ISO or a `mod.cpk`, `diff` a mod against the game, `bind` an Aemulus package into a `bind/` folder, `patch` an EBOOT xdelta, `check-trace` an `--io-trace`.
+- `tools/texpack` (`p3p-texpack`, [README](../../../tools/texpack/README.md)): PPSSPP texture packs to the 3DS pack format.
+- Research clones (`tools/fetch_references.py`): `tools/CriFsV2Lib`, `tools/CriPakTools` (CPK), `tools/AtlusFileSystemLibrary` (PAC, BIN, GIM, TMX), `tools/Atlus-Script-Tools` (`.flow`/`.msg` to `.bf`/`.bmd`), `tools/Amicitia` (asset viewer).
 
-## 3. VFS Priority Fallback Pipeline
+## 4. Fan translation checklist
 
-The HLE `IoFileMgr` subsystem must resolve all game path requests through this strict priority order:
+- Packaging: `mod.cpk`, loose files, or a mod-manager package (`p3p-cpk diff` shows which).
+- Font: how glyphs are mapped (a changed 1-byte table such as CP1251, or a custom Atlus glyph layout).
+- Dialogue: `.bmd` files load without truncation or parse errors.
+- EBOOT: text-width or spacing patches go to `profiles/p3p/config/`, never into the runtime (AGENTS.md section 9).
 
-On PSP the chain comes from the community CWCheat "Mod Support" patch (`p3p/p3p-patches/ULUS10512.ini`, applied by the recompiler) and is served by the VFS. ULUS-10512 has no `data.cpk`: the original archives are `USRDIR/umd0.cpk` and `umd1.cpk` (`docs/VERIFICATION.md`). On 3DS `<root>` is `sdmc:/p3p3ds` (`<root>/mods/` maps to PSP `ms0:/PSP/P3P/`).
+Report a mod as:
 
 ```text
-Game calls: sceIoOpen("disc0:/PSP_GAME/USRDIR/umd0.cpk") or sub-file
-    │
-    ▼
-1. Check: <root>/mods/bind/<relative_path>
-    ├── Exists? ──► Open loose file directly
-    └── Not found
-    │
-    ▼
-2. Check: <root>/mods/mod.cpk
-    ├── Contains file? ──► Stream file chunk from mod.cpk
-    └── Not found
-    │
-    ▼
-3. Check: <root>/mods/mod1.cpk ... mod3.cpk (sequential priority)
-    ├── Contains file? ──► Stream file chunk from modN.cpk
-    └── Not found
-    │
-    ▼
-4. Fallback: disc0:/PSP_GAME/USRDIR/umd0.cpk, umd1.cpk (original game archives)
-    ├── Contains file? ──► Stream from base game archive
-    └── Not found ──► Return SCE_KERNEL_ERROR_ERRNO_FILE_NOT_FOUND (-0x80010002)
-```
-
-**Filesystem Portability Rule:**
-- *Never hardcode absolute paths* (e.g. `D:/...` or `sdmc:/...`) in generic VFS logic.
-- Use a root prefix provider (e.g. `vfs_mount_root("./game_data")` on PC vs `vfs_mount_root("sdmc:/p3p3ds")` on 3DS).
-
----
-
-## 4. Russification (Русификатор) Verification Checklist
-
-When verifying or integrating the Russian fan translation:
-- **Archive Check:** Is the translation packaged as a `mod.cpk` or as loose files?
-- **Font Texture Format:** Verify if the Cyrillic font is mapped via a modified 1-byte character table (CP1251) or a custom Atlus glyph layout.
-- **Dialogue Scripts:** Ensure dialogue files (`.bmd`) load without truncation or parsing errors.
-- **EBOOT Patches:** Check if the translation requires any text-width or character-spacing code patches (document in `profiles/p3p/config/`).
-
----
-
-## 5. Expected Output Format
-
-When analyzing or integrating a mod:
-
-```text
-Mod Name:       <Name of mod or translation>
-Target Files:   <List of affected files/archives>
+Mod Name:       <name>
+Target Files:   <files or archives>
 Type:           [Asset Override | Script Hook | Font Replacement | EBOOT Patch]
 VFS Layer:      <bind/ | mod.cpk | memory patch>
-Tools Used:     <CriFsV2Lib | AtlusScriptCompiler | Amicitia>
 Status:         [VERIFIED | UNVERIFIED]
 ```

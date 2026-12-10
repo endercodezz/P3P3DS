@@ -5,7 +5,7 @@ description: Build and run the P3P PC runner, read why it stopped, look at rende
 
 # P3P run → triage → determinism loop
 
-This is the loop used for every frontier step: build, run until the game stops, classify the stop, inspect frames/audio, fix, and re-prove determinism. Scripts live in `.claude/skills/p3p-run-triage/scripts/` (standard library Python / bash, run from the repository root).
+Build, run until the game stops, classify the stop, look at frames and audio, fix, re-prove determinism. Scripts are in `scripts/` (standard-library Python and bash, run from the repository root).
 
 ## 1. Build
 
@@ -17,6 +17,7 @@ cmake --build build -j10 2>&1 | grep -E " error|warning:" -A3 | head -20
 - A change to `recomp/PSPRecomp/tools/codegen_main.cpp` regenerates all 237 units; ninja restat recompiles only changed ones. A clean AOT build is ~10-11 min / 4.8 GiB peak: run it with `run_in_background` and poll, never block on it.
 - After `--target clean`, rebuild **all** targets before CTest, otherwise tests fail as "not found".
 - Never run two heavy builds at once when timing them.
+- Link fails with "Cannot create temporary file" in the Windows folder: the build ran without `TEMP`; run it from PowerShell with `$env:TEMP`/`$env:TMP` set to the workspace `.tmp`.
 
 ## 2. Run until the game stops
 
@@ -73,10 +74,10 @@ Must print `REPLAY IDENTICAL`. Record the event-dump SHA-256 in `docs/CURRENT_ST
 
 ## 5a. Where host time goes (speed work)
 
-Per-draw state of one frame: `--draw-log <file> --draw-log-from <frame index>` (index as in the `frame_N.bmp` names) logs every GE draw of the next two displayed frames (texture, blend, depth, culling, screen bounds; bones and weights for skinned draws). To find which draw paints a region, compare the bounds; to see a texture, decode it with `ge::decode_texture` in a throwaway patch. The first battle route needs the maintainer's 4/9 save (`profiles/p3p/input/local/first_battle.txt`, header explains it).
+Per-draw state of one frame: `--draw-log <file> --draw-log-from <frame index>` (index as in the `frame_N.bmp` names) logs every GE draw of the next two displayed frames (texture with its filter and wrap, blend, depth, culling, screen bounds; bones and weights for skinned draws). To find which draw paints a region, compare the bounds; to see a texture, decode it with `ge::decode_texture` in a throwaway patch. The first battle route needs the maintainer's 4/9 save (`profiles/p3p/input/local/first_battle.txt`, header explains it).
 
 Profile the shipped configuration, not the diagnostic one: configure `build/prod` with `-DP3P_PRODUCTION_RUNTIME=ON "-DP3P_AOT_OPT=-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2"` (no events, no census, like the 3DS build), build `p3p_pc_bootstrap`, then run a scripted route with `--render-from 9999999 --sample .tmp/prof/s.txt --sample-from <vblank>` and map it with `python tools/profile_symbols.py build/prod/p3p_pc_bootstrap.exe .tmp/prof/s.txt 40 --nm <mingw nm.exe>`. Compare host time of the same route (`[SAMPLE WINDOW]` line, whole-run wall time) before and after, and check the run ends at the same guest PC. To profile one scene only, end the run with `--stop-vblank <vblank>` and add `--profile`: with `--sample-from` it then covers just the window and lists the 12 HLE imports with the most time (`[PROFILE] import ...`). Frame index to vblank: `time_us` of the `frame` events of a `--dump-events` run divided by 16,683 (first battle: Evoker ≈ vblank 21,000, battle end ≈ 32,000). Per-NID call counts: environment `PSPRECOMP_HLE_HISTOGRAM=1`; run once to the window start and once to its end and subtract. Sample counts are not a time measure (Windows may ignore the 1 ms timer request). On the 3DS, the bottom-screen report splits the last 10 s into aot / hle / ge / present / idle.
 
 ## 6. Guest data hygiene
 
-Copies of game files (movies, CPK extracts) go only to `.tmp/` and are deleted when no longer needed; never stage them. `tools/cpk` lists/extracts CPK contents and checks `--io-trace` reads: `python tools/cpk/check.py`, then `build/cpk/bin/p3p-cpk list <iso> /PSP_GAME/USRDIR/umd0.cpk [substring]`, `extract <iso> <cpk path> [substring] <out dir>`, `check-trace <iso> <io-trace.csv>` (`--help`). `experiments/cpk-check` (CriFsV2Lib) stays as the independent oracle for it: `build/cpk-check/CpkCheck.exe <iso> --list /PSP_GAME/USRDIR/umd0.cpk [substring] [outdir]`; from Git Bash set `MSYS_NO_PATHCONV=1` for paths on the image (build it offline with `DOTNET_CLI_HOME=$PWD/.cache/dotnet NUGET_PACKAGES=$PWD/.cache/nuget dotnet build -c Release -o ../../build/cpk-check`).
+Copies of game files (movies, CPK extracts) go only to `.tmp/`, are deleted when done and are never staged. CPK contents and `--io-trace` reads: `p3p-cpk` (`tools/cpk/README.md`). Its independent check is `experiments/cpk-check` (CriFsV2Lib): `build/cpk-check/CpkCheck.exe <iso> --list /PSP_GAME/USRDIR/umd0.cpk [substring] [outdir]`, with `MSYS_NO_PATHCONV=1` from Git Bash; build it offline with `DOTNET_CLI_HOME=$PWD/.cache/dotnet NUGET_PACKAGES=$PWD/.cache/nuget dotnet build -c Release -o ../../build/cpk-check`.

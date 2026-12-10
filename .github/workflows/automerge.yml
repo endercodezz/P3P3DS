@@ -1,4 +1,4 @@
-# Auto-merge for the maintainer's pull requests (CLAUDE.md section 16).
+# Auto-merge for the maintainer's pull requests (AGENTS.md section 16).
 # A pull request opened by endercodezz from this repository, and not a draft,
 # gets auto-merge with a merge commit: GitHub merges it once the checks that
 # master's branch protection requires (CI: Linux, Windows, New 3DS) pass.

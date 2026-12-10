@@ -10,6 +10,18 @@ This is the current source of truth, newest entries first. Evidence concerns ULU
 - [UNVERIFIED] On hardware.
 - Seen in the same report: `app mem free: 4165632 KiB / 98304 KiB` wraps below zero (in use 126,976 KiB is larger than the region size): explained and replaced by `app mem : N KiB used / N KiB` in #138 (below).
 
+## Shorter README, rules and skills (#142, 2026-12-10)
+
+- `AGENTS.md` is the one rule file, same section numbers; `CLAUDE.md` imports it (`@AGENTS.md`). References to "CLAUDE.md section N" in workflows, scripts and `shell.nix` now name `AGENTS.md`.
+- README 6,818 -> about 2,500 words: status, known issues, use and build. The full references of `p3p-cpk`, `p3p-bindiff` and `p3p-texpack` moved to `tools/<tool>/README.md`, the 3DS debug switches to `docs/3DS_PLATFORM.md` section 10; credits unchanged.
+- Skills cut to what an agent acts on. Removed as stale: 256-512 KiB units (`psp-static-recomp`; the build uses 16 KiB), the `experiments/3ds_*` plan and Citra (`n3ds-platform`), `docs/reference_traces/` (`psp-emulator-debugging`), `vfs_mount_root` (`p3p-modding-vfs`), the list of implemented HLE modules (`psp-hle-runtime`; `CURRENT_STATE.md` has it). Fixed the split table in `p3p3ds-commit`.
+- [VERIFIED] `python tools/sync_agent_skills.py --check` OK; every path cited in the new text exists in the workspace (research clones and game files in the main checkout); `precommit_check.sh` OK. Documentation only: no build or replay needed.
+
+## Draw log: texture filter and wrap (#140, 2026-12-10)
+
+- PC runner `--draw-log` lines end with `filter=` (GE `TEXFILTER`, register `0xC6`) and `wrap=` (`TEXWRAP`, `0xC7`), masked to 24 bits (`core/src/hle/ge.cpp`, `GeManager::log_draw`). Written for #4 (outline around a changed portrait expression), where it showed bilinear filtering with clamp (`0x107`) on the three portrait quads; #4 itself stays open.
+- [VERIFIED] PC runner, `replay_check.sh 20000000 --draw-log .tmp/replay/draws.txt --draw-log-from 100`: REPLAY IDENTICAL, events `1a5f566002148933...`, WAV `b15597437b3492c7...`; the same events without `--draw-log`. The log's first draw reads `... ia=08D65776 filter=000107 wrap=000101`. `test_ge_renderer`, `test_hle_graphics`, `test_ge_geometry` pass with the change.
+
 ## Builder: window messages no longer leak or get lost (#134, 2026-12-09)
 
 - [VERIFIED] The Windows Builder posted heap payloads from its worker threads with `PostMessageW(..., new T)` and ignored the result in six places (`builder_main.cpp`: build progress x3, log lines, build done, mod done); only the update check freed its payload on failure. `PostMessageW` refuses when the window is gone or its queue holds 10,000 messages (measured by `test_post_owned`); a long compiler log posts one message per line. A refused post leaked the payload, and a refused build-done or mod-done message left the window busy for good.
@@ -537,7 +549,7 @@ Maintainer, New 2DS XL, 572 s wall, quit with START+SELECT in the battle; three 
 - [VERIFIED] The PC software renderer (CPU reference) showed the same picture as the 3DS photos of build 029f3c8: spiky collar and sleeves, a face without eyes, black surroundings. So the shader was not the cause.
 - [VERIFIED] Cause: back-face culling. The eye mesh (texture with the eyes, one bone) projects onto the face but every one of its triangles was culled. With the culled winding inverted for transform mode (through mode unchanged: its rule was measured on the logos in Azahar) the PC frames show the face with eyes, the hair and uniform without spikes, and the roof, sky, moon, the Shadow, Orpheus and Thanatos. The old rule drew the back faces of closed models (inside out) and culled the walls and floor turned to the camera.
 - Fixed in both renderers: software renderer and PICA `C3D_CullFace` (`platform/3ds/gpu_renderer.cpp`). Unit test `test_ge_renderer` case 6: CULL = 1 keeps triangles counter-clockwise on screen (y down) in transform mode; it fails with the old rule. [UNVERIFIED] on hardware until the next test.
-- PC runner `--draw-log <file> --draw-log-from <frame>`: one line per GE draw (vertex type, framebuffer, texture, blend, alpha and depth test, culling, screen bounds) for the two displayed frames after that frame index, and for skinned draws the bone matrices and per vertex the weights and screen position.
+- PC runner `--draw-log <file> --draw-log-from <frame>`: one line per GE draw (vertex type, framebuffer, texture with its filter and wrap, blend, alpha and depth test, culling, screen bounds) for the two displayed frames after that frame index, and for skinned draws the bone matrices and per vertex the weights and screen position.
 
 ## Hardware run of build 029f3c8: shader draws characters, battle still wrong and slow (2026-10-04)
 
