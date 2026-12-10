@@ -60,6 +60,23 @@ jobs:
       - name: Test
         run: ctest --test-dir build -j4 --output-on-failure
 
+  sanitizers:
+    name: Sanitizers (ASan, LSan, UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=g++-14 -DP3P_SANITIZE=ON
+      - name: Build
+        run: cmake --build build -j4
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1:detect_stack_use_after_return=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build -j4 --output-on-failure --timeout 1800
+
   windows:
     name: Windows host build + tests
     runs-on: windows-2022

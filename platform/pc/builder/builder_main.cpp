@@ -25,6 +25,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <winhttp.h>
+
+#include "post_owned.hpp"
 #endif
 
 #include <atomic>
@@ -331,7 +333,7 @@ void start_mod_install(bool texture_pack, InstallOptions options) {
                                                 : L"Comparing the mod with your ISO and preparing it...");
     const HWND wnd = app.wnd;
     app.mod_worker = std::thread([=] {
-        auto *out = new ModOutcome;
+        auto out = std::make_unique<ModOutcome>();
         out->texture_pack = texture_pack;
         try {
             out->result = texture_pack ? install_texture_pack(tools, pack, sd, work, options, app.mod_cancel)
@@ -345,7 +347,7 @@ void start_mod_install(bool texture_pack, InstallOptions options) {
         } catch (const std::exception &e) {
             out->error = e.what();
         }
-        PostMessageW(wnd, WM_MOD_DONE, 0, reinterpret_cast<LPARAM>(out));
+        post_owned(wnd, WM_MOD_DONE, std::move(out), Delivery::UntilWindowGone);
     });
 }
 
@@ -404,35 +406,35 @@ void start_build() {
     const HWND wnd = app.wnd;
     app.pipeline = std::make_unique<Pipeline>(
         s,
-        [wnd](const Progress &p) { PostMessageW(wnd, WM_BUILD_PROGRESS, 0, reinterpret_cast<LPARAM>(new Progress(p))); },
-        [wnd](const std::string &line) { PostMessageW(wnd, WM_BUILD_LOG, 0, reinterpret_cast<LPARAM>(new std::string(line))); });
+        [wnd](const Progress &p) { post_owned(wnd, WM_BUILD_PROGRESS, std::make_unique<Progress>(p)); },
+        [wnd](const std::string &line) { post_owned(wnd, WM_BUILD_LOG, std::make_unique<std::string>(line)); });
     app.building = true;
     app.started = std::chrono::steady_clock::now();
     show_page(Build);
     next_fact();
     SetTimer(app.wnd, kFactTimer, 15000, nullptr);
     app.worker = std::thread([s, sd, wnd] {
-        auto *result = new std::string;
+        auto result = std::make_unique<std::string>();
         try {
             app.pipeline->run();
             if (!sd.empty()) {
                 const fs::path root = fs::path(sd + L"\\");
-                PostMessageW(wnd, WM_BUILD_PROGRESS, 0, reinterpret_cast<LPARAM>(new Progress{"Copying to the SD card", 1.0}));
+                post_owned(wnd, WM_BUILD_PROGRESS, std::make_unique<Progress>(Progress{"Copying to the SD card", 1.0}));
                 fs::create_directories(root / "3ds");
                 fs::create_directories(root / "p3p3ds");
                 fs::copy_file(s.output, root / "3ds" / "p3p3ds.3dsx", fs::copy_options::overwrite_existing);
                 const fs::path iso_target = root / "p3p3ds" / s.iso.filename();
                 std::error_code ec;
                 if (!fs::exists(iso_target) || fs::file_size(iso_target, ec) != fs::file_size(s.iso, ec)) {
-                    PostMessageW(wnd, WM_BUILD_PROGRESS, 0,
-                                 reinterpret_cast<LPARAM>(new Progress{"Copying the game image to the SD card (1.3 GB)", 1.0}));
+                    post_owned(wnd, WM_BUILD_PROGRESS,
+                               std::make_unique<Progress>(Progress{"Copying the game image to the SD card (1.3 GB)", 1.0}));
                     fs::copy_file(s.iso, iso_target, fs::copy_options::overwrite_existing);
                 }
             }
         } catch (const std::exception &e) {
             *result = e.what();
         }
-        PostMessageW(wnd, WM_BUILD_DONE, 0, reinterpret_cast<LPARAM>(result));
+        post_owned(wnd, WM_BUILD_DONE, std::move(result), Delivery::UntilWindowGone);
     });
 }
 
@@ -800,8 +802,7 @@ void start_update_check(HWND wnd) {
     std::thread([wnd, url] {
         const std::string body = http_get(url);
         if (auto update = newer_release(body, builder_version())) {
-            auto *message = new Update(std::move(*update));
-            if (!PostMessageW(wnd, WM_UPDATE_FOUND, 0, reinterpret_cast<LPARAM>(message))) delete message; // window already gone
+            post_owned(wnd, WM_UPDATE_FOUND, std::make_unique<Update>(std::move(*update)));
         }
     }).detach();
 }

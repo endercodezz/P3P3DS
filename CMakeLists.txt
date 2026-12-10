@@ -7,7 +7,26 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+# Memory and undefined-behaviour checks for the host build and its tests, in a
+# separate build directory (CI job "Sanitizers"). Linux/macOS: ASan (with
+# LeakSanitizer on Linux) and UBSan, which need their runtime libraries, so
+# nothing is linked statically. MinGW has no ASan runtime: UBSan in trap mode
+# (an illegal instruction at the fault, no library) and libstdc++ assertions.
+option(P3P_SANITIZE "Build with AddressSanitizer, LeakSanitizer and UBSan (trap-mode UBSan on MinGW)" OFF)
+if(P3P_SANITIZE)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "P3P_SANITIZE needs GCC or Clang")
+    endif()
+    add_compile_definitions(_GLIBCXX_ASSERTIONS)
+    if(MINGW)
+        add_compile_options(-fsanitize=undefined -fsanitize-undefined-trap-on-error -fno-sanitize-recover=all)
+    else()
+        add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address,undefined)
+    endif()
+endif()
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT (P3P_SANITIZE AND NOT MINGW))
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static -static-libgcc -static-libstdc++")
 endif()
 
@@ -405,6 +424,10 @@ endif()
 set_target_properties(p3p3ds_builder PROPERTIES OUTPUT_NAME "P3P3DS-Builder")
 configure_file(profiles/p3p/config/aot_layout.hpp.in generated/aot_layout.hpp @ONLY)
 target_include_directories(p3p3ds_builder PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+if(WIN32)
+    add_executable(test_post_owned tests/test_post_owned.cpp)
+    add_test(NAME p3p_post_owned COMMAND test_post_owned)
+endif()
 add_executable(test_update_check tests/test_update_check.cpp)
 target_link_libraries(test_update_check PRIVATE p3p3ds_builder_core)
 add_test(NAME p3p_update_check COMMAND test_update_check "${P3P3DS_BUILDER_VERSION}")
