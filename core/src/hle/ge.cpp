@@ -1,5 +1,6 @@
 #include "p3p3ds/hle/ge.hpp"
 #include "p3p3ds/ge/geometry.hpp"
+#include "p3p3ds/ge/async_renderer.hpp"
 #include "p3p3ds/profile.hpp"
 #include "p3p3ds/kernel_state.hpp"
 #include "psprecomp/runtime.hpp"
@@ -18,6 +19,31 @@ constexpr std::int32_t invalid_size=static_cast<std::int32_t>(0x80000104u);
 constexpr std::int32_t already=static_cast<std::int32_t>(0x80000020u);
 }
 const GeListInfo *GeManager::find(int id) const { auto i=lists_.find(id); return i==lists_.end()?nullptr:&i->second; }
+// On the worker a stop is kept for settle(): Runtime is the game thread's.
+void GeManager::fail(psprecomp::Runtime &rt, std::string reason) {
+    if(!on_worker_) { rt.stop(std::move(reason)); return; }
+    if(worker_error_.empty()) worker_error_=std::move(reason);
+}
+bool GeManager::halted(const psprecomp::Runtime &rt) const { return on_worker_ ? !worker_error_.empty() : rt.stopped(); }
+void GeManager::post_lists(psprecomp::Runtime &rt) {
+    if(queue_.empty() || rt.stopped()) return; // as pump(): nothing runs after a stop
+    list_worker_->post([this,&rt](ge::GeRenderer &inner){
+        on_worker_=true; worker_inner_=&inner;
+        pump(rt);
+        on_worker_=false; worker_inner_=nullptr;
+    });
+}
+void GeManager::settle(psprecomp::Runtime &rt) {
+    if(!list_worker_) return;
+    list_worker_->drain(); // the worker is idle; what it wrote is visible here
+    host_profile().ge_commands+=worker_commands_; worker_commands_=0;
+    if(!worker_error_.empty()) { rt.stop(worker_error_); worker_error_.clear(); }
+    const auto due=std::move(pending_finish_); pending_finish_.clear();
+    for(const auto &[id,end_pc]:due) {
+        if(rt.stopped()) break;
+        if(const auto i=lists_.find(id); i!=lists_.end()) deliver_finish_callback(rt,i->second,end_pc);
+    }
+}
 std::int32_t GeManager::set_callback(psprecomp::GuestMemory &mem, std::uint32_t ptr) {
     if ((ptr&3) || !mem.contains(ptr,16)) return invalid_pointer;
     const int id=next_callback_++;
@@ -30,6 +56,7 @@ std::int32_t GeManager::set_callback(psprecomp::GuestMemory &mem, std::uint32_t 
 }
 std::int32_t GeManager::unset_callback(int id) { return callbacks_.erase(id)?0:invalid_id; }
 std::int32_t GeManager::enqueue_list(psprecomp::Runtime &rt, std::uint32_t start, std::uint32_t stall, int cb, std::uint32_t opt, bool head) {
+    settle(rt);
     if (((start|stall)&3) || !rt.memory().contains(start,4)) return invalid_pointer;
     if (cb>=0 && !callbacks_.contains(cb)) return invalid_id;
     std::uint32_t context=0, stack_count=0, stack=0;
@@ -61,27 +88,30 @@ std::int32_t GeManager::enqueue_list(psprecomp::Runtime &rt, std::uint32_t start
               << " stall=" << psprecomp::hex32(stall) << " cb=" << cb
               << " context=" << psprecomp::hex32(context) << " stacks=" << stack_count
               << " stack=" << psprecomp::hex32(stack) << (head?" head":"") << "\n";
-    pump(rt);
+    if(list_worker_) post_lists(rt); else pump(rt);
     if(host_profile().enabled && enqueue_end_==0) enqueue_end_=profile_now(host_profile());
     return id;
 }
 std::int32_t GeManager::update_stall(psprecomp::Runtime &rt, int id, std::uint32_t stall) {
+    settle(rt);
     auto i=lists_.find(id); if(i==lists_.end()) return invalid_id;
     if(i->second.status==GeStatus::Completed) return already;
     if(stall&3) return invalid_pointer;
     i->second.stall_address=stall&0x0FFFFFFF;
     rt.event("ge_stall_update", {{"list",static_cast<unsigned>(id)}, {"stall",stall}});
-    pump(rt); return 0;
+    if(list_worker_) post_lists(rt); else pump(rt);
+    return 0;
 }
 std::int32_t GeManager::sync(psprecomp::Runtime &rt, int id, int mode, bool all) {
     if(mode!=0 && mode!=1) return invalid_mode;
-    if(!all && !find(id)) return invalid_id;
     if(enqueue_end_!=0 && mode==0) { // the game waits for the GE: guest time since the first unsynced enqueue
         auto &p=host_profile();
         if(p.enabled) { p.ge_window_ns+=profile_now(p)-enqueue_end_; ++p.ge_windows; }
         enqueue_end_=0;
     }
-    pump(rt);
+    settle(rt);
+    if(!all && !find(id)) return invalid_id;
+    if(list_worker_) { post_lists(rt); settle(rt); } else pump(rt); // the worker is idle after settle(): nothing new unless a list waits
     renderer_->drain(); // the game waits for the GE: an asynchronous back end must be done, as the PSP GE would be
     const auto status=all ? (queue_.empty()?GeStatus::Completed:lists_.at(queue_.front()).status) : find(id)->status;
     if(mode==0 && status!=GeStatus::Completed) {
@@ -232,33 +262,37 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
     case 0x02: state_.index=state_.relative(arg); break;
     case 0x04: { // PRIM
         const auto count=arg&0xFFFF, type=(arg>>16)&7;
-        if(type==7) { rt.stop("GE PRIM type 7 unsupported"); return; }
+        if(type==7) { fail(rt,"GE PRIM type 7 unsupported"); return; }
         if(census) count_features(type);
-        const SampledProfileScope timer(host_profile().render_ns, host_profile().render_calls); // thousands per frame: sampled
-        if(!skip_rasterization) renderer_->draw(mem,regs_,static_cast<ge::Prim>(type),count,state_.vertex,state_.index);
+        if(on_worker_) { // the profile belongs to the game's thread
+            if(!skip_rasterization) worker_inner_->draw(mem,regs_,static_cast<ge::Prim>(type),count,state_.vertex,state_.index);
+        } else {
+            const SampledProfileScope timer(host_profile().render_ns, host_profile().render_calls); // thousands per frame: sampled
+            if(!skip_rasterization) renderer_->draw(mem,regs_,static_cast<ge::Prim>(type),count,state_.vertex,state_.index);
+        }
         if(draw_log) log_draw(mem,type,count);
         const auto layout=ge::vertex_layout(regs_.reg[0x12]);
         if(layout.index_format) state_.index+=count*(layout.index_format==1?1u:2u);
         else state_.vertex+=count*layout.size;
         if(!writer_observed_) { writer_observed_=true; writer_pc_=l.pc;
-            rt.event("first_graphics_writer",{{"list",static_cast<std::uint32_t>(l.id)},{"ge_pc",l.pc},{"word",word}}); }
+            if(!on_worker_) rt.event("first_graphics_writer",{{"list",static_cast<std::uint32_t>(l.id)},{"ge_pc",l.pc},{"word",word}}); }
         break;
     }
-    case 0x05: case 0x06: rt.stop("GE BEZIER/SPLINE unsupported "+psprecomp::hex32(word)); return;
+    case 0x05: case 0x06: fail(rt,"GE BEZIER/SPLINE unsupported "+psprecomp::hex32(word)); return;
     case 0x07: l.bbox_failed=false; break; // [INFERRED] bounding boxes treated as visible
     case 0x08: l.pc=target(arg); return;
     case 0x09: if(l.bbox_failed) { l.pc=target(arg); return; } break;
     case 0x0A:
-        if(l.call_stack.size()>=32) { rt.stop("GE call stack overflow"); return; }
+        if(l.call_stack.size()>=32) { fail(rt,"GE call stack overflow"); return; }
         l.call_stack.emplace_back(l.pc+4,state_.offset);
         l.pc=target(arg); return;
     case 0x0B:
-        if(l.call_stack.empty()) { rt.stop("GE RET with empty call stack"); return; }
+        if(l.call_stack.empty()) { fail(rt,"GE RET with empty call stack"); return; }
         l.pc=l.call_stack.back().first; state_.offset=l.call_stack.back().second; l.call_stack.pop_back(); return;
     case 0x0E: { // SIGNAL: behaviours 1-3 call the signal handler (pspge.h PSP_GE_SIGNAL_HANDLER_*)
         const auto behaviour=arg>>16;
-        if(behaviour<1 || behaviour>3) { rt.stop("GE SIGNAL behaviour unsupported "+psprecomp::hex32(word)); return; }
-        rt.event("ge_signal",{{"list",static_cast<std::uint32_t>(l.id)},{"behaviour",behaviour},{"value",arg&0xFFFF}});
+        if(behaviour<1 || behaviour>3) { fail(rt,"GE SIGNAL behaviour unsupported "+psprecomp::hex32(word)); return; }
+        if(!on_worker_) rt.event("ge_signal",{{"list",static_cast<std::uint32_t>(l.id)},{"behaviour",behaviour},{"value",arg&0xFFFF}});
         break;
     }
     case 0x0F: l.finish_token=arg&0xFFFF; break;
@@ -291,6 +325,7 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
             std::snprintf(key,sizeof key,"transfer_%s_to_%s",(src&0x0F000000u)==0x04000000u?"edram":"ram",(dst&0x0F000000u)==0x04000000u?"edram":"ram");
             ++features_[key];
         }
+        if(on_worker_) { if(!skip_rasterization) worker_inner_->transfer(mem,regs_); break; }
         const ProfileScope timer(host_profile().render_ns, host_profile().render_calls); if(!skip_rasterization) renderer_->transfer(mem,regs_); break;
     }
     default: break;
@@ -300,7 +335,7 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
 
 void GeManager::pump(psprecomp::Runtime &rt) {
     // Whenever execution returns to the guest, the renderer must be done with guest memory.
-    struct SyncOnExit { ge::GeRenderer *r; ~SyncOnExit(){ r->sync(); } } sync_on_exit{renderer_.get()};
+    struct SyncOnExit { ge::GeRenderer *r; ~SyncOnExit(){ r->sync(); } } sync_on_exit{&active_renderer()};
     std::uint64_t budget=4u<<20;
     auto &mem=rt.memory();
     // Command fetch: a word-aligned PC in main RAM (where the game builds its
@@ -308,8 +343,9 @@ void GeManager::pump(psprecomp::Runtime &rt) {
     // through contains(), as before. About 5,300 commands per battle list.
     const auto view=mem.aot_fast_view();
     const std::uint32_t ram_last_word=mem.size()-4u; // offset of the last whole word of RAM
-    auto &profile=host_profile();
-    while(!queue_.empty() && !rt.stopped()) {
+    std::uint64_t commands=0;
+    struct CountOnExit { std::uint64_t &n, &to; ~CountOnExit(){ to+=n; } } count_on_exit{commands,on_worker_?worker_commands_:host_profile().ge_commands};
+    while(!queue_.empty() && !halted(rt)) {
         const int id=queue_.front();
         auto &l=lists_.at(id);
         if(l.status==GeStatus::Paused) return;
@@ -318,25 +354,29 @@ void GeManager::pump(psprecomp::Runtime &rt) {
         while(true) {
             if(l.pc==l.stall_address && l.stall_address) { l.status=GeStatus::Stalled; return; }
             l.status=GeStatus::Running;
-            if(!budget--) {rt.stop("GE command budget exceeded");return;}
+            if(!budget--) {fail(rt,"GE command budget exceeded");return;}
             const std::uint32_t ram_offset=l.pc-psprecomp::GuestMemory::kPhysicalBase;
             const bool in_ram=(l.pc&3)==0u && ram_offset<=ram_last_word;
-            if(!in_ram && ((l.pc&3) || !mem.contains(l.pc,4))) {rt.stop("GE invalid command fetch at "+psprecomp::hex32(l.pc));return;}
+            if(!in_ram && ((l.pc&3) || !mem.contains(l.pc,4))) {fail(rt,"GE invalid command fetch at "+psprecomp::hex32(l.pc));return;}
             const auto word=in_ram?view.aot_load32(l.pc):mem.aot_load32(l.pc), op=word>>24;
             ++l.commands;
-            ++profile.ge_commands;
+            ++commands;
             if(op==0x0C) { // END (after FINISH: completion; after SIGNAL: continue)
                 l.pc+=4;
                 if(l.previous==0x0E) { l.previous=op; continue; }
                 ++l.completions; l.status=GeStatus::Completed;
                 queue_.pop_front();
-                rt.event("ge_finish", {{"list",l.id},{"ge_pc",l.pc},{"commands",l.commands},{"completions",l.completions}});
-                if(l.previous==0x0F) { renderer_->sync(); deliver_finish_callback(rt,l,l.pc); }
+                if(!on_worker_) rt.event("ge_finish", {{"list",l.id},{"ge_pc",l.pc},{"commands",l.commands},{"completions",l.completions}});
+                if(l.previous==0x0F) {
+                    active_renderer().sync();
+                    if(on_worker_) pending_finish_.emplace_back(l.id,l.pc); // guest code: on the game's thread, in settle()
+                    else deliver_finish_callback(rt,l,l.pc);
+                }
                 break;
             }
             execute(rt,l,word);
             l.previous=op;
-            if(rt.stopped() || queue_.empty() || queue_.front()!=id) break;
+            if(halted(rt) || queue_.empty() || queue_.front()!=id) break;
         }
     }
 }
@@ -352,8 +392,8 @@ void GeManager::report() const {
 void register_ge_module(psprecomp::Runtime &runtime, KernelState &kernel) {
     runtime.register_hle("sceGe_user",0xE47E40E4u,[&kernel](auto &,auto &c){c.set_gpr(2,kernel.ge().edram_base());});
     runtime.register_hle("sceGe_user",0x1F6752ADu,[&kernel](auto &,auto &c){c.set_gpr(2,kernel.ge().edram_size());});
-    runtime.register_hle("sceGe_user",0xA4FC06A4u,[&kernel](auto &r,auto &c){c.set_gpr(2,kernel.ge().set_callback(r.memory(),c.gpr[4]));});
-    runtime.register_hle("sceGe_user",0x05DB22CEu,[&kernel](auto &,auto &c){c.set_gpr(2,kernel.ge().unset_callback(c.gpr[4]));});
+    runtime.register_hle("sceGe_user",0xA4FC06A4u,[&kernel](auto &r,auto &c){kernel.ge().settle(r); c.set_gpr(2,kernel.ge().set_callback(r.memory(),c.gpr[4]));});
+    runtime.register_hle("sceGe_user",0x05DB22CEu,[&kernel](auto &r,auto &c){kernel.ge().settle(r); c.set_gpr(2,kernel.ge().unset_callback(c.gpr[4]));});
     for(auto nid:{0xAB49E76Au,0x1C0D95A6u}) runtime.register_hle("sceGe_user",nid,[&kernel,nid](auto &r,auto &c){
         c.set_gpr(2,kernel.ge().enqueue_list(r,c.gpr[4],c.gpr[5],static_cast<int>(c.gpr[6]),c.gpr[7],nid==0x1C0D95A6u));});
     runtime.register_hle("sceGe_user",0xE0D68148u,[&kernel](auto &r,auto &c){c.set_gpr(2,kernel.ge().update_stall(r,c.gpr[4],c.gpr[5]));});
@@ -364,12 +404,14 @@ void register_ge_module(psprecomp::Runtime &runtime, KernelState &kernel) {
     // sceGeGetMtx); out-of-range index -> SCE_ERROR_INVALID_INDEX (0x80000102).
     // P3P reads them for the battle-transition effect (first Shadow, New 3DS).
     // [INFERRED] the command register holds the whole word (opcode << 24 | argument).
-    runtime.register_hle("sceGe_user",0xDC93CFEFu,[&kernel](auto &,auto &c){
+    runtime.register_hle("sceGe_user",0xDC93CFEFu,[&kernel](auto &r,auto &c){
+        kernel.ge().settle(r);
         const auto cmd=c.gpr[4];
         if(cmd>=0xFFu) { c.set_gpr(2,0x80000102u); return; }
         c.set_gpr(2,(cmd<<24)|(kernel.ge().registers().reg[cmd]&0xFFFFFFu));
     });
     runtime.register_hle("sceGe_user",0x57C8945Bu,[&kernel](auto &r,auto &c){
+        kernel.ge().settle(r);
         const auto id=static_cast<std::int32_t>(c.gpr[4]); const auto out=c.gpr[5];
         if(id<0 || id>=12) { c.set_gpr(2,0x80000102u); return; }
         const auto &g=kernel.ge().registers();

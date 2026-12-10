@@ -910,12 +910,21 @@ int main() {
             hooks.pause = gpu_pause;
             hooks.clock = profile_ticks;
             auto async = std::make_unique<p3p3ds::ge::AsyncRenderer>(std::move(gpu), 1536u << 10, std::move(hooks));
-            if (async->threaded()) g_async = async.get();
+            if (async->threaded()) {
+                g_async = async.get();
+                // sdmc:/p3p3ds/ge_async.txt: display lists run on core 2 as well (#150).
+                // Off by default: in Azahar's first battle it is as fast as the default
+                // (19.9 vs 19.8 fps), core 2 becoming the bottleneck (busy 74 %).
+                if (FILE *f = std::fopen("sdmc:/p3p3ds/ge_async.txt", "r")) {
+                    std::fclose(f);
+                    kernel.ge().run_lists_on(g_async);
+                }
+            }
             kernel.ge().set_renderer(std::move(async));
         } else {
             kernel.ge().set_renderer(std::move(gpu));
         }
-        stats.cores += g_async != nullptr ? ", GE on core2" : ", GE on core0";
+        stats.cores += g_async == nullptr ? ", GE on core0" : kernel.ge().lists_on_worker() ? ", GE+lists on core2" : ", GE on core2";
         rt.memory().vram_write_observer = [](std::uint32_t address, std::size_t bytes) { gpu_note_cpu_write(address, bytes); };
         if (FILE *f = std::fopen("sdmc:/p3p3ds/play_movies.txt", "r")) { stats.skip_movies = false; std::fclose(f); }
         if (FILE *f = std::fopen(autotest.active ? "sdmc:/p3p3ds/autotest/dump_every.txt" : "sdmc:/p3p3ds/dump_every.txt", "r")) {

@@ -9,6 +9,7 @@
 #include <vector>
 #include "p3p3ds/ge/renderer.hpp"
 namespace psprecomp { class Runtime; class GuestMemory; struct AllegrexContext; }
+namespace p3p3ds::ge { class AsyncRenderer; }
 namespace p3p3ds { class KernelState; }
 namespace p3p3ds::hle {
 enum class GeStatus : std::uint32_t { Completed=0, Queued=1, Running=2, Stalled=3, Paused=4 };
@@ -58,6 +59,18 @@ public:
     std::uint32_t writer_pc() const { return writer_pc_; }
     void report() const;
     void set_renderer(std::unique_ptr<ge::GeRenderer> renderer) { renderer_ = std::move(renderer); }
+    // Display lists on the GE worker (#150): sceGeListEnQueue only registers
+    // the list and posts its execution to `worker` (the threaded AsyncRenderer
+    // set as renderer), which decodes the commands and drives its inner
+    // renderer directly, as the PSP GE runs lists while the CPU goes on. Every
+    // other GE call first settles: it waits for the worker, reports a worker
+    // error with rt.stop and delivers the finish callbacks on the game's
+    // thread in list order. The worker touches neither the callbacks nor the
+    // scheduler nor runtime events. nullptr (default): lists run in the GE
+    // call itself, deterministically (PC replay).
+    void run_lists_on(ge::AsyncRenderer *worker) { list_worker_ = worker; }
+    [[nodiscard]] bool lists_on_worker() const noexcept { return list_worker_ != nullptr; }
+    void settle(psprecomp::Runtime &);
     // Debug fast-forward (PC runner --render-from): display lists still run
     // (state, vertex pointers, callbacks), but no pixels are produced.
     bool skip_rasterization{};
@@ -92,6 +105,17 @@ private:
     std::uint64_t enqueue_end_{}; // profile clock when the last enqueue returned (0: none pending)
     std::uint32_t writer_pc_{};
     void deliver_finish_callback(psprecomp::Runtime &, const GeListInfo &, std::uint32_t end_pc);
+    // Lists on the worker (run_lists_on): what the worker leaves for settle().
+    ge::AsyncRenderer *list_worker_{};
+    ge::GeRenderer *worker_inner_{};       // the worker's renderer while on_worker_
+    bool on_worker_{};                     // pump() runs on the worker thread
+    std::string worker_error_;             // first stop reason of a worker run
+    std::vector<std::pair<int,std::uint32_t>> pending_finish_; // (list id, end pc) with a finish callback due
+    std::uint64_t worker_commands_{};
+    void post_lists(psprecomp::Runtime &);
+    void fail(psprecomp::Runtime &, std::string reason);
+    [[nodiscard]] bool halted(const psprecomp::Runtime &) const;
+    [[nodiscard]] ge::GeRenderer &active_renderer() { return on_worker_ ? *worker_inner_ : *renderer_; }
 };
 void register_ge_module(psprecomp::Runtime &, KernelState &);
 } // namespace p3p3ds::hle

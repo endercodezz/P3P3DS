@@ -35,7 +35,7 @@ int main(int argc,char **argv) {
         std::string savedata_policy="latest";
         std::uint64_t frame_every=30, render_from=0, sample_from=0, draw_log_from=0, stop_vblank=0;
         std::uint64_t budget=100000;
-        bool verify=false, chase=false, stop_any_vram=false, interpreter_enabled=true, gamepad=false, profile=false, ge_thread=false;
+        bool verify=false, chase=false, stop_any_vram=false, interpreter_enabled=true, gamepad=false, profile=false, ge_thread=false, ge_async=false;
         std::optional<std::uint32_t> expected;
         for(int i=1;i<argc;++i) {
             const std::string a=argv[i];
@@ -61,6 +61,7 @@ int main(int argc,char **argv) {
             else if(a=="--sample-from") sample_from=std::stoull(value());
             else if(a=="--stop-vblank") stop_vblank=std::stoull(value());
             else if(a=="--ge-thread") ge_thread=true;
+            else if(a=="--ge-async") ge_thread=ge_async=true;
             else if(a=="--draw-log") draw_log_path=value();
             else if(a=="--draw-log-from") draw_log_from=std::stoull(value());
             else if(a=="--texture-keys") texture_keys_path=value();
@@ -85,6 +86,7 @@ int main(int argc,char **argv) {
                          <<"--sample-from <vblank> (start sampling at that vblank)\n"
                          <<"--stop-vblank <vblank> (end the run at that vblank, e.g. the end of a sampled scene)\n"
                          <<"--ge-thread (GE renderer on a worker thread, drained after every list: must give the same run)\n"
+                         <<"--ge-async (display lists run on the GE worker as on the New 3DS; not deterministic: frames only)\n"
                          <<"--draw-log <file> --draw-log-from <frame> (one line per GE draw of the 2 displayed frames after that frame index)\n"
                          <<"--texture-pack <dir> (replace textures from a New 3DS pack: p3p-texpack build)\n"
                          <<"--texture-keys <file> [--texture-keys-report <csv>] (check textured draws against a pack's keys: p3p-texpack keys)\n"
@@ -206,8 +208,11 @@ int main(int argc,char **argv) {
             hooks.start=[](void (*entry)(void *),void *arg){ ge_worker=std::thread(entry,arg); return true; };
             hooks.join=[]{ if(ge_worker.joinable()) ge_worker.join(); };
             hooks.pause=[]{ std::this_thread::yield(); };
-            kernel.ge().set_renderer(std::make_unique<p3p3ds::ge::AsyncRenderer>(std::make_unique<p3p3ds::ge::SoftwareRenderer>(),
-                                                                                std::size_t{4}<<20,std::move(hooks),true));
+            auto async=std::make_unique<p3p3ds::ge::AsyncRenderer>(std::make_unique<p3p3ds::ge::SoftwareRenderer>(),
+                                                                    std::size_t{4}<<20,std::move(hooks),!ge_async);
+            // --ge-async: lists on the worker too (#150), as on the New 3DS.
+            if(ge_async && async->threaded()) kernel.ge().run_lists_on(async.get());
+            kernel.ge().set_renderer(std::move(async));
         }
         // --texture-keys: PPSSPP-compatible keys of every textured draw (#23).
         // --texture-pack: replace textures in the reference renderer (#23).
