@@ -276,13 +276,18 @@ Assessment:
 3. **Better use of the 3DS screens** (layout mods: 800x240 wide UI, moving UI elements to the bottom screen) is possible only where the game's 2D layers can be separated per draw; the through-mode census makes per-draw routing technically feasible but each screen needs mapping work. `[UNVERIFIED]`
 4. **Prerequisite for all of it:** the citro3d backend of the GE renderer interface (`core/include/p3p3ds/ge/renderer.hpp`) and devkitARM to measure real cost on hardware.
 
-## 10. Debug switches on the SD card
+## 10. Settings and debug switches on the SD card
 
-Files in `sdmc:/p3p3ds/` read at start (an empty file switches the option on):
+Since #156 the options are keys of `sdmc:/p3p3ds/config.ini` (`key = value`, `#` comments; `1/0`, `on/off`, `true/false`), set from the bottom screen's Settings tab or by hand. A key missing from the file falls back to the empty switch file used before (in brackets; present = on, or off for the `no_` files), so older setups and the Azahar autotest keep working. All but the first two are read at start ("after restart" in the menu).
 
-- `dump_every.txt` with a number N: save the top screen every N vblanks to `sdmc:/p3p3ds/frames/` (compare with the PC runner's `--frames-dir`).
-- `no_vertex_cache.txt`: model vertex cache off, for speed comparisons (bottom-screen line `vtx: fill ... cache hit ...%`).
-- `no_gpu_thread.txt`: keep the GE renderer on the main core even when the start-up check finds the second core (`cores :` line).
-- `gpu_trace.txt`: write the first 1,200 presented frames and their screen-space draws (target, texture, blend, vertices) to `sdmc:/p3p3ds/gpu_trace.log`.
-- `report_live.txt`: rewrite `report.txt` every 5 s, for runs that crash before quitting.
-- `play_movies.txt`: do not skip the opening movie.
+- `play_movies` (`play_movies.txt`): do not skip the opening movie.
+- `report_live` (`report_live.txt`): rewrite `report.txt` every 5 s, for runs that crash before quitting.
+- `ge_async` (`ge_async.txt`): GE display lists run on core 2 as well (#150).
+- `gpu_thread` (default on; `no_gpu_thread.txt` turns it off): the GE renderer on core 2 when the start-up check finds it (`cores :` line).
+- `vertex_cache` (default on; `no_vertex_cache.txt`): model vertex cache, for speed comparisons (Debug line `vtx: fill ... cache hit ...%`).
+- `cpu_vertices` (`cpu_vertices.txt`): every draw through the CPU transform.
+- `profile_seconds` (`profile_seconds.txt`): the time split of every second to `sdmc:/p3p3ds/profile_seconds.csv`.
+- `gpu_trace` (`gpu_trace.txt`): write the first 1,200 presented frames and their screen-space draws (target, texture, blend, vertices) to `sdmc:/p3p3ds/gpu_trace.log`.
+- `dump_every` (`dump_every.txt` with a number N; not in the menu): save the top screen every N vblanks to `sdmc:/p3p3ds/frames/` (compare with the PC runner's `--frames-dir`).
+
+The bottom screen is drawn by the CPU (`core/include/p3p3ds/ui/`), not citro3d, so it never waits for or disturbs the GE worker on core 2. Text uses the console's system font from shared memory (libctru `fontGetSystemFont`; A4 glyph sheets decoded and scaled in software), with libctru's 8x8 console font for the Debug report and as fallback. Labels are English for now; each has a key (`BottomUi::tr`), so a translation file can be added later without touching the drawing code. It is drawn only when its picture changes: a touch, a setting, a save list, or the Debug report every 5 s while that tab shows.

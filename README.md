@@ -87,9 +87,9 @@ The runner creates `p3p3ds/ms0/` (memory stick, saves in `ms0/PSP/SAVEDATA/`), `
 | L / R, START, SELECT | L / R, START, SELECT |
 | START + SELECT | quit P3P3DS |
 
-- The top screen shows the game; the bottom screen shows fps, speed, memory and where the time goes. The same report goes to `sdmc:/p3p3ds/report.txt` at start, on exit and when you touch the bottom screen.
-- Save and load through the menu on the bottom screen (D-Pad to choose, B to confirm, A to go back).
-- Empty files in `sdmc:/p3p3ds/` switch options: `play_movies.txt` stops skipping the opening movie; `report_live.txt` rewrites the report every 5 s (for crashes; can stutter on a slow card). Developer switches: [`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md).
+- The top screen shows the game. The bottom screen is a touch menu: **Settings** (saved to `sdmc:/p3p3ds/config.ini`), **Debug** (fps, speed, memory and where the time goes; *Save report* writes it to `sdmc:/p3p3ds/report.txt`, also written at start and on exit) and **Credits**.
+- Settings: *Play the opening movie* (skipped by default), *Save the report every 5 s* (for crashes; can stutter on a slow card), and developer options ([`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md) section 10). The old empty switch files (`play_movies.txt`, ...) still work for keys `config.ini` does not set.
+- Save and load through the list on the bottom screen (D-Pad to choose, B to confirm, A to go back).
 - "Out of memory" on a New 3DS means the Homebrew Launcher started with a smaller memory mode than the game needs.
 
 ## Architecture

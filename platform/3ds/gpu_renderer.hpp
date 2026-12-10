@@ -88,6 +88,11 @@ public:
     }
     [[nodiscard]] const ge::VertexCacheStats &vertex_cache_stats() const { return vertex_cache_.stats(); }
     [[nodiscard]] bool vertex_cache_enabled() const { return vertex_cache_enabled_; }
+    // Developer options (config.ini cpu_vertices, vertex_cache), set before the first draw.
+    void set_vertex_options(bool cpu_vertices, bool vertex_cache) {
+        cpu_vertices_ = cpu_vertices;
+        vertex_cache_enabled_ = vertex_cache;
+    }
     // The last presented picture came from guest memory (CPU-written, e.g. a movie frame).
     [[nodiscard]] bool last_present_from_cpu() const { return last_present_cpu_; }
     // Diagnostic trace (sdmc:/p3p3ds/gpu_trace.txt present): one line per present
@@ -215,9 +220,9 @@ private:
     std::array<std::uint32_t, 81> light_key_{};
     ge::LightingSetup light_{};
     bool light_valid_{};
-    bool cpu_vertices_{}; // sdmc:/p3p3ds/cpu_vertices.txt: every draw through the CPU transform
+    bool cpu_vertices_{}; // config.ini cpu_vertices: every draw through the CPU transform
     // Shader vertices of model draws kept across frames while their guest
-    // bytes stay the same (main heap; sdmc:/p3p3ds/no_vertex_cache.txt turns it off).
+    // bytes stay the same (main heap; config.ini vertex_cache = 0 turns it off).
     ge::VertexCache vertex_cache_{2u << 20};
     // Non-indexed model draws whose vertices follow each other in guest
     // memory share one arena block, filled once when the run ends (the first

@@ -1,11 +1,15 @@
 // P3P3DS New Nintendo 3DS runner (first bring-up build).
 //
 // Top screen: the PSP framebuffer (480x272) scaled to 400x240 (nearest).
-// Bottom screen: authorship and live debug information; the same data is
-// written to sdmc:/p3p3ds/report.txt at the start, on exit and when the bottom
-// screen is touched. An empty sdmc:/p3p3ds/report_live.txt also writes it every
-// 5 s, for runs that may end without an exit (a crash, a killed emulator): the
-// writes can hold up the game's reads on a slow SD card.
+// Bottom screen (#156): touch tabs Settings / Debug / Credits drawn by the CPU
+// (core/include/p3p3ds/ui/bottom_ui.hpp), the save and load lists, boot and
+// exit messages. Settings are kept in sdmc:/p3p3ds/config.ini (`key = value`;
+// a key missing there falls back to the empty flag file used before, e.g.
+// play_movies.txt).
+// The debug report is written to sdmc:/p3p3ds/report.txt at the start, on exit
+// and by Debug > Save report; report_live writes it every 5 s, for runs that
+// may end without an exit (a crash, a killed emulator): the writes can hold up
+// the game's reads on a slow SD card.
 //
 // Game data: sdmc:/p3p3ds/*.iso (the user's ULUS-10512 image) mounted as
 // disc0:, sdmc:/p3p3ds/ms0 as ms0:, sdmc:/p3p3ds/mods as the profile's mod directory.
@@ -13,24 +17,27 @@
 // time from the local build; it must match the generated AOT code).
 //
 // GE rendering runs on the PICA200 (gpu_renderer.cpp); no audio output yet.
-// Frame dumps for comparison with the PC runner: put a number N in
-// sdmc:/p3p3ds/dump_every.txt to save the top screen every N vblanks to
+// Frame dumps for comparison with the PC runner: dump_every = N (or the number
+// N in sdmc:/p3p3ds/dump_every.txt) saves the top screen every N vblanks to
 // sdmc:/p3p3ds/frames/.
 // Movies: there is no H.264 decoder yet (pictures are black), so while the
 // game decodes movie frames START is pressed for it, which skips the opening
 // movie (checked on the PC runner: title screen 0.6 s after START instead of
 // at 133 s). Only while the screen shows a CPU-written picture: the title
 // screen also decodes video, and a START there would pick a menu entry.
-// An empty sdmc:/p3p3ds/play_movies.txt turns this off.
-// Short slowdowns: an empty sdmc:/p3p3ds/profile_seconds.txt writes the time
-// split of every second to sdmc:/p3p3ds/profile_seconds.csv.
-// Renderer trace: an empty sdmc:/p3p3ds/gpu_trace.txt writes the first 1,200
-// presents and their screen-space draws to sdmc:/p3p3ds/gpu_trace.log.
+// play_movies turns this off.
+// Short slowdowns: profile_seconds writes the time split of every second to
+// sdmc:/p3p3ds/profile_seconds.csv.
+// Renderer trace: gpu_trace writes the first 1,200 presents and their
+// screen-space draws to sdmc:/p3p3ds/gpu_trace.log.
 #include "p3p3ds/hle/hle_modules.hpp"
 #include "p3p3ds/input.hpp"
 #include "p3p3ds/interpreter.hpp"
 #include "p3p3ds/kernel_state.hpp"
 #include "p3p3ds/profile.hpp"
+#include "p3p3ds/settings.hpp"
+#include "p3p3ds/ui/bottom_ui.hpp"
+#include "p3p3ds/ui/font.hpp"
 #include "p3p3ds/vfs.hpp"
 #include "bootstrap_expectations.hpp"
 #include "mod_paths.hpp"
@@ -49,9 +56,11 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <malloc.h>
 #include <memory>
 #include <new>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -291,6 +300,149 @@ void gpu_note_cpu_write(std::uint32_t address, std::size_t bytes) {
     last_block = block;
 }
 
+// ---- Settings (sdmc:/p3p3ds/config.ini, #156) ------------------------------
+
+// Contents of a file, nullopt if it cannot be opened.
+std::optional<std::string> file_contents(const std::string &path) {
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return std::nullopt;
+    std::string text;
+    char buf[4096];
+    std::size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+    std::fclose(f);
+    return text;
+}
+
+// Options shown in the Settings tab. `restart`: read once at start.
+struct RunnerSetting {
+    p3p3ds::settings::Option option;
+    const char *label;
+    bool restart, developer;
+};
+constexpr RunnerSetting kSettings[] = {
+    {{"play_movies", "0", "play_movies.txt"}, "Play the opening movie", false, false},
+    {{"report_live", "0", "report_live.txt"}, "Save the report every 5 s", false, false},
+    {{"ge_async", "0", "ge_async.txt"}, "GE display lists on core 2", true, true},
+    {{"gpu_thread", "1", "no_gpu_thread.txt", true}, "GPU renderer on core 2", true, true},
+    {{"vertex_cache", "1", "no_vertex_cache.txt", true}, "Vertex cache", true, true},
+    {{"cpu_vertices", "0", "cpu_vertices.txt"}, "CPU vertex transform", true, true},
+    {{"profile_seconds", "0", "profile_seconds.txt"}, "Profile CSV every second", true, true},
+    {{"gpu_trace", "0", "gpu_trace.txt"}, "Renderer trace log", true, true},
+};
+constexpr p3p3ds::settings::Option kDumpEvery{"dump_every", "0", "dump_every.txt"};
+
+p3p3ds::settings::IniText g_config;
+
+std::string setting(const p3p3ds::settings::Option &option) {
+    return p3p3ds::settings::resolve(option, g_config, [](std::string_view name) {
+        return file_contents(std::string(kBase) + "/" + std::string(name));
+    });
+}
+bool setting_on(std::string_view key) {
+    for (const auto &s : kSettings)
+        if (s.option.key == key) return p3p3ds::settings::parse_bool(setting(s.option)).value_or(false);
+    return false;
+}
+
+// ---- Bottom screen (#156) ---------------------------------------------------
+// CPU-drawn into the bottom framebuffer, which is single-buffered (as the
+// libctru console set it up): only a changed picture is drawn and copied.
+struct BottomScreen {
+    std::unique_ptr<p3p3ds::ui::Font> text, title, mono;
+    std::unique_ptr<p3p3ds::ui::BottomUi> ui;
+    std::unique_ptr<p3p3ds::ui::Canvas> canvas;
+    std::string message; // boot log
+};
+BottomScreen g_bottom;
+
+void bottom_init() {
+    gfxSetScreenFormat(GFX_BOTTOM, GSP_RGB565_OES);
+    gfxSetDoubleBuffering(GFX_BOTTOM, false);
+    gfxSwapBuffersGpu();
+    gspWaitForVBlank();
+    const ConsoleFont &console = consoleGetDefault()->font;
+    auto bitmap = [&console] { return std::make_unique<p3p3ds::ui::BitmapFont>(console.gfx, console.asciiOffset, console.numChars); };
+    g_bottom.mono = bitmap();
+    // The system font (shared memory, mapped by libctru): A4 glyph sheets.
+    CFNT_s *font = R_SUCCEEDED(fontEnsureMapped()) ? fontGetSystemFont() : nullptr;
+    if (font != nullptr && font->finf.tglp != nullptr) {
+        const TGLP_s *t = font->finf.tglp;
+        p3p3ds::ui::SheetFontInfo info;
+        info.sheets = t->sheetData;
+        info.sheet_size = t->sheetSize;
+        info.sheet_count = t->nSheets;
+        info.sheet_width = t->sheetWidth;
+        info.sheet_height = t->sheetHeight;
+        info.format = t->sheetFmt;
+        info.cell_width = t->cellWidth;
+        info.cell_height = t->cellHeight;
+        info.per_row = t->nRows;
+        info.per_column = t->nLines;
+        info.index = [font](char32_t cp) { return fontGlyphIndexFromCodePoint(font, static_cast<u32>(cp)); };
+        info.width = [font](int index) {
+            const charWidthInfo_s *w = fontGetCharWidthInfo(font, index);
+            return p3p3ds::ui::SheetFontInfo::Width{w->left, w->glyphWidth, w->charWidth};
+        };
+        g_bottom.text = std::make_unique<p3p3ds::ui::SheetFont>(info, 15);
+        g_bottom.title = std::make_unique<p3p3ds::ui::SheetFont>(info, 19);
+    } else {
+        g_bottom.text = bitmap();
+        g_bottom.title = bitmap();
+    }
+    g_bottom.ui = std::make_unique<p3p3ds::ui::BottomUi>(*g_bottom.text, *g_bottom.title, *g_bottom.mono);
+    g_bottom.canvas = std::make_unique<p3p3ds::ui::Canvas>(p3p3ds::ui::BottomUi::kWidth, p3p3ds::ui::BottomUi::kHeight);
+}
+
+// Draws the bottom screen if its picture changed; returns whether it did.
+bool bottom_draw() {
+    if (!g_bottom.ui || !g_bottom.ui->dirty()) return false;
+    g_bottom.ui->render(*g_bottom.canvas);
+    auto *fb = reinterpret_cast<std::uint16_t *>(gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr));
+    g_bottom.canvas->copy_rotated(fb);
+    GSPGPU_FlushDataCache(fb, p3p3ds::ui::BottomUi::kWidth * p3p3ds::ui::BottomUi::kHeight * 2u);
+    return true;
+}
+
+// Boot log on the bottom screen, drawn at once.
+void boot_log(const std::string &line) {
+    g_bottom.message += line;
+    if (!line.empty() && line.back() != '\n') g_bottom.message += '\n';
+    g_bottom.ui->set_message(g_bottom.message);
+    bottom_draw();
+}
+
+std::string tr(std::string_view key, std::string_view fallback) { return g_bottom.ui->tr(key, fallback); }
+
+void bottom_settings() {
+    std::vector<p3p3ds::ui::SettingItem> items;
+    for (const auto &s : kSettings) {
+        p3p3ds::ui::SettingItem item;
+        item.key = std::string(s.option.key);
+        item.label = s.label;
+        item.value = setting_on(s.option.key);
+        item.restart = s.restart;
+        item.developer = s.developer;
+        items.push_back(std::move(item));
+    }
+    g_bottom.ui->set_settings(std::move(items));
+}
+
+void bottom_credits() {
+    g_bottom.ui->set_credits({
+        tr("credits.subtitle", "Persona 3 Portable static recompilation"),
+        tr("credits.by", "by") + " " + kAuthor,
+        "",
+        "PSPRecomp: Jessica Natalia",
+        "CWCheat patches: zarroboogs/p3p-patches",
+        "libctru, citro3d: devkitPro",
+        "",
+        "~" + tr("credits.legal", "Persona 3 Portable belongs to ATLUS. P3P3DS is not affiliated with ATLUS, SEGA, Sony or Nintendo. "
+                                  "Play your own copy of the game."),
+    });
+    g_bottom.ui->set_build(std::string("build ") + P3P3DS_BUILD_ID);
+}
+
 // Save/load list dialogs of sceUtilitySavedata (the PSP draws them as system
 // UI): shown on the bottom screen. D-Pad chooses, B confirms (Cross), A goes
 // back (Circle); saving over an existing slot asks again. The game receives
@@ -301,63 +453,27 @@ struct SaveMenu {
 };
 
 // PARAM.SFO texts are UTF-8 (P3P writes the hero's name in full-width
-// letters); the bottom-screen console is ASCII. Full-width forms map to ASCII,
-// the ideographic space to a space, anything else to '?'.
-std::string console_text(const std::string &utf8) {
-    std::string out;
-    for (std::size_t i = 0; i < utf8.size();) {
-        const auto c = static_cast<unsigned char>(utf8[i]);
-        std::uint32_t cp = c;
-        std::size_t len = 1;
-        if (c >= 0xF0) { cp = c & 0x07u; len = 4; }
-        else if (c >= 0xE0) { cp = c & 0x0Fu; len = 3; }
-        else if (c >= 0xC0) { cp = c & 0x1Fu; len = 2; }
-        for (std::size_t k = 1; k < len && i + k < utf8.size(); ++k) cp = (cp << 6) | (static_cast<unsigned char>(utf8[i + k]) & 0x3Fu);
-        i += len;
-        if (cp == '\n' || cp == '\r') out += ' ';
-        else if (cp >= 0x20 && cp < 0x7F) out += static_cast<char>(cp);
-        else if (cp >= 0xFF01 && cp <= 0xFF5E) out += static_cast<char>(cp - 0xFEE0);
-        else if (cp == 0x3000) out += ' ';
-        else if (cp == 0x2640) out += 'F'; // female / male signs in P3P's save details
-        else if (cp == 0x2642) out += 'M';
-        else if (cp >= 0x80) out += '?';
-    }
-    return out;
-}
-
+// letters): the system font shows them as they are.
 void draw_save_menu(const p3p3ds::hle::SavedataDialog &d, const SaveMenu &menu) {
     using Kind = p3p3ds::hle::SavedataDialog::Kind;
-    std::string out = "\x1b[1;1H\x1b[2J";
-    out += d.kind == Kind::Load ? "  LOAD GAME\n" : d.kind == Kind::Save ? "  SAVE GAME\n" : "  DELETE SAVE\n";
-    out += "  ----------------------------------\n";
-    const int n = static_cast<int>(d.slots.size()), rows = 18;
-    const int top = std::clamp(menu.cursor - rows / 2, 0, std::max(0, n - rows));
-    for (int i = top; i < std::min(n, top + rows); ++i) {
-        const auto &s = d.slots[static_cast<std::size_t>(i)];
-        // Slots by number (P3P names them DATA00..DATA0f, DATA10..); the save's
-        // detail line (date, place, level) tells the saves apart.
-        char number[8];
-        std::snprintf(number, sizeof number, "%02d", i + 1);
-        std::string line = (i == menu.cursor ? "> " : "  ") + std::string(number) + "  " +
-                           (s.exists ? console_text(s.detail.empty() ? s.savedata_title : s.detail) : std::string("- empty -"));
-        if (line.size() > 39) line.resize(39);
-        out += line + "\n";
-    }
-    for (int i = std::min(n, top + rows) - top; i < rows; ++i) out += "\n";
-    out += "  ----------------------------------\n";
+    p3p3ds::ui::SaveListView view;
+    view.title = d.kind == Kind::Load ? tr("save.load", "Load game") : d.kind == Kind::Save ? tr("save.save", "Save game") : tr("save.delete", "Delete save");
+    // Slots by number (P3P names them DATA00..DATA0f, DATA10..); the save's
+    // detail line (date, place, level) tells the saves apart.
+    for (const auto &s : d.slots)
+        view.rows.push_back(s.exists ? (s.detail.empty() ? s.savedata_title : s.detail) : tr("save.empty", "- empty -"));
+    view.cursor = menu.cursor;
     const auto &sel = d.slots[static_cast<std::size_t>(menu.cursor)];
-    const std::string detail = sel.exists ? console_text(sel.detail) : std::string();
-    out += "  " + detail.substr(0, 37) + "\n  " + (detail.size() > 37 ? detail.substr(37, 37) : std::string()) + "\n\n";
-    if (menu.confirm) out += "  Overwrite this save?  B: yes  A: no\n";
-    else out += "  D-Pad: choose  B: confirm  A: back\n";
-    std::fputs(out.c_str(), stdout);
+    view.detail = sel.exists ? sel.detail : std::string();
+    view.hint = menu.confirm ? tr("save.overwrite", "Overwrite this save?  B: yes  A: no") : tr("save.hint", "D-Pad: choose  B: confirm  A: back");
+    g_bottom.ui->show_save_list(std::move(view));
 }
 
 // Handles one vblank of the menu. Returns true while it owns the input.
 bool update_save_menu(p3p3ds::hle::SavedataUtility &sd, SaveMenu &menu) {
     const auto *d = sd.pending_dialog();
     if (d == nullptr) {
-        if (menu.active) menu.active = false;
+        if (menu.active) { menu.active = false; g_bottom.ui->hide_save_list(); }
         return false;
     }
     const int n = static_cast<int>(d->slots.size());
@@ -376,11 +492,11 @@ bool update_save_menu(p3p3ds::hle::SavedataUtility &sd, SaveMenu &menu) {
     if (pressed & KEY_B) {
         const bool overwrite = d->kind != p3p3ds::hle::SavedataDialog::Kind::Load && d->slots[static_cast<std::size_t>(menu.cursor)].exists;
         if (overwrite && !menu.confirm) { menu.confirm = true; menu.dirty = true; }
-        else { sd.resolve(menu.cursor); menu.active = false; return true; }
+        else { sd.resolve(menu.cursor); menu.active = false; g_bottom.ui->hide_save_list(); return true; }
     }
     if (pressed & KEY_A) {
         if (menu.confirm) { menu.confirm = false; menu.dirty = true; }
-        else { sd.resolve(-1); menu.active = false; return true; }
+        else { sd.resolve(-1); menu.active = false; g_bottom.ui->hide_save_list(); return true; }
     }
     if (menu.dirty) { draw_save_menu(*d, menu); menu.dirty = false; }
     return true;
@@ -638,7 +754,7 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         "static recompilation port\n"
         "by %s\n"
         "build %s\n"
-        "report : touch to save, %lu written\n"
+        "report : %lu written\n"
         "status : %s\n"
         "fps    : %.1f game frames/s (%.0f vblank/s)\n"
         "speed  : %.0f%% of real time\n"
@@ -666,6 +782,15 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
     return buf;
 }
 
+// Settings changed in the Settings tab (a small file, written by the report
+// writer like the report so the game does not wait for the card).
+void write_config(const std::string &text) {
+    if (FILE *f = std::fopen("sdmc:/p3p3ds/config.ini", "w")) {
+        std::fputs(text.c_str(), f);
+        std::fclose(f);
+    }
+}
+
 void write_report(const std::string &text) {
     const u64 start = osGetTime();
     if (FILE *f = std::fopen("sdmc:/p3p3ds/report.txt", "w")) {
@@ -687,8 +812,8 @@ void write_report(const std::string &text) {
 struct ReportWriter {
     LightLock lock;
     LightEvent wake;
-    std::string pending;
-    bool has_pending{}, quit{};
+    std::string pending, config; // report.txt, config.ini
+    bool has_pending{}, has_config{}, quit{};
     Thread thread{};
 };
 ReportWriter g_report_writer;
@@ -699,10 +824,13 @@ void report_writer_main(void *) {
         LightEvent_Wait(&w.wake);
         LightLock_Lock(&w.lock);
         const bool quit = w.quit;
-        std::string text;
+        std::string text, config;
         if (w.has_pending) { text.swap(w.pending); w.has_pending = false; }
+        const bool has_config = w.has_config;
+        if (has_config) { config.swap(w.config); w.has_config = false; }
         LightLock_Unlock(&w.lock);
         if (!text.empty()) write_report(text);
+        if (has_config) write_config(config);
         if (quit) return;
     }
 }
@@ -727,6 +855,16 @@ void post_report(const std::string &text) {
     LightEvent_Signal(&w.wake);
 }
 
+void post_config(const std::string &text) {
+    auto &w = g_report_writer;
+    if (w.thread == nullptr) { write_config(text); return; }
+    LightLock_Lock(&w.lock);
+    w.config = text;
+    w.has_config = true;
+    LightLock_Unlock(&w.lock);
+    LightEvent_Signal(&w.wake);
+}
+
 void stop_report_writer() {
     auto &w = g_report_writer;
     if (w.thread == nullptr) return;
@@ -737,32 +875,6 @@ void stop_report_writer() {
     threadJoin(w.thread, U64_MAX);
     threadFree(w.thread);
     w.thread = nullptr;
-}
-
-// The bottom-screen report is overwritten in place: every one of the 30 rows
-// gets exactly 39 characters at an explicit position. Clearing the screen
-// first (\x1b[2J) made it flicker on hardware, and a full row or a newline on
-// the last row would scroll the whole console. Longer lines are cut here; the
-// SD report keeps them whole.
-void show(const std::string &text) {
-    constexpr int kRows = 30, kColumns = 39;
-    std::string out;
-    out.reserve(kRows * (kColumns + 8));
-    std::size_t start = 0;
-    for (int row = 1; row <= kRows; ++row) {
-        std::string line;
-        if (start < text.size()) {
-            const std::size_t end = text.find('\n', start);
-            line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
-            start = end == std::string::npos ? text.size() : end + 1;
-        }
-        line.resize(kColumns, ' ');
-        char position[16];
-        std::snprintf(position, sizeof position, "\x1b[%d;1H", row);
-        out += position;
-        out += line;
-    }
-    std::fputs(out.c_str(), stdout);
 }
 
 std::string find_iso() {
@@ -776,7 +888,8 @@ std::string find_iso() {
 }
 
 void wait_exit(const std::string &message) {
-    std::printf("\n%s\n\nPress START to exit.\n", message.c_str());
+    g_bottom.ui->set_message(message + "\n\n" + tr("exit.start", "Press START to exit."));
+    bottom_draw();
     while (aptMainLoop()) {
         hidScanInput();
         if (hidKeysDown() & KEY_START) break;
@@ -788,20 +901,23 @@ void wait_exit(const std::string &message) {
 int main() {
     osSetSpeedupEnable(true); // New 3DS: 804 MHz + L2 cache
     gfxInitDefault();
-    consoleInit(GFX_BOTTOM, nullptr);
+    bottom_init();
     romfsInit();
     std::cout.rdbuf(nullptr); // runtime diagnostics on std::cout are discarded on 3DS
+    g_config = p3p3ds::settings::IniText::parse(file_contents(std::string(kBase) + "/config.ini").value_or(""));
+    bottom_settings();
+    bottom_credits();
 
     Stats stats;
     Autotest autotest;
     stats.start_ms = stats.last_report_ms = stats.last_fps_ms = osGetTime();
-    std::printf("P3P3DS by %s\nbuild %s\n\nLoading...\n", kAuthor, P3P3DS_BUILD_ID);
+    boot_log(tr("boot.by", "by") + " " + kAuthor + "\nbuild " + P3P3DS_BUILD_ID + "\n\n" + tr("boot.loading", "Loading..."));
     stats.cores = probe_cores();
-    std::printf("cores: %s\n", stats.cores.c_str());
+    boot_log("cores: " + stats.cores);
 
     stats.iso = find_iso();
     if (stats.iso.empty()) {
-        wait_exit("No .iso found in sdmc:/p3p3ds/.\nCopy your Persona 3 Portable\n(ULUS-10512) image there.");
+        wait_exit(tr("boot.no_iso", "No .iso found in sdmc:/p3p3ds/.\nCopy your Persona 3 Portable (ULUS-10512) image there."));
         romfsExit(); gfxExit(); return 0;
     }
 
@@ -818,7 +934,7 @@ int main() {
                       static_cast<unsigned long>(g_failed_alloc_bytes), g_failed_alloc_caller);
         return std::string(buf);
     };
-    std::printf("%s", mem_line().c_str());
+    boot_log(mem_line());
     write_report("booting\n" + mem_line());
 
     // Guest RAM (32 MiB) and kernel state are the largest heap allocations.
@@ -850,7 +966,7 @@ int main() {
         rt.cpu().gpr[28] = module->gp; rt.cpu().gpr[29] = sp; rt.cpu().gpr[26] = sp;
         rt.cpu().gpr[31] = p3p3ds::hle::ThreadManager::kThreadReturnSentinel;
         stage = "register AOT";
-        std::printf("Registering AOT code...\n");
+        boot_log(tr("boot.aot", "Registering AOT code..."));
         psprecomp::register_generated_functions(rt);
 
         stage = "mount iso";
@@ -882,6 +998,7 @@ int main() {
         stage = "init gpu";
         auto gpu = std::make_unique<p3p3ds::n3ds::GpuRenderer>();
         g_gpu = gpu.get();
+        gpu->set_vertex_options(setting_on("cpu_vertices"), setting_on("vertex_cache"));
         // Texture pack (#23): sdmc:/p3p3ds/textures/{index.bin,textures.bin}, made
         // from a PPSSPP pack by `p3p-texpack build` (tools/texpack).
         {
@@ -893,16 +1010,14 @@ int main() {
                 g_texture_pack = error; // a pack is there but unusable
             }
         }
-        // sdmc:/p3p3ds/gpu_trace.txt present: presents and screen-space draws of the
-        // first 1,200 presents (about 20 s) to sdmc:/p3p3ds/gpu_trace.log.
-        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_trace.txt", "r")) {
-            std::fclose(f);
+        // gpu_trace: presents and screen-space draws of the first 1,200
+        // presents (about 20 s) to sdmc:/p3p3ds/gpu_trace.log.
+        if (setting_on("gpu_trace")) {
             gpu->set_trace(std::fopen("sdmc:/p3p3ds/gpu_trace.log", "w"), 1200u);
         }
         // GE back end on core 2 when the probe found a parallel core 2;
-        // sdmc:/p3p3ds/no_gpu_thread.txt keeps it on the game's thread (A/B runs).
-        bool gpu_thread = stats.cores.rfind("core2 ok", 0) == 0;
-        if (FILE *f = std::fopen("sdmc:/p3p3ds/no_gpu_thread.txt", "r")) { gpu_thread = false; std::fclose(f); }
+        // gpu_thread = 0 keeps it on the game's thread (A/B runs).
+        const bool gpu_thread = stats.cores.rfind("core2 ok", 0) == 0 && setting_on("gpu_thread");
         if (gpu_thread) {
             p3p3ds::ge::WorkerHooks hooks;
             hooks.start = start_gpu_thread;
@@ -912,13 +1027,10 @@ int main() {
             auto async = std::make_unique<p3p3ds::ge::AsyncRenderer>(std::move(gpu), 1536u << 10, std::move(hooks));
             if (async->threaded()) {
                 g_async = async.get();
-                // sdmc:/p3p3ds/ge_async.txt: display lists run on core 2 as well (#150).
+                // ge_async: display lists run on core 2 as well (#150).
                 // Off by default: in Azahar's first battle it is as fast as the default
                 // (19.9 vs 19.8 fps), core 2 becoming the bottleneck (busy 74 %).
-                if (FILE *f = std::fopen("sdmc:/p3p3ds/ge_async.txt", "r")) {
-                    std::fclose(f);
-                    kernel.ge().run_lists_on(g_async);
-                }
+                if (setting_on("ge_async")) kernel.ge().run_lists_on(g_async);
             }
             kernel.ge().set_renderer(std::move(async));
         } else {
@@ -926,16 +1038,13 @@ int main() {
         }
         stats.cores += g_async == nullptr ? ", GE on core0" : kernel.ge().lists_on_worker() ? ", GE+lists on core2" : ", GE on core2";
         rt.memory().vram_write_observer = [](std::uint32_t address, std::size_t bytes) { gpu_note_cpu_write(address, bytes); };
-        if (FILE *f = std::fopen("sdmc:/p3p3ds/play_movies.txt", "r")) { stats.skip_movies = false; std::fclose(f); }
-        if (FILE *f = std::fopen(autotest.active ? "sdmc:/p3p3ds/autotest/dump_every.txt" : "sdmc:/p3p3ds/dump_every.txt", "r")) {
-            unsigned long long every = 0;
-            if (std::fscanf(f, "%llu", &every) == 1) stats.dump_every = every;
-            std::fclose(f);
-            if (stats.dump_every) std::filesystem::create_directories(std::string(kBase) + "/frames", ec);
-        }
-        if (FILE *f = std::fopen("sdmc:/p3p3ds/report_live.txt", "r")) { stats.report_live = true; std::fclose(f); }
-        if (FILE *f = std::fopen("sdmc:/p3p3ds/profile_seconds.txt", "r")) {
-            std::fclose(f);
+        stats.skip_movies = !setting_on("play_movies");
+        // Unattended runs keep their own dump_every.txt (autotest folder).
+        stats.dump_every = std::strtoull(
+            (autotest.active ? file_contents(std::string(kBase) + "/autotest/dump_every.txt").value_or("0") : setting(kDumpEvery)).c_str(), nullptr, 10);
+        if (stats.dump_every) std::filesystem::create_directories(std::string(kBase) + "/frames", ec);
+        stats.report_live = setting_on("report_live");
+        if (setting_on("profile_seconds")) {
             g_seconds_log = std::fopen("sdmc:/p3p3ds/profile_seconds.csv", "w");
             if (g_seconds_log)
                 std::fputs("wall_s,guest_s,span_s,vblanks,game_frames,aot_pct,hle_pct,ge_pct,io_pct,present_pct,idle_pct,ui_pct,io_kib,hle_calls,speed_pct,"
@@ -1013,7 +1122,27 @@ int main() {
             }
             if (hidKeysDown() & KEY_TOUCH) { // the PSP has no touch screen: free for the runner
                 const u64 ui_start = svcGetSystemTick();
-                post_report(report_text(stats, rt, kernel));
+                touchPosition touch{};
+                hidTouchRead(&touch);
+                const auto result = g_bottom.ui->touch(touch.px, touch.py);
+                if (result.save_report) {
+                    post_report(report_text(stats, rt, kernel));
+                    g_bottom.ui->set_debug_note(tr("debug.saved", "saved to report.txt"));
+                }
+                if (result.changed >= 0) {
+                    const auto &item = g_bottom.ui->settings()[static_cast<std::size_t>(result.changed)];
+                    const std::string value = item.choices.empty() ? (item.value ? "1" : "0") : item.value_text;
+                    g_config.set(item.key, value);
+                    post_config(g_config.text());
+                    // Applied now; the others at the next start.
+                    if (item.key == "play_movies") stats.skip_movies = !item.value;
+                    else if (item.key == "report_live") stats.report_live = item.value;
+                }
+                stats.ui_ticks += svcGetSystemTick() - ui_start;
+            }
+            if (g_bottom.ui->dirty()) {
+                const u64 ui_start = svcGetSystemTick();
+                bottom_draw();
                 stats.ui_ticks += svcGetSystemTick() - ui_start;
             }
             {
@@ -1060,14 +1189,14 @@ int main() {
                     log_second(g_samples[g_samples.size() - 2], g_samples.back(), rt);
                     stats.ui_ticks += svcGetSystemTick() - log_start;
                 }
-                // Bottom screen every 5 s: redrawing it each second cost 8 % of
-                // the time in battle on hardware. Sooner after a save by touch,
-                // to show the new count.
+                // Debug report every 5 s: redrawing the libctru console each
+                // second cost 8 % of the time in battle on hardware. Sooner after
+                // a save, to show the new count; drawn only while it is visible.
                 const std::uint32_t writes = g_report_writes.load(std::memory_order_relaxed);
                 if (now - stats.last_report_ms >= 5000u || writes != stats.report_writes_shown) {
                     const u64 ui_start = svcGetSystemTick();
                     const std::string text = report_text(stats, rt, kernel);
-                    if (!save_menu.active) show(text);
+                    g_bottom.ui->set_debug_text(text); // redrawn above while the Debug tab shows
                     if (stats.report_live && now - stats.last_report_ms >= 5000u) post_report(text);
                     stats.report_writes_shown = writes;
                     stats.last_report_ms = now;
@@ -1078,7 +1207,8 @@ int main() {
         stage = "run";
         write_report(report_text(stats, rt, kernel)); // a run that crashes still leaves its build and `status : running`
         start_report_writer();
-        std::printf("Starting game...\n");
+        boot_log(tr("boot.start", "Starting game..."));
+        g_bottom.ui->set_message(""); // the tabs from here on
         try { rt.run(entry, ~0ull); }
         catch (const psprecomp::FrontierHalt &) {}
     } catch (const std::exception &e) {
@@ -1092,8 +1222,10 @@ int main() {
     stop_report_writer(); // the final report below is written here, after any pending one
     const auto text = report_text(stats, rt, kernel) + "stage  : " + stage + "\n" + mem_line();
     write_report(text);
-    show(text);
-    if (!autotest.active) wait_exit("Report saved to sdmc:/p3p3ds/report.txt");
+    g_bottom.ui->set_debug_text(text);
+    const std::string stopped = rt.stop_reason() + "\n" + tr("exit.saved", "Report saved to sdmc:/p3p3ds/report.txt");
+    if (!autotest.active) wait_exit(stopped);
+    else { g_bottom.ui->set_message(stopped); bottom_draw(); }
     g_gpu = nullptr;
     g_async = nullptr;
     kernel_owner.reset(); // the GE worker stops, then the GPU renderer (citro3d) shuts down before gfx

@@ -222,9 +222,6 @@ GpuRenderer::GpuRenderer() {
         for (int i = 0; i < 64; ++i) t = svcGetSystemTick();
         tick_cost_ = (t - t0) / 64u;
     }
-    if (FILE *f = std::fopen("sdmc:/p3p3ds/cpu_vertices.txt", "r")) { cpu_vertices_ = true; std::fclose(f); }
-    if (FILE *f = std::fopen("sdmc:/p3p3ds/no_vertex_cache.txt", "r")) { vertex_cache_enabled_ = false; std::fclose(f); }
-
     for (int i = 1; i < 6; ++i) C3D_TexEnvInit(C3D_GetTexEnv(i));
     shared_depth_ = vramAlloc(C3D_CalcDepthBufSize(kTargetSize, kTargetSize, GPU_RB_DEPTH24_STENCIL8));
     if (shared_depth_ == nullptr) fail("no VRAM for the depth buffer");
