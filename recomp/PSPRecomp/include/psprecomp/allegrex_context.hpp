@@ -101,9 +101,35 @@ struct alignas(16) AllegrexContext {
     // Generated ROUND/TRUNC/CEIL/FLOOR instructions carry a literal conversion
     // mode. Make it a template parameter so the hot AOT path has no mode switch;
     // TRUNC (a common generated-code case) also avoids a redundant std::trunc.
+    // P3P3DS: MUL.S. inf * 0 must give the NaN 0x7FC00000. x86 SSE returns
+    // 0xFFC00000 there, so hosts keep the check. ARM VFP returns the default
+    // NaN 0x7FC00000 for exactly this case (ARM ARM, FPMul: inf * zero ->
+    // FPDefaultNaN, with or without FPSCR.DN), so the New 3DS multiplies
+    // directly: a VMUL instead of two infinity tests and branches per MUL.S.
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_mul(float fs, float ft) noexcept {
+#if defined(__arm__) && defined(__ARM_FP)
+        return fs * ft;
+#else
+        if ((std::isinf(fs) && ft == 0.0f) || (std::isinf(ft) && fs == 0.0f))
+            return std::bit_cast<float>(0x7FC00000u);
+        return fs * ft;
+#endif
+    }
+
     template <std::uint32_t Mode>
     [[nodiscard]] PSPRECOMP_CONTEXT_FORCEINLINE std::uint32_t fpu_float_to_word_ct(float value) const noexcept {
         static_assert(Mode <= 3u);
+#if defined(__arm__) && defined(__ARM_FP)
+        if constexpr (Mode == 1u) {
+            // P3P3DS: TRUNC.W.S on the New 3DS. VCVT.S32.F32 rounds toward zero
+            // and saturates: values out of range and +-inf give INT_MAX/INT_MIN,
+            // as the clamp below does. Only NaN differs (VCVT gives 0).
+            if (value != value) return static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max());
+            float converted;
+            __asm__("vcvt.s32.f32 %0, %1" : "=t"(converted) : "t"(value));
+            return std::bit_cast<std::uint32_t>(converted);
+        }
+#endif
         if (!std::isfinite(value)) {
             const std::int32_t result = std::isinf(value) && std::signbit(value)
                 ? std::numeric_limits<std::int32_t>::min()

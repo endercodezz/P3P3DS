@@ -197,6 +197,18 @@ public:
     // per-PC chainability path at runtime.
     [[nodiscard]] bool invoke_chained_unit(AllegrexContext &ctx, std::uint32_t unit_index,
                                            GuestMemory::AotFastView *shared_aot_mem = nullptr);
+    // P3P3DS: a fixed JAL/J to a PSP import stub (ctx.pc) runs the import wrapper
+    // here, inside the generated caller, instead of unwinding every native frame
+    // to the outer loop and re-entering each caller on its own return.  Returns
+    // true when the same PSP thread is still running and no stop was requested;
+    // the caller then resumes locally if ctx.pc is its return address.  When the
+    // import switched the PSP thread (a wait, a preemption) it returns false and
+    // flags chain_context_invalidated_, so every nested native caller unwinds as
+    // after a scheduler boundary.  The outer loop does nothing else around an
+    // import dispatch, so the guest sees the same calls in the same order.
+    // Off while dispatch observers are installed (diagnostic runners count each
+    // outer dispatch) and with PSPRECOMP_NO_INLINE_IMPORTS=1 for A/B checks.
+    [[nodiscard]] bool invoke_chained_import(AllegrexContext &ctx);
 
     // compile-time unit chain.  Automatic AOT knows both the target
     // function symbol and bucket, so the normal path becomes a direct native
@@ -376,6 +388,7 @@ private:
     std::uint32_t direct_base_{};
     std::uint32_t chain_depth_{};
     std::uint32_t chain_depth_limit_{};
+    bool inline_imports_{true}; // P3P3DS: see invoke_chained_import
     // Set only when a scheduler safe-point actually changes PSP execution
     // ownership while native AOT frames may still be nested. Cleared at the
     // beginning of each outer Runtime dispatch.

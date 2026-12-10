@@ -194,6 +194,7 @@ Runtime::Runtime(std::uint32_t ram_size) : memory_(ram_size) {
             chain_depth_limit_ = static_cast<std::uint32_t>(value);
     }
     if (std::getenv("PSPRECOMP_NO_CHAIN") != nullptr) chain_depth_limit_ = 0u;
+    inline_imports_ = std::getenv("PSPRECOMP_NO_INLINE_IMPORTS") == nullptr; // P3P3DS
 }
 
 namespace {
@@ -359,6 +360,30 @@ bool Runtime::invoke_chained_unit(AllegrexContext &ctx, std::uint32_t unit_index
     // this frame was active. Never let a stale native caller resume it.
     if (caller_generation != g_runtime_thread_switch_generation_fast) {
         (void)account_dispatch_work(ctx, false);
+        return false;
+    }
+    return account_dispatch_work(ctx, true);
+}
+
+// P3P3DS: see the declaration. Before this, every import call (in the first
+// battle about 730 sceKernelCpuSuspendIntr/ResumeIntr per frame) unwound the
+// whole native chain, and each guest return above it became an outer dispatch.
+bool Runtime::invoke_chained_import(AllegrexContext &ctx) {
+    if (!inline_imports_ || chain_depth_ >= chain_depth_limit_) return false;
+    if (g_pre_dispatch_hook != nullptr || g_post_dispatch_hook != nullptr) return false;
+    const RecompiledFunction function = lookup_function(ctx.pc);
+    if (function == nullptr) return false;
+    const RuntimeExecutionContextToken caller_context = capture_runtime_execution_context();
+    {
+        struct DepthGuard {
+            std::uint32_t &depth;
+            explicit DepthGuard(std::uint32_t &value) : depth(value) { ++depth; }
+            ~DepthGuard() { --depth; }
+        } guard(chain_depth_);
+        function(*this, ctx);
+    }
+    if (stopped_ || !runtime_execution_context_matches(caller_context)) {
+        chain_context_invalidated_ = true;
         return false;
     }
     return account_dispatch_work(ctx, true);

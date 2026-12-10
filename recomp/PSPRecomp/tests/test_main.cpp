@@ -71,6 +71,66 @@ static void chained_switch_context(psprecomp::Runtime &, psprecomp::AllegrexCont
     ctx.pc = 0x08804120u;
 }
 
+// P3P3DS: imports run in place from generated code (invoke_chained_import).
+static std::uint32_t inline_import_calls = 0u;
+static void inline_import_same_thread(psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+    ++inline_import_calls;
+    ctx.gpr[2] = 0x1234u;
+    ctx.pc = ctx.gpr[31];
+}
+static void inline_import_switch_thread(psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
+    ++inline_import_calls;
+    // A wait inside the import loads another thread that happens to resume at
+    // the caller's return address: the native caller must not continue.
+    psprecomp::set_runtime_thread_identity(9, "other");
+    ctx.pc = ctx.gpr[31];
+}
+static void inline_import_stop(psprecomp::Runtime &runtime, psprecomp::AllegrexContext &ctx) {
+    ++inline_import_calls;
+    ctx.pc = ctx.gpr[31];
+    runtime.stop("import stopped the run");
+}
+static void inline_import_observer(psprecomp::Runtime &, psprecomp::AllegrexContext &, std::uint32_t, std::int32_t) {}
+
+static void test_chained_import() {
+    psprecomp::Runtime runtime;
+    runtime.register_function(0x08804200u, &inline_import_same_thread, "sceTest::same");
+    runtime.register_function(0x08804208u, &inline_import_switch_thread, "sceTest::switch");
+    runtime.register_function(0x08804210u, &inline_import_stop, "sceTest::stop");
+    psprecomp::AllegrexContext ctx{};
+    psprecomp::set_runtime_thread_identity(3, "threadmain");
+    inline_import_calls = 0u;
+
+    ctx.pc = 0x08804200u;
+    ctx.gpr[31] = 0x08804128u;
+    require(runtime.invoke_chained_import(ctx) && ctx.pc == 0x08804128u && ctx.gpr[2] == 0x1234u &&
+                inline_import_calls == 1u,
+            "Same-thread import did not run in place and return to $ra");
+
+    ctx.pc = 0x08804208u;
+    require(!runtime.invoke_chained_import(ctx) && inline_import_calls == 2u,
+            "Thread-switching import kept its native caller frame");
+
+    psprecomp::set_runtime_thread_identity(3, "threadmain");
+    ctx.pc = 0x08804210u;
+    require(!runtime.invoke_chained_import(ctx) && runtime.stopped() && inline_import_calls == 3u,
+            "Import that stopped the run let its native caller continue");
+
+    // No function at the stub, or dispatch observers installed: leave the
+    // call to the outer loop without running anything.
+    psprecomp::Runtime observed;
+    observed.register_function(0x08804200u, &inline_import_same_thread, "sceTest::same");
+    ctx.pc = 0x08804204u;
+    require(!observed.invoke_chained_import(ctx) && ctx.pc == 0x08804204u,
+            "Import without a registered function was not left to the outer loop");
+    psprecomp::set_runtime_post_dispatch_hook(&inline_import_observer);
+    ctx.pc = 0x08804200u;
+    require(!observed.invoke_chained_import(ctx) && ctx.pc == 0x08804200u && inline_import_calls == 3u,
+            "Import ran in place although a dispatch observer was installed");
+    psprecomp::set_runtime_post_dispatch_hook(nullptr);
+    psprecomp::set_runtime_thread_identity(-1, "none");
+}
+
 static void test_chained_call_context_guard() {
     psprecomp::Runtime runtime;
     runtime.register_function(0x08804100u, &chained_same_context, "recomp_unit_chain_same");
@@ -1009,6 +1069,7 @@ int main() {
     try {
         test_import_return_context_guard();
         test_chained_call_context_guard();
+        test_chained_import();
         test_nested_direct_chain_context_guard();
 
         psprecomp::GuestMemory mem;
