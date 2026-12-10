@@ -282,7 +282,7 @@ Since #156 the options are keys of `sdmc:/p3p3ds/config.ini` (`key = value`, `#`
 
 - `play_movies` (`play_movies.txt`): do not skip the opening movie.
 - `report_live` (`report_live.txt`): rewrite `report.txt` every 5 s, for runs that crash before quitting.
-- `ge_async` (`ge_async.txt`): GE display lists run on core 2 as well (#150).
+- `ge_async` (default on since #160; `no_ge_async.txt` turns it off): GE display lists run on core 2 as well (#150). Needs `gpu_thread`.
 - `gpu_thread` (default on; `no_gpu_thread.txt` turns it off): the GE renderer on core 2 when the start-up check finds it (`cores :` line).
 - `vertex_cache` (default on; `no_vertex_cache.txt`): model vertex cache, for speed comparisons (Debug line `vtx: fill ... cache hit ...%`).
 - `cpu_vertices` (`cpu_vertices.txt`): every draw through the CPU transform.
