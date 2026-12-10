@@ -2,6 +2,16 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## New 3DS bottom screen: settings, debug, credits; one config file (#156, 2026-12-10)
+
+- Options moved from empty flag files to `sdmc:/p3p3ds/config.ini` (`key = value`; `core/include/p3p3ds/settings.hpp`). A key missing from it falls back to its old flag file (`play_movies.txt`, `no_gpu_thread.txt` inverted, `dump_every.txt` with its number, ...), so older setups and the Azahar autotest keep working. Saving keeps comments, unknown keys and their order. Keys: `docs/3DS_PLATFORM.md` section 10.
+- The libctru text console is replaced by a touch UI drawn by the CPU into the single-buffered bottom framebuffer (`core/include/p3p3ds/ui/`). No citro3d, so the GE worker on core 2 is untouched. Tabs: Settings (written to config.ini by the report writer thread; "after restart" on options read at start), Debug (the report, two pages, *Save report*), Credits. The save/load list and the boot and exit messages use the same look (night blue, an original palette).
+- Text: the system font from shared memory (libctru `fontGetSystemFont`); its A4 glyph sheets are decoded (PICA200 8x8 tiles, Morton order inside, cells as in libctru `fontCalcGlyphPos`) and box-scaled in software. Save names are drawn as UTF-8, so full-width letters show as they are. The 8x8 console font is used for the report and as fallback. Labels are English with a key each (`BottomUi::tr`).
+- [VERIFIED] `test_bottom_ui` (CTest 39/39): config parse/save, flag-file fallback, UTF-8, the rotated framebuffer copy, glyphs from a tiled A4 sheet at 1:1 and half size, the 8x8 font, wrapping, tab and setting touches.
+- [VERIFIED] Azahar, maintainer's manual check: every tab and toggle responds to touch; the changed settings were written to `config.ini` (an existing `ge_async.txt` came through as `ge_async = 1`).
+- [VERIFIED] Azahar first-battle autotest with lists on core 2, A/B against the #150 build: speed 71 % last 10 s and 72 % run average (the #150 build: 71 % / 72 %), the same 14,107,536 HLE calls. `ui` 0.2 % (0.1 % before), measured while the maintainer was tapping the tabs.
+- Next: core-2 renderer, `.tmp`-only measurement (Azahar first battle, lists on core 2, % of time). The per-model-draw state signature costs 7. Of about 5,300 model draws per second that take the slow path, 4,064 join the open batch anyway: GE commands re-send equal values and still bump `state_version`. Bump it only on a real change, then measure.
+
 ## GE display lists on core 2, opt-in (#150, 2026-12-10)
 
 - [VERIFIED] GE use in the first battle, PC production build, vblank 22,165-32,165 (temporary counters, not committed): 5,000 lists, one per frame, each enqueued whole (stall address 0, no `sceGeListUpdateStallAddr`); one `sceGeDrawSync` and one finish callback per frame; 120 `sceGeGetCmd`, no `sceGeGetMtx`, `sceGeListSync` or signals.

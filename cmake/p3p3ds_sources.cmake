@@ -6,6 +6,10 @@ set(P3P3DS_CORE_SOURCES
     core/src/interpreter.cpp
     core/src/vfs.cpp
     core/src/sfo.cpp
+    core/src/settings.cpp
+    core/src/ui/bottom_ui.cpp
+    core/src/ui/canvas.cpp
+    core/src/ui/font.cpp
     core/src/hle/iofilemgr.cpp
     core/src/hle/modulemgr.cpp
     core/src/hle/sascore.cpp

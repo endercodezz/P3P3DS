@@ -294,6 +294,11 @@ if(Python3_FOUND)
     )
 endif()
 
+# Runner settings file and the New 3DS bottom-screen UI (#156), drawn by the CPU.
+add_executable(test_bottom_ui tests/test_bottom_ui.cpp)
+target_link_libraries(test_bottom_ui PRIVATE p3p3ds_core)
+add_test(NAME p3p_bottom_ui COMMAND test_bottom_ui)
+
 # --sample profiler of the PC runner (Windows only): a hang is a failure.
 add_executable(test_sampler tests/test_sampler.cpp)
 if(WIN32)
