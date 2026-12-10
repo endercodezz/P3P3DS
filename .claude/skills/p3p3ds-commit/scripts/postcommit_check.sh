@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Post-commit proof (CLAUDE.md section 17): HEAD^ must equal the HEAD recorded
+# Post-commit proof (AGENTS.md section 17): HEAD^ must equal the HEAD recorded
 # before the task, and the message must carry no AI attribution trailer.
 #   postcommit_check.sh <head_before>
 set -uo pipefail

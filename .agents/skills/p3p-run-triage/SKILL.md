@@ -5,7 +5,7 @@ description: Build and run the P3P PC runner, read why it stopped, look at rende
 
 # P3P run → triage → determinism loop
 
-This is the loop used for every frontier step: build, run until the game stops, classify the stop, inspect frames/audio, fix, and re-prove determinism. Scripts live in `.claude/skills/p3p-run-triage/scripts/` (standard library Python / bash, run from the repository root).
+Build, run until the game stops, classify the stop, look at frames and audio, fix, re-prove determinism. Scripts are in `scripts/` (standard-library Python and bash, run from the repository root).
 
 ## 1. Build
 
@@ -17,6 +17,7 @@ cmake --build build -j10 2>&1 | grep -E " error|warning:" -A3 | head -20
 - A change to `recomp/PSPRecomp/tools/codegen_main.cpp` regenerates all 237 units; ninja restat recompiles only changed ones. A clean AOT build is ~10-11 min / 4.8 GiB peak: run it with `run_in_background` and poll, never block on it.
 - After `--target clean`, rebuild **all** targets before CTest, otherwise tests fail as "not found".
 - Never run two heavy builds at once when timing them.
+- Link fails with "Cannot create temporary file" in the Windows folder: the build ran without `TEMP`; run it from PowerShell with `$env:TEMP`/`$env:TMP` set to the workspace `.tmp`.
 
 ## 2. Run until the game stops
 
@@ -79,4 +80,4 @@ Profile the shipped configuration, not the diagnostic one: configure `build/prod
 
 ## 6. Guest data hygiene
 
-Copies of game files (movies, CPK extracts) go only to `.tmp/` and are deleted when no longer needed; never stage them. `tools/cpk` lists/extracts CPK contents and checks `--io-trace` reads: `python tools/cpk/check.py`, then `build/cpk/bin/p3p-cpk list <iso> /PSP_GAME/USRDIR/umd0.cpk [substring]`, `extract <iso> <cpk path> [substring] <out dir>`, `check-trace <iso> <io-trace.csv>` (`--help`). `experiments/cpk-check` (CriFsV2Lib) stays as the independent oracle for it: `build/cpk-check/CpkCheck.exe <iso> --list /PSP_GAME/USRDIR/umd0.cpk [substring] [outdir]`; from Git Bash set `MSYS_NO_PATHCONV=1` for paths on the image (build it offline with `DOTNET_CLI_HOME=$PWD/.cache/dotnet NUGET_PACKAGES=$PWD/.cache/nuget dotnet build -c Release -o ../../build/cpk-check`).
+Copies of game files (movies, CPK extracts) go only to `.tmp/`, are deleted when done and are never staged. CPK contents and `--io-trace` reads: `p3p-cpk` (`tools/cpk/README.md`). Its independent check is `experiments/cpk-check` (CriFsV2Lib): `build/cpk-check/CpkCheck.exe <iso> --list /PSP_GAME/USRDIR/umd0.cpk [substring] [outdir]`, with `MSYS_NO_PATHCONV=1` from Git Bash; build it offline with `DOTNET_CLI_HOME=$PWD/.cache/dotnet NUGET_PACKAGES=$PWD/.cache/nuget dotnet build -c Release -o ../../build/cpk-check`.

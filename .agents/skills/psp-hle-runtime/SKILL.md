@@ -3,69 +3,23 @@ name: psp-hle-runtime
 description: Guide implementation of High-Level Emulation (HLE) modules for Sony PSP system calls, kernel threading, memory management, and hardware interfaces needed by P3P.
 ---
 
-# PSP HLE Runtime Implementation Workflow
+# PSP HLE services
 
-Use this skill when:
-- Resolving PSP module imports (NIDs) encountered during P3P execution;
-- Implementing kernel primitives (threads, mutexes, semaphores, event flags);
-- Managing guest memory partitions and allocations (`SysMemUserForUser`);
-- Handling file system I/O calls (`IoFileMgrForUser`);
-- Implementing controller inputs (`sceCtrl`), display timing (`sceDisplay`), or audio (`sceAudio`, `sceSasCore`, `sceAtrac3plus`).
+Use when a missing import (NID) stops the game, or when changing kernel primitives, memory, file I/O, input, display or audio services. Implement only what P3P imports and calls; no stubs copied in bulk from emulators.
 
----
+## 1. Per NID
 
-## 1. Core Rule: DO NOT IMPLEMENT ALL OF PSP
+1. **Name it**: `bash .claude/skills/psp-hle-runtime/scripts/nid_lookup.sh 0xNNNNNNNN` prints the PSPSDK name, uOFW exports and sources, pspautotests sources with `.expected` output, and whether `core/` already registers it. NIDs missing from PSPSDK (e.g. `sceMpegAvcDecodeFlush` 0x4571CC64) are named from the `extern` declarations in pspautotests.
+2. **Prove the call** (AGENTS.md section 6): stub PC, executed caller, return PC, argument registers and pointed-to data, thread/UID, and how the caller uses the result.
+3. **Find the contract** in the AGENTS.md section 4 order: `references/uofw/`, `psp/pspsdk/src/`, `references/pspautotests/tests/`, `references/ppsspp/Core/HLE/` (behaviour only, never copied). Take only the arguments, result, errors and visible state this call needs.
+4. **Implement the minimum**, returning the contract's real result (status, UID, count, error; success is not always 0). Document what is left out; no unconditional success.
+5. **Test and trace**: a focused regression test and bounded diagnostics (thread UID, caller, arguments, result, return PC). Then rerun the game (`p3p-run-triage` skill) and confirm the guest continued past the call.
 
-Implement **only the specific APIs imported and called by Persona 3 Portable**.
-Do not copy hundreds of unused stubs from general-purpose emulators.
+State labels: `[STUB]` fixed value with a warning (never counted as implemented), `[PARTIAL]`, `[IMPLEMENTED]`, `[VERIFIED]` (deterministic tests or hardware transcripts pass).
 
----
+## 2. Where the code goes
 
-## 2. Key References
-
-Research PSP API semantics in this order when available:
-
-1. `references/uofw/src/` and `references/uofw/include/` — kernel behavior and contracts.
-2. `psp/pspsdk/src/` — public prototypes, structs and NID tables.
-3. `references/pspautotests/tests/` — focused cases and recorded expected behavior.
-4. `references/ppsspp/Core/HLE/` — supplementary behavioral reference only.
-
-Do not copy or line-by-line translate PPSSPP implementation code. Record source disagreements and resolve them against observed guest/hardware evidence, not convenience.
-
-Other implementation examples (not replacements for PSP contract research):
-
-- `recomp/PSPRecomp/profiles/vcs/host/vcs_profile.cpp` — another game's HLE host in the upstream PSPRecomp tree; not used by the P3P3DS build. The project's HLE is `core/src/hle/`.
-- `recomp/PSP-recompilation-project/src/rt/hle.c` — Clean, lightweight pure C HLE dispatch table.
-
----
-
-## 3. Implementation Workflow per NID
-
-When a missing NID call is logged by the runtime:
-
-1. **Prove the observed call:** Record guest/stub PC, executed caller, RA/return PC, relevant argument registers and pointed-to data, current thread/UID and state. Inspect the surrounding guest/AOT instructions to establish how the caller uses the return value. Do not implement from the API name alone.
-2. **Establish the contract:** Use the ordered references above to identify only the arguments, return value, relevant errors and externally observable state changes needed by this call.
-3. **Locate focused tests:** Compare applicable pspautotests cases and expected results; distinguish source inspection from actually running hardware tests.
-4. **Bound the implementation:** Document unsupported behavior explicitly. Do not prebuild a complete subsystem or use unconditional success to bypass missing semantics.
-5. **Implement Minimal Valid Behavior:**
-   - Read arguments from guest memory / registers.
-   - Perform the required state change.
-   - Return the contract's actual result (status, UID, count, boolean or error); success is not universally zero.
-   - Set return value into register $v0.
-6. **Classify Implementation State:**
-   - `[STUB]`: Returns a fixed dummy value (e.g. 0) with a warning log. *A stub is never counted as implemented.*
-   - `[PARTIAL]`: Implements common code paths but ignores complex flags or edge cases.
-   - `[IMPLEMENTED]`: Full functional implementation matching PSP specifications.
-   - `[VERIFIED]`: Passed deterministic unit tests or hardware autotests.
-7. **Verify and trace:** Add focused regression tests and bounded diagnostics with thread UID, caller, arguments, result and return PC. Confirm actual guest continuation, not just entry into the HLE handler. Follow the repository's verification/commit/stop workflow in `AGENTS.md`, rather than expanding the next blocker.
-
----
-
-## 4. P3P3DS Implementation Mechanics
-
-**Name the NID first:** `bash .claude/skills/psp-hle-runtime/scripts/nid_lookup.sh 0xNNNNNNNN` prints the PSPSDK name, uOFW export/source files, pspautotests sources with `.expected` hardware output, and whether `core/` already registers it. NIDs absent from PSPSDK (e.g. `sceMpegAvcDecodeFlush` 0x4571CC64) are named from the pspautotests sources' `extern` declarations.
-
-**Where code goes:** one file per module in `core/src/hle/<module>.cpp` with `register_<module>_module(Runtime&, KernelState&)`, called from `core/src/hle/hle_modules.cpp`; module state lives in `KernelState` (`kernel_state.hpp`, accessor like `kernel.sas()` / `kernel.mpeg()`). Small singletons go in `core/src/hle/utils.cpp`. Handler shape:
+One file per module, `core/src/hle/<module>.cpp`, with `register_<module>_module(Runtime&, KernelState&)` called from `core/src/hle/hle_modules.cpp`; module state lives in `KernelState` (`kernel_state.hpp`, accessors like `kernel.sas()`); small singletons in `core/src/hle/utils.cpp`.
 
 ```cpp
 runtime.register_hle("sceFoo", 0x12345678u, [&kernel](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
@@ -76,42 +30,17 @@ runtime.register_hle("sceFoo", 0x12345678u, [&kernel](psprecomp::Runtime &rt, ps
 });
 ```
 
-**Blocking services:** never spin or fake completion. Use `kernel.threads().block_current(rt, ctx, WaitInfo{...})` (wait queues, deadlines on the virtual clock, +1 us per HLE call); a wait that must re-run the service when woken sets `retry` and resumes at the import stub. Callbacks run only at CB waits / `sceKernelCheckCallback`.
+- **Blocking**: never spin or fake completion. `kernel.threads().block_current(rt, ctx, WaitInfo{...})` (wait queues, deadlines on the virtual clock, +1 us per HLE call); a wait that must re-run the service when woken sets `retry` and resumes at the import stub. Callbacks run only at CB waits and `sceKernelCheckCallback`.
+- **Calling guest code** (ringbuffer or read callbacks): `kernel.threads().call_guest(rt, ctx, resume, function, {a0, a1, a2}, gp, then)` runs it on the calling thread (it may block) and calls `then(rt, ctx, v0)` on return (see `put_step` in `core/src/hle/mpeg.cpp`). Interrupt-context handlers (GE finish callbacks) cannot block and run isolated via `rt.invoke_isolated_aot`.
 
-**Calling guest code from a service** (ringbuffer/read callbacks): `kernel.threads().call_guest(rt, ctx, resume, function, {a0, a1, a2}, gp, then)` runs the guest function on the calling thread (it may block, e.g. in `sceIoRead`) and invokes `then(rt, ctx, v0)` on return, which sets the result or chains another call (see `put_step` in `core/src/hle/mpeg.cpp`). Interrupt-context handlers (GE finish callbacks) cannot block and run isolated via `rt.invoke_isolated_aot`.
+## 3. Tests
 
-**Tests:** one `tests/test_<module>.cpp` per module, registered in `CMakeLists.txt` (`SKIP_RETURN_CODE 77` when it needs UMD/assets that may be absent). Harness pattern (copy from `tests/test_misc_hle.cpp`): `register_all_hle_modules`, `init_root_thread`, then call the import with `rt.invoke_import(lib, nid, ctx)` after setting `gpr[4..]`, `gpr[31]`=return PC and `pc`=fake stub; when the service starts a guest call, dispatch with `rt.invoke_isolated_aot(ctx.pc, ctx)` until `pc` returns (guest callbacks can be host functions registered with `rt.register_function`).
+- One `tests/test_<module>.cpp`, registered in `CMakeLists.txt` (`SKIP_RETURN_CODE 77` when it needs UMD or assets that may be missing). Pattern from `tests/test_misc_hle.cpp`: `register_all_hle_modules`, `init_root_thread`, set `gpr[4..]`, `gpr[31]` (return PC) and `pc` (a fake stub), call `rt.invoke_import(lib, nid, ctx)`; when the service starts a guest call, dispatch with `rt.invoke_isolated_aot(ctx.pc, ctx)` until `pc` returns (host functions registered with `rt.register_function` can stand in for guest callbacks).
+- Strongest evidence: replay a pspautotests hardware transcript. Reimplement the `.c` test's calls, print lines in its `checkpoint` format and compare with `.expected` (strip `[x] `/`[r] ` and CRLF, normalize heap addresses). `tests/test_mpeg.cpp` matches all 2,905 lines of `video/mpeg/basic.expected`; `tests/test_sascore.cpp` matches 53 ADSR traces. A mismatching line is a research lead.
 
-**Strongest evidence available: replay the hardware transcript.** When pspautotests has a `.c` + `.expected` pair, reimplement the test's calls in C++ and print lines in the exact `checkpoint` format, then compare line by line with the `.expected` file (strip the `[x] `/`[r] ` prefix and CRLF; normalize heap addresses that differ). `tests/test_mpeg.cpp` matches all 2,905 lines of `video/mpeg/basic.expected` this way; `tests/test_sascore.cpp` matches 53 ADSR traces. Mismatching lines are research leads (the AVC attribute turned out to be the slice `nal_ref_idc`).
+## 4. Easy to get wrong
 
-After implementing, rerun the game with the `p3p-run-triage` skill and confirm the guest continued past the call.
-
-## 5. Critical Subsystem Checklists
-
-- **ThreadMan (`sceKernelCreateThread`, `sceKernelStartThread`, `sceKernelDelayThread`):**
-  - Thread priorities are inverted (0 = highest, 127 = lowest; default user thread is 32).
-  - Delay units are microseconds on the deterministic virtual clock (`ThreadManager::now()`), never the host clock.
-- **Event Flags (`sceKernelCreateEventFlag`, `sceKernelWaitEventFlag`, `sceKernelSetEventFlag`):**
-  - Verify wait modes: `PSP_EVENT_WAITAND` (0x00), `PSP_EVENT_WAITOR` (0x01), clear on exit (`PSP_EVENT_WAITCLEAR` 0x20).
-  - `outBits` on timeout: unchanged for a zero timeout, the current bits when a queued wait expires (`pspautotests events/wait`). Attribute 0x100 is illegal (`events/create`).
-- **File I/O (`sceIoOpen`, `sceIoRead`, `sceIoClose`):**
-  - Route through the P3P3DS Virtual File System (VFS).
-  - Return distinct integer file descriptors (UIDs), tracking open offsets and file sizes.
-- **Audio Synthesizer (`sceSasCore`):**
-  - Used for P3P sound effects and menu clicks. Must process ADPCM voices and render 16-bit PCM blocks.
-- **Implemented so far** (see `docs/CURRENT_STATE.md` for status and evidence): SysMem, ThreadMan (threads, semaphores, event flags, mutexes, lwmutexes, callbacks, delays, vblank waits), IoFileMgr over ISO9660/host VFS with the CWCheat mod chain, ModuleMgr (unencrypted PRX), sceAudio, sceSasCore, sceCtrl, sceUmd, sceDisplay, sceGe (+ software renderer), sceMpeg (demux; decoding stubbed behind `MpegDecoder`), UtilsForUser, sceDmac, sceSuspendForUser.
-
----
-
-## 6. Expected Output Format
-
-When implementing or documenting an HLE function:
-
-```text
-Module:         <e.g. IoFileMgrForUser | ThreadManForUser>
-Function:       <Function Name> (NID: 0xXXXXXXXX)
-Call Site:      PC=0x088xxxxx ($ra=0x088xxxxx)
-Implementation: [STUB | PARTIAL | IMPLEMENTED | VERIFIED]
-Reference:      <contract/test source path and line or symbol>
-Behavior:       <Summary of parameters handled and return value set>
-```
+- Thread priorities: 0 is highest, 127 lowest, default user thread 32. Delays are microseconds on the virtual clock (`ThreadManager::now()`), never host time.
+- Event flags: `WAITAND` 0x00, `WAITOR` 0x01, `WAITCLEAR` 0x20. `outBits` on timeout: unchanged for a zero timeout, the current bits when a queued wait expires (`threads/events/wait`); attribute 0x100 is illegal (`threads/events/create`).
+- File I/O goes through the VFS; descriptors are distinct UIDs that track offset and size.
+- What is implemented and how well: `docs/CURRENT_STATE.md`.

@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Shorter README, rules and skills (#142, 2026-12-10)
+
+- `AGENTS.md` is the one rule file, same section numbers; `CLAUDE.md` imports it (`@AGENTS.md`). References to "CLAUDE.md section N" in workflows, scripts and `shell.nix` now name `AGENTS.md`.
+- README 6,818 -> about 2,500 words: status, known issues, use and build. The full references of `p3p-cpk`, `p3p-bindiff` and `p3p-texpack` moved to `tools/<tool>/README.md`, the 3DS debug switches to `docs/3DS_PLATFORM.md` section 10; credits unchanged.
+- Skills cut to what an agent acts on. Removed as stale: 256-512 KiB units (`psp-static-recomp`; the build uses 16 KiB), the `experiments/3ds_*` plan and Citra (`n3ds-platform`), `docs/reference_traces/` (`psp-emulator-debugging`), `vfs_mount_root` (`p3p-modding-vfs`), the list of implemented HLE modules (`psp-hle-runtime`; `CURRENT_STATE.md` has it). Fixed the split table in `p3p3ds-commit`.
+- [VERIFIED] `python tools/sync_agent_skills.py --check` OK; every path cited in the new text exists in the workspace (research clones and game files in the main checkout); `precommit_check.sh` OK. Documentation only: no build or replay needed.
+
 ## Draw log: texture filter and wrap (#140, 2026-12-10)
 
 - PC runner `--draw-log` lines end with `filter=` (GE `TEXFILTER`, register `0xC6`) and `wrap=` (`TEXWRAP`, `0xC7`), masked to 24 bits (`core/src/hle/ge.cpp`, `GeManager::log_draw`). Written for #4 (outline around a changed portrait expression), where it showed bilinear filtering with clamp (`0x107`) on the three portrait quads; #4 itself stays open.
