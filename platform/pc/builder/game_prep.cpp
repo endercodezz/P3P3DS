@@ -2,6 +2,8 @@
 #include "game_prep.hpp"
 #include "psp_eboot.hpp"
 
+#include "p3p3ds/sfo.hpp"
+
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -18,28 +20,14 @@ std::vector<std::uint8_t> read_source(const std::shared_ptr<const vfs::Source> &
 }
 
 SfoValue sfo_find(const std::vector<std::uint8_t> &d, const std::string &key) {
-    auto le16 = [&](std::size_t o) { return static_cast<std::uint32_t>(d[o] | (d[o + 1] << 8)); };
-    auto le32 = [&](std::size_t o) { return d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (static_cast<std::uint32_t>(d[o + 3]) << 24); };
-    if (d.size() < 20 || std::memcmp(d.data(), "\0PSF", 4) != 0) return {};
-    const std::uint32_t keys = le32(8), values = le32(12), count = le32(16);
-    for (std::uint32_t i = 0; i < count && 20 + i * 16 + 16 <= d.size(); ++i) {
-        const std::size_t e = 20 + i * 16;
-        const std::size_t name_at = keys + le16(e);
-        if (name_at >= d.size()) continue;
-        const std::string name(reinterpret_cast<const char *>(&d[name_at]), strnlen(reinterpret_cast<const char *>(&d[name_at]), d.size() - name_at));
-        if (name != key) continue;
-        const std::size_t at = values + le32(e + 12), len = le32(e + 4);
-        if (at + len > d.size()) return {};
-        return {at, len};
-    }
-    return {};
+    const auto entry = sfo::find(d, key);
+    if (!entry) return {};
+    return {entry->at, entry->size};
 }
 
 std::string sfo_string(const std::vector<std::uint8_t> &d, const std::string &key) {
-    const auto v = sfo_find(d, key);
-    if (v.size == 0) return {};
-    const auto *s = reinterpret_cast<const char *>(&d[v.at]);
-    return std::string(s, strnlen(s, v.size));
+    const auto entry = sfo::find(d, key);
+    return entry ? sfo::text(d, *entry) : std::string();
 }
 
 namespace {

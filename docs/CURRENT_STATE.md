@@ -8,7 +8,23 @@ This is the current source of truth, newest entries first. Evidence concerns ULU
 - Each step is checked now. On failure `GpuRenderer::fail` releases what was made (`release()`, also used by the destructor; every part only if it exists) and throws `GPU renderer: <what> (linear free N KiB, VRAM free N KiB)`; `main()` already reports exceptions under stage `init gpu`. The destructor also closes an unfinished GPU trace file.
 - [VERIFIED] Azahar (portable copy in `.tmp/repro/azahar`, own SD), autotest without input to vblank 1500: the build runs as before (10,038 draws, `stage: run`, `failed alloc: 0`). A temporary build asking 64 MiB for the arena (linear heap 12 MiB) stops with `Exception: GPU renderer: no linear memory for the vertex arena (linear free 9945 KiB, VRAM free 5769 KiB)`, `stage: init gpu`. The committed source rebuilds to the same `.3dsx`, byte for byte, as the one run.
 - [UNVERIFIED] On hardware.
-- Seen in the same report: `app mem free: 4165632 KiB / 98304 KiB` wraps below zero (in use 126,976 KiB is larger than the region size): to fix with the memory diagnostics item of the audit.
+- Seen in the same report: `app mem free: 4165632 KiB / 98304 KiB` wraps below zero (in use 126,976 KiB is larger than the region size): explained and replaced by `app mem : N KiB used / N KiB` in #138 (below).
+
+## One PARAM.SFO reader, checked against the buffer (#130, 2026-12-09)
+
+- [VERIFIED] The savedata HLE read PARAM.SFO keys with `std::string(const char *)` (`core/src/hle/savedata.cpp`, `read_sfo_strings`), with only the key's start checked: a key table without a NUL before the end of the file was read past the end of the buffer. The old code, built on its own and given a one-entry PSF whose key `TITL` ends the buffer, returned a 68-byte key: the 64 guard bytes after the buffer were read. Its value check `v + len > d.size()` adds in `size_t`, which wraps on the New 3DS (32 bits) and lets a large offset through.
+- The Builder had a second copy of the reader (`platform/pc/builder/game_prep.cpp`, `sfo_find`). Both now use `core/src/sfo.cpp` (`p3p3ds::sfo::parse/find/text/strings/write`; `write` is the former `write_sfo`): positions in 64 bits, `size <= buffer - at`, keys bounded by the buffer; entries outside it are left out.
+- [VERIFIED] New CTest `p3p_sfo`: round trip of a save's PARAM.SFO, a key without a NUL, a value past the end, a value that ends exactly at the end, offsets that wrap 32 bits, an entry count beyond the index, non-PSF input; each damaged file is a view into a larger buffer, so reading past it shows up in the result. Passes in a Release build and in a Debug build with `-fsanitize=undefined -fsanitize-undefined-trap-on-error -D_GLIBCXX_ASSERTIONS -fstack-protector-strong` (also `p3p_savedata` and `p3p_save_import`).
+- [VERIFIED] Old and new reader give the same strings for all 338 PARAM.SFO files in the workspace (12 distinct contents: P3P3DS saves and test saves).
+- [VERIFIED] CTest 37/37 in a worktree without `references/` (5 skipped there: modulemgr, sascore, psp_eboot, mpeg, autotest baseline, none of which uses savedata). `--verify-bootstrap` PASS. Load-game route (`first_battle.txt`, slot 1 of the 4/9 save, `--stop-vblank 12000`): the build before (`1991af5`, events unchanged by #6) and the new build give identical events `845fb3ada6dddb0f...` and WAV `d1a0c5e774d0a7d4...`; a frame at the end shows 4/9 Dark Hour, so the save list was read through the new reader.
+- [UNVERIFIED] On the New 3DS (same source; the 3DS build was not run for this change).
+
+## 3DS report: memory over the whole run (#138, 2026-12-10)
+
+- `report.txt` / bottom screen (`platform/3ds/main.cpp`): `heap : N KiB in use (run start N, peak N)` and `linear : N KiB free (lowest N)`, sampled once per second (`sample_memory`: `mallinfo().uordblks`, `linearSpaceFree()`) and at the start of the run. `app mem : N KiB used / N KiB` replaces `app mem free`.
+- [VERIFIED] `app mem free: 4165632 KiB / 98304 KiB` in Azahar was a wrap: libctru's `osGetMemRegionFree` is `size - used` in u32 (`libctru/include/3ds/os.h`) and Azahar reports 126,976 KiB used of a 98,304 KiB region. [UNVERIFIED] what a real New 3DS reports for the region size in this memory mode.
+- [VERIFIED] Azahar, first-battle autotest (`first_battle.txt`, slot 1 of the 4/9 save, to vblank 26,400: load game, room, Dark Hour, battle; 1,063,950 draws, no failed allocation, 635 s wall): heap 55,176 KiB at the start of the run, peak 62,037, 57,833 at the end; linear memory 1,669 KiB free at the end and **1,497 KiB at the lowest** of 12 MiB.
+- [UNVERIFIED] Whether the 2.6 MiB of heap gained over the run is a leak or caches filling: one run cannot tell. Next: the same route twice in one session, or a longer route, compared at the same scene. The low linear memory in battle (textures, vertex arena, framebuffers) is the tighter limit.
 
 ## One back-face culling rule for 2D and 3D draws (#6, 2026-12-09)
 

@@ -34,6 +34,21 @@ Reproduced in unit tests or confirmed in code, not yet seen to change P3P's beha
 - GE: callback and signal timing ([#11](https://github.com/endercodezz/P3P3DS/issues/11)); portrait fringe ([#4](https://github.com/endercodezz/P3P3DS/issues/4)).
 - Recompiler: FPU/VFPU edge cases ([#12](https://github.com/endercodezz/P3P3DS/issues/12)).
 
+## Code and memory audit (2026-12-09)
+
+Read through `core/`, `platform/3ds`, `platform/pc` and the Builder for resource lifetimes, untrusted input and structure; cppcheck 2.20 (`--enable=warning,performance,portability`) found nothing that touches memory. AddressSanitizer and LeakSanitizer are not available with the MinGW toolchain on Windows; UBSan runs locally in trap mode (`-fsanitize=undefined -fsanitize-undefined-trap-on-error -D_GLIBCXX_ASSERTIONS`, no runtime library needed). One item per pull request, each with a test:
+
+- **P0** PARAM.SFO reader reads past the file (`core/src/hle/savedata.cpp`, key without a NUL; 32-bit wrap of `values + offset` on the 3DS); the Builder had a second copy (`game_prep.cpp`). One checked reader in `core/src/sfo.cpp` ([#130](https://github.com/endercodezz/P3P3DS/issues/130)).
+- **P1** No sanitizer build: an ASan + LSan + UBSan job for the unit tests in the Linux CI (game-free tests only), and a `P3P_SANITIZE` CMake option for local Linux builds.
+- **P1** Builder: `PostMessageW` with a `new`-allocated payload leaks it when the post fails (window closed, or the 10,000-message queue full during a long compile log): `platform/pc/builder/builder_main.cpp` (`WM_BUILD_PROGRESS`, `WM_BUILD_LOG`). `WM_UPDATE_FOUND` already handles it.
+- **P1** 3DS renderer start: `linearAlloc`, `vramAlloc` and `C3D_TexInit` results unchecked in `GpuRenderer::GpuRenderer` (`platform/3ds/gpu_renderer.cpp`); a failure crashes later instead of being reported.
+- **P1** 3DS memory over a session: the report shows heap in use and linear free at one moment (`platform/3ds/main.cpp`, `report_text`); add the session's peak heap and lowest linear free, so that growth over long play (battles, area changes, loads) shows in `report.txt`. Then a long autotest in Azahar compared at its start and end.
+- **P2** `IsoFileSystem::load_directory` (`core/src/vfs.cpp`) sizes its buffer from the image and recurses into every directory record: a damaged image can ask for 4 GiB or loop through the same directories (depth limit 32, but no visited set).
+- **P2** `GpuRenderer::set_trace` file is closed only after its frame budget; a renderer destroyed earlier leaks it and loses the buffered trace.
+- **P2** Structure: `main()` of `platform/3ds/main.cpp` (about 300 lines), `core/src/hle/threadman.cpp` (1,262 lines); the "does `sdmc:/p3p3ds/<flag>.txt` exist" pattern is repeated about ten times in `platform/3ds`.
+- **P3** `AsyncRenderer` `Call` records delete their `std::function` by hand after the call (`core/src/ge/async_renderer.cpp`); `unique_ptr` makes it exception-safe. Unchecked `freopen` in the Builder console mode.
+- Not applicable yet: NDSP buffers (no 3DS audio output, [#14](https://github.com/endercodezz/P3P3DS/issues/14)).
+
 ## Later
 
 - **Saves**: the Builder imports PSP/PPSSPP saves ([#111](https://github.com/endercodezz/P3P3DS/issues/111)); still open is the way back, encrypted saves for a PSP ([#20](https://github.com/endercodezz/P3P3DS/issues/20)).
