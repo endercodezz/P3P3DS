@@ -83,7 +83,7 @@ in
     p3p-get-devkitpro
   ];
 
-  # Keep temporary files inside the workspace (CLAUDE.md section 2).
+  # Keep temporary files inside the workspace (AGENTS.md section 2).
   shellHook = ''
     mkdir -p .tmp
     export TMPDIR="$PWD/.tmp" TEMP="$PWD/.tmp" TMP="$PWD/.tmp"

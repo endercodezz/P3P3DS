@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Shorter README, rules and skills (#142, 2026-12-10)
+
+- `AGENTS.md` is the one rule file, same section numbers; `CLAUDE.md` imports it (`@AGENTS.md`). References to "CLAUDE.md section N" in workflows, scripts and `shell.nix` now name `AGENTS.md`.
+- README 6,818 -> about 2,500 words: status, known issues, use and build. The full references of `p3p-cpk`, `p3p-bindiff` and `p3p-texpack` moved to `tools/<tool>/README.md`, the 3DS debug switches to `docs/3DS_PLATFORM.md` section 10; credits unchanged.
+- Skills cut to what an agent acts on. Removed as stale: 256-512 KiB units (`psp-static-recomp`; the build uses 16 KiB), the `experiments/3ds_*` plan and Citra (`n3ds-platform`), `docs/reference_traces/` (`psp-emulator-debugging`), `vfs_mount_root` (`p3p-modding-vfs`), the list of implemented HLE modules (`psp-hle-runtime`; `CURRENT_STATE.md` has it). Fixed the split table in `p3p3ds-commit`.
+- [VERIFIED] `python tools/sync_agent_skills.py --check` OK; every path cited in the new text exists in the workspace (research clones and game files in the main checkout); `precommit_check.sh` OK. Documentation only: no build or replay needed.
+
 ## Builder: window messages no longer leak or get lost (#134, 2026-12-09)
 
 - [VERIFIED] The Windows Builder posted heap payloads from its worker threads with `PostMessageW(..., new T)` and ignored the result in six places (`builder_main.cpp`: build progress x3, log lines, build done, mod done); only the update check freed its payload on failure. `PostMessageW` refuses when the window is gone or its queue holds 10,000 messages (measured by `test_post_owned`); a long compiler log posts one message per line. A refused post leaked the payload, and a refused build-done or mod-done message left the window busy for good.

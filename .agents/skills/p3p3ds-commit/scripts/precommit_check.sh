@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pre-commit gate for P3P3DS (CLAUDE.md sections 15-17). Run from the
+# Pre-commit gate for P3P3DS (AGENTS.md sections 15-17). Run from the
 # repository root after `git add`. Prints HEAD (record it), staged files,
 # whitespace errors, forbidden staged paths and line-ending churn.
 set -uo pipefail

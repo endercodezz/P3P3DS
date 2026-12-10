@@ -275,3 +275,14 @@ Assessment:
 2. **Texture replacement is the real "better graphics" mod.** Replace textures by content hash with higher-resolution art (backgrounds, portraits, UI, fonts), loaded from the mod directory like other mod assets. Limits: 1024x1024 per texture, 6 MiB VRAM / FCRAM budget, ETC1/ETC1A4 compression for large art, non-paletted storage. Needs: a texture cache with hashing in the 3DS GE backend (needed anyway for palette conversion), a replacement lookup, and art at 2x scale of 400x240-relevant content. Engineering effort moderate; art effort large. `[INFERRED]`
 3. **Better use of the 3DS screens** (layout mods: 800x240 wide UI, moving UI elements to the bottom screen) is possible only where the game's 2D layers can be separated per draw; the through-mode census makes per-draw routing technically feasible but each screen needs mapping work. `[UNVERIFIED]`
 4. **Prerequisite for all of it:** the citro3d backend of the GE renderer interface (`core/include/p3p3ds/ge/renderer.hpp`) and devkitARM to measure real cost on hardware.
+
+## 10. Debug switches on the SD card
+
+Files in `sdmc:/p3p3ds/` read at start (an empty file switches the option on):
+
+- `dump_every.txt` with a number N: save the top screen every N vblanks to `sdmc:/p3p3ds/frames/` (compare with the PC runner's `--frames-dir`).
+- `no_vertex_cache.txt`: model vertex cache off, for speed comparisons (bottom-screen line `vtx: fill ... cache hit ...%`).
+- `no_gpu_thread.txt`: keep the GE renderer on the main core even when the start-up check finds the second core (`cores :` line).
+- `gpu_trace.txt`: write the first 1,200 presented frames and their screen-space draws (target, texture, blend, vertices) to `sdmc:/p3p3ds/gpu_trace.log`.
+- `report_live.txt`: rewrite `report.txt` every 5 s, for runs that crash before quitting.
+- `play_movies.txt`: do not skip the opening movie.
