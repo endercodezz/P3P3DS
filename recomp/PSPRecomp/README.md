@@ -2,7 +2,7 @@
 
 PSPRecomp is a static recompilation framework for PSP software. It reads an Allegrex/MIPS executable, analyzes guest code, emits C++ translation units, and runs them through a native host runtime instead of shipping a PSP interpreter or JIT.
 
-The repository is split between a reusable framework and game-specific profiles. The first working profile is GTA: Vice City Stories (`profiles/vcs`).
+The repository is split between a reusable framework and game-specific profiles. The first working profile is GTA: Vice City Stories (`profiles/vcs`). P3P3DS: the upstream GTA: Vice City Stories profile (`profiles/vcs`) is not part of this copy; P3P3DS does not build it (#151).
 
 ## Repository layout
 
@@ -13,7 +13,6 @@ tools/               Generic analyzer, recompiler and reverse-engineering helper
 tests/               Framework regression tests
 configs/             Generic examples and PSP NID data
 profiles/            Game-specific hosts, generated code, configuration and tests
-  vcs/               GTA: Vice City Stories profile
 ```
 
 Game-specific addresses, HLE behavior, native fast paths, renderer integration and generated AOT code belong under a profile. The framework should remain usable without any profile selected.
@@ -22,7 +21,6 @@ Game-specific addresses, HLE behavior, native fast paths, renderer integration a
 
 - CMake 3.20 or newer
 - A C++20 compiler
-- Visual Studio 2022 for the current Windows/DX12 VCS build
 
 ## Build the framework only
 
@@ -39,11 +37,9 @@ This builds `psprecomp_core`, `psp_analyze`, `psp_recomp`, `dump_function` and t
 Profiles are selected with `PSPRECOMP_PROFILE`:
 
 ```bash
-cmake -S . -B out/vcs -DPSPRECOMP_PROFILE=vcs
-cmake --build out/vcs --config Release
+cmake -S . -B out/<profile> -DPSPRECOMP_PROFILE=<profile>
+cmake --build out/<profile> --config Release
 ```
-
-Windows users working on the VCS profile can use the maintained scripts in `profiles/vcs/scripts`.
 
 ## Create another profile
 
@@ -59,7 +55,7 @@ See [`docs/SOURCE_PROVENANCE.md`](docs/SOURCE_PROVENANCE.md) for the project rul
 
 ## Third-party code
 
-The framework is MIT licensed. Individual profiles may include separately licensed dependencies or assets; their notices stay beside those files. The VCS profile lists its bundled dependencies in `profiles/vcs/THIRD_PARTY.md`.
+The framework is MIT licensed. Individual profiles may include separately licensed dependencies or assets; their notices stay beside those files.
 
 ## License
 
