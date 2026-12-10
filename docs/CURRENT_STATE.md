@@ -2,6 +2,11 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## GE display lists on core 2 by default (#160, 2026-12-10)
+
+- `ge_async` now defaults to on. To turn it off: `config.ini` `ge_async = 0`, the Settings toggle, or an empty `no_ge_async.txt` (the old `ge_async.txt` is no longer needed).
+- [VERIFIED] Azahar first battle, last 10 s: **77 %** speed with lists on core 2 and #158; **68 %** with only the renderer on core 2 (#150 A/B, same autotest).
+
 ## New 3DS bottom screen: settings, debug, credits; one config file (#156, 2026-12-10)
 
 - Options moved from empty flag files to `sdmc:/p3p3ds/config.ini` (`key = value`; `core/include/p3p3ds/settings.hpp`). A key missing from it falls back to its old flag file (`play_movies.txt`, `no_gpu_thread.txt` inverted, `dump_every.txt` with its number, ...), so older setups and the Azahar autotest keep working. Saving keeps comments, unknown keys and their order. Keys: `docs/3DS_PLATFORM.md` section 10.

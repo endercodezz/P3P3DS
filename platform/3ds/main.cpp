@@ -323,7 +323,7 @@ struct RunnerSetting {
 constexpr RunnerSetting kSettings[] = {
     {{"play_movies", "0", "play_movies.txt"}, "Play the opening movie", false, false},
     {{"report_live", "0", "report_live.txt"}, "Save the report every 5 s", false, false},
-    {{"ge_async", "0", "ge_async.txt"}, "GE display lists on core 2", true, true},
+    {{"ge_async", "1", "no_ge_async.txt", true}, "GE display lists on core 2", true, true},
     {{"gpu_thread", "1", "no_gpu_thread.txt", true}, "GPU renderer on core 2", true, true},
     {{"vertex_cache", "1", "no_vertex_cache.txt", true}, "Vertex cache", true, true},
     {{"cpu_vertices", "0", "cpu_vertices.txt"}, "CPU vertex transform", true, true},
@@ -1027,9 +1027,9 @@ int main() {
             auto async = std::make_unique<p3p3ds::ge::AsyncRenderer>(std::move(gpu), 1536u << 10, std::move(hooks));
             if (async->threaded()) {
                 g_async = async.get();
-                // ge_async: display lists run on core 2 as well (#150).
-                // Off by default: in Azahar's first battle it is as fast as the default
-                // (19.9 vs 19.8 fps), core 2 becoming the bottleneck (busy 74 %).
+                // ge_async (default on, #160): display lists run on core 2 as well
+                // (#150). Azahar first battle: 77 % speed with #158 against 68 %
+                // with only the renderer there.
                 if (setting_on("ge_async")) kernel.ge().run_lists_on(g_async);
             }
             kernel.ge().set_renderer(std::move(async));
