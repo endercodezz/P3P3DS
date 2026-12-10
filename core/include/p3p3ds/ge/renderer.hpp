@@ -30,6 +30,15 @@ struct GeRegisters {
     // vertex/index address, PRIM and list control): a renderer may reuse what
     // it derived for the previous draw while this is unchanged.
     std::uint64_t state_version{};
+    // Registers and matrices written since a GE worker (AsyncRenderer) last
+    // received them: one bit per register in reg_dirty; matrix_dirty bit i
+    // (0-7) for bone matrix i, then the k*Dirty bits. The command processor
+    // marks every write (mark_reg, matrix_dirty); only AsyncRenderer clears
+    // them, when it sends them, so they are mutable: it gets const registers.
+    static constexpr std::uint32_t kWorldDirty = 1u << 8, kViewDirty = 1u << 9, kProjDirty = 1u << 10, kTgenDirty = 1u << 11;
+    mutable std::array<std::uint32_t, 8> reg_dirty{};
+    mutable std::uint32_t matrix_dirty{};
+    void mark_reg(std::uint32_t index) noexcept { reg_dirty[(index >> 5) & 7u] |= 1u << (index & 31u); }
 };
 
 enum class Prim : std::uint32_t { Points = 0, Lines = 1, LineStrip = 2, Triangles = 3, TriangleStrip = 4, TriangleFan = 5, Sprites = 6 };

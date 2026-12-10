@@ -40,6 +40,25 @@ struct CallPayload {
     std::function<void(GeRenderer &)> *fn;
 };
 
+// StateDelta: what changed since the previous State/StateDelta record, then
+// (index, value) word pairs and the changed matrices, in matrix_dirty bit order.
+struct DeltaHeader {
+    std::uint32_t registers;    // (index, value) pairs that follow
+    std::uint32_t matrices;     // GeRegisters::matrix_dirty bits of the matrices that follow
+    std::uint64_t state_version;
+};
+
+// Changed matrix bit -> its floats (bone 0-7, world, view, proj, tgen).
+template <class Regs, class F>
+void for_each_dirty_matrix(Regs &r, std::uint32_t mask, F &&f) {
+    for (std::uint32_t i = 0; i < 8u; ++i)
+        if (mask & (1u << i)) f(&r.bone[i * 12u], 12u);
+    if (mask & GeRegisters::kWorldDirty) f(r.world.data(), 12u);
+    if (mask & GeRegisters::kViewDirty) f(r.view.data(), 12u);
+    if (mask & GeRegisters::kProjDirty) f(r.proj.data(), 16u);
+    if (mask & GeRegisters::kTgenDirty) f(r.tgen.data(), 12u);
+}
+
 constexpr std::uint32_t round8(std::size_t n) { return static_cast<std::uint32_t>((n + 7u) & ~std::size_t{7}); }
 constexpr std::size_t kMinQueue = 64u << 10;
 
@@ -101,6 +120,22 @@ void AsyncRenderer::worker_loop() {
             worker_regs_.tgen = s.tgen;
             worker_regs_.proj = s.proj;
             worker_regs_.state_version = s.state_version;
+            break;
+        }
+        case Type::StateDelta: {
+            DeltaHeader d;
+            std::memcpy(&d, payload, sizeof d);
+            const std::uint8_t *p = payload + sizeof d;
+            for (std::uint32_t i = 0; i < d.registers; ++i, p += 8) {
+                std::uint32_t pair[2];
+                std::memcpy(pair, p, sizeof pair);
+                worker_regs_.reg[pair[0] & 0xFFu] = pair[1];
+            }
+            for_each_dirty_matrix(worker_regs_, d.matrices, [&p](float *m, std::uint32_t n) {
+                std::memcpy(m, p, n * sizeof(float));
+                p += n * sizeof(float);
+            });
+            worker_regs_.state_version = d.state_version;
             break;
         }
         case Type::Clut: {
@@ -195,15 +230,46 @@ void AsyncRenderer::push(Type type, const void *payload, std::uint32_t payload_b
 // hash changed.
 void AsyncRenderer::push_state(const GeRegisters &regs) {
     if (state_sent_ && regs.state_version == sent_version_) return;
-    StatePayload s;
-    s.reg = regs.reg;
-    s.bone = regs.bone;
-    s.world = regs.world;
-    s.view = regs.view;
-    s.tgen = regs.tgen;
-    s.proj = regs.proj;
-    s.state_version = regs.state_version;
-    push(Type::State, &s, sizeof s);
+    if (!state_sent_) { // the first time: everything
+        StatePayload s;
+        s.reg = regs.reg;
+        s.bone = regs.bone;
+        s.world = regs.world;
+        s.view = regs.view;
+        s.tgen = regs.tgen;
+        s.proj = regs.proj;
+        s.state_version = regs.state_version;
+        push(Type::State, &s, sizeof s);
+    } else {
+        // Then only what was written since (a battle draw changes a few
+        // registers and matrices of the 1.6 KiB): written straight into the queue.
+        DeltaHeader d{0u, regs.matrix_dirty, regs.state_version};
+        for (const auto word : regs.reg_dirty) d.registers += static_cast<std::uint32_t>(__builtin_popcount(word));
+        std::uint32_t floats = 0;
+        for_each_dirty_matrix(regs, d.matrices, [&floats](const float *, std::uint32_t n) { floats += n; });
+        const std::uint32_t bytes = round8(sizeof(Header) + sizeof d + d.registers * 8u + floats * sizeof(float));
+        std::uint8_t *at = reserve(bytes);
+        const Header header{Type::StateDelta, bytes};
+        std::memcpy(at, &header, sizeof header);
+        std::uint8_t *p = at + sizeof header;
+        std::memcpy(p, &d, sizeof d);
+        p += sizeof d;
+        for (std::uint32_t w = 0; w < 8u; ++w)
+            for (std::uint32_t bits = regs.reg_dirty[w]; bits != 0u; bits &= bits - 1u) {
+                const std::uint32_t index = w * 32u + static_cast<std::uint32_t>(__builtin_ctz(bits));
+                const std::uint32_t pair[2] = {index, regs.reg[index]};
+                std::memcpy(p, pair, sizeof pair);
+                p += sizeof pair;
+            }
+        for_each_dirty_matrix(regs, d.matrices, [&p](const float *m, std::uint32_t n) {
+            std::memcpy(p, m, n * sizeof(float));
+            p += n * sizeof(float);
+        });
+        publish();
+        ++stats_.records;
+    }
+    regs.reg_dirty = {};
+    regs.matrix_dirty = 0u;
     state_sent_ = true;
     sent_version_ = regs.state_version;
     ++stats_.states;

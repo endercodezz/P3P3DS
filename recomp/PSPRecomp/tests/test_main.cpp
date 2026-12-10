@@ -9,6 +9,7 @@
 #include "psprecomp/sha256.hpp"
 
 #include <array>
+#include <tuple>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
@@ -129,6 +130,48 @@ static void test_chained_import() {
             "Import ran in place although a dispatch observer was installed");
     psprecomp::set_runtime_post_dispatch_hook(nullptr);
     psprecomp::set_runtime_thread_identity(-1, "none");
+}
+
+// P3P3DS: HLE profile sampling (Runtime::invoke_import_cached). A cheap import
+// is timed on every call for 64 calls, then once every 32 calls, counted 32
+// times; calls are always counted exactly; an expensive call brings back
+// timing on every call; an expensive import is never sampled.
+static std::uint64_t sampling_clock_now = 0u, sampling_clock_reads = 0u, sampling_cost = 0u;
+static std::uint64_t sampling_clock() noexcept { ++sampling_clock_reads; return sampling_clock_now; }
+
+static void test_hle_profile_sampling() {
+    psprecomp::Runtime runtime;
+    runtime.register_hle("sceTest", 0x1u, [](psprecomp::Runtime &, psprecomp::AllegrexContext &) { sampling_clock_now += sampling_cost; });
+    runtime.register_hle("sceTest", 0x2u, [](psprecomp::Runtime &, psprecomp::AllegrexContext &) { sampling_clock_now += 50000u; });
+    auto &profile = psprecomp::runtime_profile();
+    const auto saved = std::make_tuple(profile.enabled, profile.clock, profile.ns_per_unit, profile.hle_ns, profile.hle_calls);
+    profile.enabled = true;
+    profile.clock = &sampling_clock;
+    profile.ns_per_unit = 1.0; // clock units are nanoseconds: the cheap limit is 2000
+    profile.hle_ns = profile.hle_calls = 0u;
+    psprecomp::AllegrexContext ctx{};
+    auto cheap = [&](std::uint32_t calls) { for (std::uint32_t i = 0; i < calls; ++i) runtime.invoke_import_cached(0u, "sceTest", 0x1u, ctx); };
+
+    sampling_cost = 100u;
+    cheap(64u);
+    require(sampling_clock_reads == 128u && profile.hle_ns == 6400u && profile.hle_calls == 64u,
+            "A new import was not timed on each of its first 64 calls");
+    sampling_clock_reads = 0u;
+    cheap(320u);
+    require(profile.hle_calls == 384u && sampling_clock_reads == 20u && profile.hle_ns == 6400u + 10u * 3200u,
+            "A cheap import was not timed once per 32 calls and counted 32 times");
+
+    sampling_cost = 40000u; // more than 16 x 2 us on a timed call: time every call again
+    cheap(32u);
+    sampling_clock_reads = 0u;
+    cheap(5u);
+    require(sampling_clock_reads == 10u && profile.hle_calls == 421u, "An expensive call did not end the sampling");
+
+    sampling_clock_reads = 0u;
+    for (int i = 0; i < 200; ++i) runtime.invoke_import_cached(1u, "sceTest", 0x2u, ctx);
+    require(sampling_clock_reads == 400u, "An expensive import was sampled");
+
+    std::tie(profile.enabled, profile.clock, profile.ns_per_unit, profile.hle_ns, profile.hle_calls) = saved;
 }
 
 static void test_chained_call_context_guard() {
@@ -1070,6 +1113,7 @@ int main() {
         test_import_return_context_guard();
         test_chained_call_context_guard();
         test_chained_import();
+        test_hle_profile_sampling();
         test_nested_direct_chain_context_guard();
 
         psprecomp::GuestMemory mem;

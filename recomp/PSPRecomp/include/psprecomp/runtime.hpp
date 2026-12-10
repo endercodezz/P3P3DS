@@ -400,6 +400,10 @@ private:
                        TransparentStringHash, std::equal_to<>> hle_;
     std::unordered_map<std::uint32_t, NativeFastPath> native_fast_paths_;
     std::vector<const HleFunction *> import_bindings_;
+    // P3P3DS: per import slot, how often the profile clock times a call (see
+    // invoke_import_cached): every call until the import is known to be cheap.
+    struct ImportSampling { std::uint32_t calls{}, measured{}, shift{}; std::uint64_t sum{}; };
+    std::vector<ImportSampling> import_sampling_;
     std::filesystem::path game_root_;
     bool stopped_{};
     std::string stop_reason_;
