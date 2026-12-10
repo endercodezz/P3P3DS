@@ -131,7 +131,7 @@ core/            target-agnostic runtime: HLE kernel, VFS, interpreter, GE execu
 platform/pc/     PC development runner and the P3P3DS Builder
 platform/3ds/    New 3DS runner (.3dsx)
 profiles/p3p/    P3P profile: AOT layout, patches, addresses, input scripts
-recomp/PSPRecomp static recompilation framework (vendored)
+recomp/PSPRecomp static recompilation framework (P3P3DS fork of PSPRecomp by Jessica Natalia)
 tests/           CTest suites
 tools/           build and analysis scripts, p3p-cpk, p3p-bindiff, p3p-texpack
 experiments/     standalone analyses and checks
@@ -224,7 +224,7 @@ Reaches the title screen in about 45 s and prints the stop reason. Two runs with
 
 ## License
 
-The P3P3DS code and documentation are under the [MIT License](LICENSE). Third-party code here keeps its own license: `recomp/PSPRecomp` (MIT; without upstream's unused GTA: Vice City Stories profile) and `p3p/p3p-patches` (community CWCheat list). Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
+The P3P3DS code and documentation are under the [MIT License](LICENSE). `recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia and keeps its MIT license and original copyright notice ([`recomp/PSPRecomp/LICENSE`](recomp/PSPRecomp/LICENSE)); upstream's unused GTA: Vice City Stories profile is not included. Third-party code here keeps its own license: `p3p/p3p-patches` (community CWCheat list). Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
 
 ## Legal notice
 
@@ -239,7 +239,7 @@ P3P3DS stands on many open projects. Full inventory with licences and how each i
 
 **Static recompilation**
 
-- [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia — C++20 static recompilation framework (vendored in `recomp/PSPRecomp`, with small P3P3DS patches).
+- [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia — C++20 static recompilation framework. P3P3DS is built on it: `recomp/PSPRecomp` is our fork, developed further here, with the original license and copyright kept.
 - [Yakumo](https://github.com/TeamGDB/Yakumo) by TeamGDB — Static recompilation port of *Monster Hunter Portable 3rd HD Ver.*
 - [PSP-recompilation-project](https://github.com/sal063/PSP-recompilation-project) by sal063, [psprecomp](https://github.com/sp00nznet/psprecomp) by sp00nznet, [psprecomp](https://github.com/wizardengineer/psprecomp) by wizardengineer — other PSP static recompilers, design comparison.
 

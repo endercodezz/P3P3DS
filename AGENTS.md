@@ -33,7 +33,8 @@ Evidence weight, strongest first: the real executable and live runs; hardware te
 
 ## 5. Third-party code
 
-- Tracked third-party code: `recomp/PSPRecomp`, `p3p/p3p-patches`. Never reformat or refactor them; make the minimal patch and comment it `P3P3DS: <reason>`.
+- `recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia (MIT), developed as P3P3DS code since 2026-12-10 (maintainer decision, #153): change and refactor it like the rest of the project. Always keep its `LICENSE` with the original copyright notice and the credit to its author (README, `recomp/PSPRecomp/README.md`, `docs/REPOSITORIES.md`). Existing `P3P3DS:` comments mark where it left upstream; keep them.
+- Tracked third-party code: `p3p/p3p-patches`. Never reformat or refactor it; make the minimal patch and comment it `P3P3DS: <reason>`.
 - Research sources (`references/`, `psp/`, `3ds/`, the other recompilers in `recomp/`, the asset tools) are untracked clones from `python tools/fetch_references.py`: read, never edit. Everything else, `tools/*.py` included, is P3P3DS code.
 
 ## 6. Development workflow
