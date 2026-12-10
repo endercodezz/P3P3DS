@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
 
 namespace p3p3ds::n3ds {
 namespace {
@@ -145,12 +146,25 @@ C3D_Mtx screen_projection() {
 
 } // namespace
 
+// A start that fails (no linear memory or VRAM left) throws with what was
+// missing: main() reports it in report.txt under stage "init gpu" instead of
+// crashing later on a null buffer. What was made so far is released first.
+[[noreturn]] void GpuRenderer::fail(const char *what) {
+    char text[160];
+    std::snprintf(text, sizeof text, "GPU renderer: %s (linear free %lu KiB, VRAM free %lu KiB)", what,
+                  static_cast<unsigned long>(linearSpaceFree() / 1024u), static_cast<unsigned long>(vramSpaceFree() / 1024u));
+    release();
+    throw std::runtime_error(text);
+}
+
 GpuRenderer::GpuRenderer() {
-    C3D_Init(kCommandBufferBytes);
+    if (!C3D_Init(kCommandBufferBytes)) throw std::runtime_error("GPU renderer: C3D_Init failed (command buffer)");
     top_ = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, -1);
+    if (top_ == nullptr) fail("no top screen render target");
     C3D_RenderTargetSetOutput(top_, GFX_TOP, GFX_LEFT, kTransferFlags);
 
     dvlb_ = DVLB_ParseFile(reinterpret_cast<u32 *>(const_cast<u8 *>(ge_shbin)), ge_shbin_size);
+    if (dvlb_ == nullptr) fail("vertex shader not parsed");
     shaderProgramInit(&program_);
     shaderProgramSetVsh(&program_, &dvlb_->DVLE[0]);
     C3D_BindProgram(&program_);
@@ -201,6 +215,7 @@ GpuRenderer::GpuRenderer() {
     }
 
     arena_ = static_cast<std::uint8_t *>(linearAlloc(kVertexBytes + kIndexBytes));
+    if (arena_ == nullptr) fail("no linear memory for the vertex arena");
     {
         const u64 t0 = svcGetSystemTick();
         u64 t = t0;
@@ -212,7 +227,8 @@ GpuRenderer::GpuRenderer() {
 
     for (int i = 1; i < 6; ++i) C3D_TexEnvInit(C3D_GetTexEnv(i));
     shared_depth_ = vramAlloc(C3D_CalcDepthBufSize(kTargetSize, kTargetSize, GPU_RB_DEPTH24_STENCIL8));
-    C3D_TexInit(&fallback_, kTargetSize, kTargetSize, GPU_RGBA8);
+    if (shared_depth_ == nullptr) fail("no VRAM for the depth buffer");
+    if (!C3D_TexInit(&fallback_, kTargetSize, kTargetSize, GPU_RGBA8)) fail("no linear memory for the framebuffer texture");
     targets_.reserve(kMaxTargets);
 }
 
@@ -221,12 +237,25 @@ GpuRenderer::~GpuRenderer() {
     for (auto &[key, t] : textures_) C3D_TexDelete(&t.tex);
     for (auto &t : deferred_free_) C3D_TexDelete(&t);
     for (auto &t : targets_) { C3D_RenderTargetDelete(t.rt); C3D_TexDelete(&t.tex); }
-    C3D_TexDelete(&fallback_);
-    if (shared_depth_) vramFree(shared_depth_);
-    linearFree(arena_);
-    C3D_RenderTargetDelete(top_);
-    shaderProgramFree(&program_);
-    DVLB_Free(dvlb_);
+    if (trace_) std::fclose(trace_);
+    release();
+}
+
+// Everything the constructor made, in reverse order; each part only if it was made.
+void GpuRenderer::release() {
+    if (fallback_.data != nullptr) C3D_TexDelete(&fallback_);
+    if (shared_depth_ != nullptr) vramFree(shared_depth_);
+    if (arena_ != nullptr) linearFree(arena_);
+    if (top_ != nullptr) C3D_RenderTargetDelete(top_);
+    if (dvlb_ != nullptr) {
+        shaderProgramFree(&program_);
+        DVLB_Free(dvlb_);
+    }
+    fallback_ = {};
+    shared_depth_ = nullptr;
+    arena_ = nullptr;
+    top_ = nullptr;
+    dvlb_ = nullptr;
     C3D_Fini();
 }
 

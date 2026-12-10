@@ -2,6 +2,14 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## 3DS renderer: a failed start is reported (#136, 2026-12-10)
+
+- [VERIFIED, source] `GpuRenderer::GpuRenderer` ignored the results of `C3D_Init`, `C3D_RenderTargetCreate`, `DVLB_ParseFile`, `linearAlloc` (vertex/index arena, 1.25 MiB), `vramAlloc` (depth buffer) and `C3D_TexInit` (framebuffer texture). [INFERRED] Out of linear memory or VRAM, the app went on with null buffers and crashed at the first draw.
+- Each step is checked now. On failure `GpuRenderer::fail` releases what was made (`release()`, also used by the destructor; every part only if it exists) and throws `GPU renderer: <what> (linear free N KiB, VRAM free N KiB)`; `main()` already reports exceptions under stage `init gpu`. The destructor also closes an unfinished GPU trace file.
+- [VERIFIED] Azahar (portable copy in `.tmp/repro/azahar`, own SD), autotest without input to vblank 1500: the build runs as before (10,038 draws, `stage: run`, `failed alloc: 0`). A temporary build asking 64 MiB for the arena (linear heap 12 MiB) stops with `Exception: GPU renderer: no linear memory for the vertex arena (linear free 9945 KiB, VRAM free 5769 KiB)`, `stage: init gpu`. The committed source rebuilds to the same `.3dsx`, byte for byte, as the one run.
+- [UNVERIFIED] On hardware.
+- Seen in the same report: `app mem free: 4165632 KiB / 98304 KiB` wraps below zero (in use 126,976 KiB is larger than the region size): explained and replaced by `app mem : N KiB used / N KiB` in #138 (below).
+
 ## Shorter README, rules and skills (#142, 2026-12-10)
 
 - `AGENTS.md` is the one rule file, same section numbers; `CLAUDE.md` imports it (`@AGENTS.md`). References to "CLAUDE.md section N" in workflows, scripts and `shell.nix` now name `AGENTS.md`.

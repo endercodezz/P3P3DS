@@ -155,6 +155,8 @@ private:
     void close_run();
     void flush_batch();
     void evict_textures(std::uint32_t needed);
+    [[noreturn]] void fail(const char *what);
+    void release();
 
     ge::DrawStats draw_stats_;
     GpuStats gpu_stats_;
