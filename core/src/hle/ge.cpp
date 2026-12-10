@@ -219,6 +219,7 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
     const auto op=word>>24, arg=word&0xFFFFFF;
     auto &mem=rt.memory();
     regs_.reg[op]=arg;
+    regs_.mark_reg(op);
     switch(op) { // list control, VADDR, IADDR, PRIM, BASE, OFFSET, ORIGIN leave the render state
     case 0x00: case 0x01: case 0x02: case 0x04: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C:
     case 0x0E: case 0x0F: case 0x10: case 0x13: case 0x14: break;
@@ -264,15 +265,15 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
     case 0x13: state_.offset=arg<<8; break;
     case 0x14: state_.offset=l.pc; break; // ORIGIN
     case 0x2A: regs_.reg[0x2A]=arg; state_.matrix_index[0]=arg&0x7F; break;
-    case 0x2B: { auto &i=state_.matrix_index[0]; if(i<regs_.bone.size()) regs_.bone[i]=ge::ge_float(arg); ++i; break; }
+    case 0x2B: { auto &i=state_.matrix_index[0]; if(i<regs_.bone.size()) { regs_.bone[i]=ge::ge_float(arg); regs_.matrix_dirty|=1u<<(i/12u); } ++i; break; }
     case 0x3A: state_.matrix_index[1]=arg&0xF; break;
-    case 0x3B: { auto &i=state_.matrix_index[1]; if(i<12) regs_.world[i]=ge::ge_float(arg); ++i; break; }
+    case 0x3B: { auto &i=state_.matrix_index[1]; if(i<12) { regs_.world[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kWorldDirty; } ++i; break; }
     case 0x3C: state_.matrix_index[2]=arg&0xF; break;
-    case 0x3D: { auto &i=state_.matrix_index[2]; if(i<12) regs_.view[i]=ge::ge_float(arg); ++i; break; }
+    case 0x3D: { auto &i=state_.matrix_index[2]; if(i<12) { regs_.view[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kViewDirty; } ++i; break; }
     case 0x3E: state_.matrix_index[3]=arg&0xF; break;
-    case 0x3F: { auto &i=state_.matrix_index[3]; if(i<16) regs_.proj[i]=ge::ge_float(arg); ++i; break; }
+    case 0x3F: { auto &i=state_.matrix_index[3]; if(i<16) { regs_.proj[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kProjDirty; } ++i; break; }
     case 0x40: state_.matrix_index[4]=arg&0xF; break;
-    case 0x41: { auto &i=state_.matrix_index[4]; if(i<12) regs_.tgen[i]=ge::ge_float(arg); ++i; break; }
+    case 0x41: { auto &i=state_.matrix_index[4]; if(i<12) { regs_.tgen[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kTgenDirty; } ++i; break; }
     case 0xC4: { // LOADCLUT: arg blocks of 32 bytes from CLUTADDR (+ upper bits)
         const auto address=(regs_.reg[0xB0]&0xFFFFF0u)|((regs_.reg[0xB1]&0x0F0000u)<<8);
         const auto bytes=std::min<std::uint32_t>((arg&0x3F)*32u,1024u);
@@ -302,6 +303,12 @@ void GeManager::pump(psprecomp::Runtime &rt) {
     struct SyncOnExit { ge::GeRenderer *r; ~SyncOnExit(){ r->sync(); } } sync_on_exit{renderer_.get()};
     std::uint64_t budget=4u<<20;
     auto &mem=rt.memory();
+    // Command fetch: a word-aligned PC in main RAM (where the game builds its
+    // lists) is read directly with one bounds compare; any other PC goes
+    // through contains(), as before. About 5,300 commands per battle list.
+    const auto view=mem.aot_fast_view();
+    const std::uint32_t ram_last_word=mem.size()-4u; // offset of the last whole word of RAM
+    auto &profile=host_profile();
     while(!queue_.empty() && !rt.stopped()) {
         const int id=queue_.front();
         auto &l=lists_.at(id);
@@ -312,10 +319,12 @@ void GeManager::pump(psprecomp::Runtime &rt) {
             if(l.pc==l.stall_address && l.stall_address) { l.status=GeStatus::Stalled; return; }
             l.status=GeStatus::Running;
             if(!budget--) {rt.stop("GE command budget exceeded");return;}
-            if((l.pc&3) || !mem.contains(l.pc,4)) {rt.stop("GE invalid command fetch at "+psprecomp::hex32(l.pc));return;}
-            const auto word=mem.aot_load32(l.pc), op=word>>24;
+            const std::uint32_t ram_offset=l.pc-psprecomp::GuestMemory::kPhysicalBase;
+            const bool in_ram=(l.pc&3)==0u && ram_offset<=ram_last_word;
+            if(!in_ram && ((l.pc&3) || !mem.contains(l.pc,4))) {rt.stop("GE invalid command fetch at "+psprecomp::hex32(l.pc));return;}
+            const auto word=in_ram?view.aot_load32(l.pc):mem.aot_load32(l.pc), op=word>>24;
             ++l.commands;
-            ++host_profile().ge_commands;
+            ++profile.ge_commands;
             if(op==0x0C) { // END (after FINISH: completion; after SIGNAL: continue)
                 l.pc+=4;
                 if(l.previous==0x0E) { l.previous=op; continue; }

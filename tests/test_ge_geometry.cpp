@@ -244,22 +244,52 @@ void async_renderer_checks(psprecomp::GuestMemory &m) {
         std::uint32_t state = 0x9E3779B9u;
         auto next = [&state] { state = state * 1664525u + 1013904223u; return state >> 8; };
         GeRegisters r;
+        // The queue's contract: a renderer sees the registers as of the first
+        // draw or transfer after a state change (new state_version); writes that
+        // leave state_version (VADDR, BASE, ...) reach it with the next change.
+        GeRegisters shown;
+        bool any_shown = false;
+        auto seen = [&]() -> const GeRegisters & {
+            if (via_post) return r;
+            if (!any_shown || shown.state_version != r.state_version) shown = r;
+            any_shown = true;
+            return shown;
+        };
         for (int i = 0; i < 6000; ++i) {
             const auto what = next() % 16u;
             if (what < 5u) { // a state change: registers, matrices, sometimes the CLUT (as GeManager does)
-                r.reg[next() % 256u] = next();
+                const auto index = next() % 256u;
+                r.reg[index] = next();
+                r.mark_reg(index);
                 r.world[next() % 12u] = static_cast<float>(next());
-                r.bone[next() % 96u] = static_cast<float>(next());
+                r.matrix_dirty |= GeRegisters::kWorldDirty;
+                const auto bone = next() % 96u;
+                r.bone[bone] = static_cast<float>(next());
+                r.matrix_dirty |= 1u << (bone / 12u);
+                if (next() % 4u == 0u) {
+                    const auto m = next() % 3u;
+                    auto &target = m == 0u ? r.view : m == 1u ? r.tgen : r.world;
+                    target[next() % 12u] = static_cast<float>(next());
+                    r.matrix_dirty |= m == 0u ? GeRegisters::kViewDirty : m == 1u ? GeRegisters::kTgenDirty : GeRegisters::kWorldDirty;
+                    r.proj[next() % 16u] = static_cast<float>(next());
+                    r.matrix_dirty |= GeRegisters::kProjDirty;
+                }
                 if (what == 0u) {
                     for (auto &w : r.clut) w = next();
                     r.clut_words = next() % 256u;
                     r.clut_hash = (static_cast<std::uint64_t>(next()) << 32) | next();
                 }
                 ++r.state_version;
+            } else if (what == 5u) {
+                // VADDR/IADDR/BASE-like write: no new state_version, so the
+                // worker gets it with the next state change (as a full copy would).
+                const auto index = next() % 256u;
+                r.reg[index] = next();
+                r.mark_reg(index);
             } else if (what < 13u) {
-                target.draw(m, r, static_cast<Prim>(next() % 7u), next() % 64u, 0x08800000u + next(), 0x08900000u + next());
+                target.draw(m, seen(), static_cast<Prim>(next() % 7u), next() % 64u, 0x08800000u + next(), 0x08900000u + next());
             } else if (what == 13u) {
-                target.transfer(m, r);
+                target.transfer(m, seen());
             } else if (what == 14u) {
                 target.sync();
             } else if (via_post) {

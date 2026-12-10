@@ -71,7 +71,7 @@ public:
     [[nodiscard]] std::uint64_t records() const noexcept { return stats_.records; }
 
 private:
-    enum class Type : std::uint32_t { Wrap = 1, State, Clut, Draw, Transfer, Sync, Call, Stop };
+    enum class Type : std::uint32_t { Wrap = 1, State, Clut, Draw, Transfer, Sync, Call, Stop, StateDelta };
     struct Header {
         Type type;
         std::uint32_t bytes; // whole record, multiple of 8

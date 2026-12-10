@@ -124,18 +124,31 @@ std::uint64_t profile_clock(const RuntimeProfile &p) noexcept {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
 }
+// P3P3DS: `shift` > 0 times only this call of every 2^shift (the caller picks
+// which) and counts it 2^shift times; `measure` false only counts the call.
+// `measured` receives the unscaled duration of a timed call.
 struct HleTimer {
     std::uint64_t start{};
     std::string_view library;
     std::uint32_t nid;
     bool on;
-    HleTimer(std::string_view lib, std::uint32_t id) : library(lib), nid(id), on(runtime_profile().enabled) {
-        if (on) start = profile_clock(runtime_profile());
+    bool measure;
+    std::uint32_t shift;
+    std::uint64_t *measured;
+    HleTimer(std::string_view lib, std::uint32_t id, bool timed = true, std::uint32_t scale_shift = 0u,
+             std::uint64_t *duration = nullptr)
+        : library(lib), nid(id), on(runtime_profile().enabled), measure(timed), shift(scale_shift), measured(duration) {
+        if (on && measure) start = profile_clock(runtime_profile());
     }
     ~HleTimer() {
         if (!on) return;
         auto &p = runtime_profile();
-        const std::uint64_t ns = profile_clock(p) - start; // clock units
+        std::uint64_t ns = 0u;
+        if (measure) {
+            ns = profile_clock(p) - start; // clock units
+            if (measured != nullptr) *measured = ns;
+            ns <<= shift;
+        }
         p.hle_ns += ns;
         ++p.hle_calls;
         if (!p.per_import) return;
@@ -1307,12 +1320,49 @@ void Runtime::invoke_import_cached(std::uint32_t slot, std::string_view library,
         import_bindings_[slot] = bound;
     }
 
-    const HleTimer hle_timer(library, nid); // P3P3DS profiling
-    const std::uint64_t outer_entry = g_runtime_import_entry_generation; // P3P3DS: nested imports
-    g_runtime_import_entry_generation = g_runtime_thread_switch_generation_fast;
-    (*bound)(*this, ctx);
-    if (!stopped_ && g_post_import_hook != nullptr) g_post_import_hook(*this, ctx);
-    g_runtime_import_entry_generation = outer_entry;
+    // P3P3DS profiling. Reading the clock costs two SVCs per call on the New 3DS,
+    // more than a cheap import itself (sceKernelCpuSuspendIntr/ResumeIntr: about
+    // 360 pairs per battle frame). An import whose first 64 timed calls average
+    // under 2 us is then timed once every 32 calls and counted 32 times; a timed
+    // call 16 times over that limit times it on every call again. Imports that
+    // contain the GE, file reads or waits stay timed on every call, so the parts
+    // the 3DS report subtracts from the HLE time are never larger than it.
+    auto &profile = runtime_profile();
+    bool timed = true;
+    std::uint32_t shift = 0u;
+    std::uint64_t duration = 0u;
+    ImportSampling *sampling = nullptr;
+    if (profile.enabled) {
+        if (slot >= import_sampling_.size()) import_sampling_.resize(static_cast<std::size_t>(slot) + 1u);
+        sampling = &import_sampling_[slot];
+        shift = sampling->shift;
+        timed = (sampling->calls++ & ((1u << shift) - 1u)) == 0u;
+    }
+    {
+        const HleTimer hle_timer(library, nid, timed, shift, &duration);
+        const std::uint64_t outer_entry = g_runtime_import_entry_generation; // P3P3DS: nested imports
+        g_runtime_import_entry_generation = g_runtime_thread_switch_generation_fast;
+        (*bound)(*this, ctx);
+        if (!stopped_ && g_post_import_hook != nullptr) g_post_import_hook(*this, ctx);
+        g_runtime_import_entry_generation = outer_entry;
+    }
+    if (sampling != nullptr && timed) {
+        constexpr std::uint32_t kSampleShift = 5u, kLearnCalls = 64u;
+        const auto cheap = static_cast<std::uint64_t>(2000.0 / profile.ns_per_unit); // 2 us in clock units
+        if (sampling->shift != 0u && duration > cheap * 16u) {
+            *sampling = ImportSampling{};
+        } else if (sampling->shift == 0u) {
+            sampling->sum += duration;
+            if (++sampling->measured == kLearnCalls) {
+                if (sampling->sum < cheap * kLearnCalls) {
+                    sampling->shift = kSampleShift;
+                    sampling->calls = 1u; // the next timed call is 2^shift calls from now
+                }
+                sampling->measured = 0u;
+                sampling->sum = 0u;
+            }
+        }
+    }
 }
 
 void Runtime::invoke_import(std::string_view library, std::uint32_t nid, AllegrexContext &ctx) {
