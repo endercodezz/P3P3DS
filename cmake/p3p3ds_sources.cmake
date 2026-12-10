@@ -5,6 +5,7 @@ set(P3P3DS_CORE_SOURCES
     core/src/frontier.cpp
     core/src/interpreter.cpp
     core/src/vfs.cpp
+    core/src/sfo.cpp
     core/src/hle/iofilemgr.cpp
     core/src/hle/modulemgr.cpp
     core/src/hle/sascore.cpp
