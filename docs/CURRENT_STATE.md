@@ -2,6 +2,17 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## GE display lists on core 2, opt-in (#150, 2026-12-10)
+
+- [VERIFIED] GE use in the first battle, PC production build, vblank 22,165-32,165 (temporary counters, not committed): 5,000 lists, one per frame, each enqueued whole (stall address 0, no `sceGeListUpdateStallAddr`); one `sceGeDrawSync` and one finish callback per frame; 120 `sceGeGetCmd`, no `sceGeGetMtx`, `sceGeListSync` or signals.
+- [VERIFIED, disassembly] The finish callback (libgu `0x08B63B50`) calls the game's handler `0x08B14300`, which stores `sceKernelGetSystemTimeLow` and increments a frame counter; it does not block.
+- `GeManager::run_lists_on(worker)`: `sceGeListEnQueue` registers the list and posts its execution to the GE worker (AsyncRenderer's thread), which decodes the commands and drives its inner renderer directly. Every other GE call (`DrawSync`, `ListSync`, `UpdateStallAddr`, `GetCmd`, `GetMtx`, callbacks, the next enqueue) first settles: waits for the worker, reports a worker stop with `rt.stop` and delivers the finish callbacks on the game's thread in list order. The worker emits no runtime events and does not touch the profile. Off by default; New 3DS: `sdmc:/p3p3ds/ge_async.txt`; PC: `--ge-async` (not deterministic, for frame checks).
+- [VERIFIED] `test_hle_graphics`: the same lists (calls, matrices, CLUT, a stall address, a stopping RET) run in the GE call and on a worker thread give the same draws with the registers each saw, the same finish callbacks in the same order, list states and stop; dropping the callback delivery in `settle` fails it. CTest 38/38, `--verify-bootstrap` PASS, replay_check REPLAY IDENTICAL (`1a5f5660...`, WAV `b1559743...`, unchanged).
+- [VERIFIED] PC, first-battle frames vblank 25,700-26,400 (2,624 frames, every 5th): identical hashes for the synchronous path, `--ge-thread` and two `--ge-async` runs; with `--ge-async` the main thread times 0 draws (1,604 with `--ge-thread`), same HLE call count.
+- [VERIFIED] Azahar, first-battle autotest to vblank 26,400, one build, A/B by flag file: default **19.8 fps, 68 %** (last 10 s; `aot` 52, `hle` 26, `ge` 14; core 2 busy 50 %, wait 0.1 %), lists on core 2 **19.9 fps, 71 %** (`aot` 54, `hle` 39, `ge` 0; core 2 busy 74 %, the game waits for it 31.9 %); whole run 613.7 s and 616.4 s. Reports: `.tmp/perf/az_gesync.txt`, `.tmp/perf/az_geasync.txt`. No gain: the game enqueues each list only at the end of building its frame, so a frame takes about the game's work before the enqueue plus all of core 2's work. [UNVERIFIED] on hardware.
+- [INFERRED] With lists on core 2 the frame rate follows core 2: draw preparation (`prep` 25.7 % of the time: per model draw a state signature of about 150 words is built and compared, texture lookup), list decoding (about 23 points of core-2 busy) and vertices (13.2 %). Making core 2 about 40 % cheaper would reach the game's 30 fps in this model; on the default path only faster guest code (#148) helps.
+- Next: decide with measurements of a cheaper core-2 draw path whether lists on core 2 become the default.
+
 ## Function-level code generator: measurements before the design (#148 S0, 2026-12-10)
 
 Stage S0 of [#148](https://github.com/endercodezz/P3P3DS/issues/148): no runtime change; the counters below were temporary and are not in the tree.

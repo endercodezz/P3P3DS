@@ -2,13 +2,101 @@
 #include "p3p3ds/hle/hle_modules.hpp"
 #include "psprecomp/runtime.hpp"
 #include "psprecomp/elf32.hpp"
+#include "p3p3ds/ge/async_renderer.hpp"
 #include <filesystem>
 #include <iostream>
+#include <thread>
 #include <vector>
 #include <cmath>
 static int failures;
 #define CHECK(x) do { if(!(x)) {std::cerr << __LINE__ << ": " << #x << "\n"; ++failures;} } while(0)
 using namespace p3p3ds::hle;
+
+// #150: display lists on the GE worker. The same lists, run in the GE call or
+// on a worker thread, give the same draws (with the registers, matrices and
+// CLUT each one saw), the same finish callbacks in the same order, the same
+// list states and the same stop; on the worker the callbacks and the stop
+// arrive at the next GE call, here sceGeDrawSync.
+namespace {
+struct GeRecorder final : p3p3ds::ge::GeRenderer {
+    std::vector<std::uint64_t> log;
+    p3p3ds::ge::DrawStats s;
+    void note(const p3p3ds::ge::GeRegisters &r, std::uint64_t what) {
+        std::uint64_t h=0xCBF29CE484222325ull^what;
+        auto mix=[&h](const void *p,std::size_t n){ const auto *b=static_cast<const std::uint8_t *>(p); for(std::size_t i=0;i<n;++i) h=(h^b[i])*0x100000001B3ull; };
+        mix(r.reg.data(),sizeof r.reg); mix(r.bone.data(),sizeof r.bone); mix(r.world.data(),sizeof r.world);
+        mix(r.view.data(),sizeof r.view); mix(r.proj.data(),sizeof r.proj); mix(r.clut.data(),sizeof r.clut);
+        log.push_back(h);
+    }
+    void draw(psprecomp::GuestMemory &,const p3p3ds::ge::GeRegisters &r,p3p3ds::ge::Prim p,std::uint32_t c,std::uint32_t v,std::uint32_t i) override {
+        note(r,(static_cast<std::uint64_t>(p)<<56)^(static_cast<std::uint64_t>(c)<<32)^v^(static_cast<std::uint64_t>(i)<<8));
+    }
+    void transfer(psprecomp::GuestMemory &,const p3p3ds::ge::GeRegisters &r) override { note(r,0x7777u); }
+    void sync() override { log.push_back(0x5555u); }
+    const p3p3ds::ge::DrawStats &stats() const override { return s; }
+};
+std::vector<std::uint32_t> g_finish_log; // (token, end pc) of each finish callback
+void finish_handler(psprecomp::Runtime &, psprecomp::AllegrexContext &c) {
+    g_finish_log.push_back(c.gpr[4]); g_finish_log.push_back(c.gpr[6]); c.pc=c.gpr[31];
+}
+struct ListRun { std::vector<std::uint64_t> draws; std::vector<std::uint32_t> finishes, outcome; std::string stop; };
+ListRun run_lists(bool on_worker) {
+    std::thread worker; // outlives g, whose AsyncRenderer joins it
+    psprecomp::Runtime r; GeManager g; auto &m=r.memory();
+    g_finish_log.clear();
+    auto recorder=std::make_unique<GeRecorder>(); GeRecorder *rec=recorder.get();
+    if(on_worker) {
+        p3p3ds::ge::WorkerHooks hooks;
+        hooks.start=[&worker](void (*entry)(void *),void *arg){ worker=std::thread(entry,arg); return true; };
+        hooks.join=[&worker]{ if(worker.joinable()) worker.join(); };
+        hooks.pause=[]{ std::this_thread::yield(); };
+        auto async=std::make_unique<p3p3ds::ge::AsyncRenderer>(std::move(recorder),0,std::move(hooks));
+        CHECK(async->threaded());
+        g.run_lists_on(async.get());
+        g.set_renderer(std::move(async));
+    } else {
+        g.set_renderer(std::move(recorder));
+    }
+    r.register_function(0x08900000u,&finish_handler,"finish_handler");
+    // libgu-style callback block: signal, signal arg, finish, finish arg.
+    m.store32(0x08880000u,0); m.store32(0x08880004u,0); m.store32(0x08880008u,0x08900000u); m.store32(0x0888000Cu,0x1234u);
+    const int cb=g.set_callback(m,0x08880000u); CHECK(cb==0);
+    auto put=[&m](std::uint32_t at,std::initializer_list<std::uint32_t> words){ for(auto w:words){ m.store32(at,w); at+=4; } };
+    // A: base, vertex type and address, world and bone matrices, CLUT, a call into B's subroutine, FINISH.
+    put(0x08810000u,{0x10080000u,0x1200019Cu,0x01820000u,0x3A000000u,0x3B3F8000u,0x3B000000u,0x3B000000u,0x3B000000u,
+                     0x3B3F8000u,0x3B000000u,0x3B000000u,0x3B000000u,0x3B3F8000u,0x3B400000u,0x3B410000u,0x3B420000u,
+                     0x2A000000u,0x2B3F0000u,0x2B3E8000u,0xB0870000u,0xB1080000u,0xC4000002u,0x04030006u,
+                     0x0A811000u,0x04040003u,0x0F000007u,0x0C000000u});
+    put(0x08870000u,{0x11223344u,0x55667788u,0x99AABBCCu,0xDDEEFF00u,0x01020304u,0x05060708u,0x090A0B0Cu,0x0D0E0F10u,
+                     0x11121314u,0x15161718u,0x191A1B1Cu,0x1D1E1F20u,0x21222324u,0x25262728u,0x292A2B2Cu,0x2D2E2F30u});
+    put(0x08811000u,{0x21000001u,0x22000001u,0x04060004u,0x0B000000u});
+    // C: built in two steps behind a stall address.
+    put(0x08813000u,{0x1200011Cu,0x01830000u,0x04030003u,0x3C000000u,0x3D3F8000u,0x04040006u,0x0F000009u,0x0C000000u});
+    // D: RET with an empty call stack stops the run.
+    put(0x08814000u,{0x0B000000u});
+    ListRun out;
+    auto status=[&](int id){ const auto *l=g.find(id); out.outcome.push_back(l?static_cast<std::uint32_t>(l->status):99u);
+                             out.outcome.push_back(l?static_cast<std::uint32_t>(l->commands):0u); };
+    const int a=g.enqueue_list(r,0x08810000u,0,cb,0);
+    m.store32(0x08860000u,0xABCDu); // the game goes on meanwhile (away from the list)
+    CHECK(g.sync(r,0,0,true)==0);
+    out.outcome.push_back(static_cast<std::uint32_t>(g_finish_log.size())); // the callback ran before DrawSync returned
+    status(a);
+    const int b=g.enqueue_list(r,0x08810000u,0,cb,0);
+    const int c=g.enqueue_list(r,0x08813000u,0x08813014u,cb,0); // stalls at its 6th word
+    CHECK(g.sync(r,c,1)==3);
+    status(b); status(c);
+    CHECK(g.update_stall(r,c,0x08813040u)==0);
+    CHECK(g.sync(r,0,0,true)==0);
+    status(c);
+    g.settle(r); out.outcome.push_back(g.registers().reg[0x22]); // sceGeGetCmd reads after the lists ran
+    const int d=g.enqueue_list(r,0x08814000u,0,cb,0);
+    g.sync(r,0,1,true);
+    status(d);
+    out.draws=rec->log; out.finishes=g_finish_log; out.stop=r.stopped()?r.stop_reason():"";
+    return out;
+}
+} // namespace
 int main() {
     {
         psprecomp::Runtime r; p3p3ds::KernelState k; register_all_hle_modules(r,k); auto &c=r.cpu(); auto &m=r.memory();
@@ -71,6 +159,17 @@ int main() {
         m.aot_fast_view().aot_store8(0x04000006,1);
         CHECK(m.vram_writes().operations==3); CHECK(m.vram_writes().bytes==7); CHECK(m.vram_writes().changed==1);
         CHECK(m.vram_writes().minimum==0x04000000); CHECK(m.vram_writes().maximum==0x04000006);
+    }
+    {
+        const auto direct=run_lists(false), worker=run_lists(true);
+        CHECK(direct.draws.size()>=8); CHECK(direct.finishes.size()==6); CHECK(direct.stop.find("RET")!=std::string::npos);
+        // Renderer syncs ("done with guest memory for now") also come from GE
+        // calls with nothing to run, which the worker skips: compare the draws,
+        // and require a sync after the last one.
+        auto draws_only=[](std::vector<std::uint64_t> v){ std::erase(v,0x5555u); return v; };
+        CHECK(draws_only(worker.draws)==draws_only(direct.draws)); CHECK(worker.draws.back()==0x5555u);
+        CHECK(worker.finishes==direct.finishes);
+        CHECK(worker.outcome==direct.outcome); CHECK(worker.stop==direct.stop);
     }
     if (!std::filesystem::exists("profiles/p3p/game/eboot.elf")) {
         std::cout << "SKIP: local ELF absent (tools/prepare_game.py)\n";
