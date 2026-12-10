@@ -21,7 +21,13 @@ This is the current source of truth, newest entries first. Evidence concerns ULU
 - [VERIFIED] PC, first-battle frames vblank 25,700-26,400 (2,624 frames, every 5th): identical hashes for the synchronous path, `--ge-thread` and two `--ge-async` runs; with `--ge-async` the main thread times 0 draws (1,604 with `--ge-thread`), same HLE call count.
 - [VERIFIED] Azahar, first-battle autotest to vblank 26,400, one build, A/B by flag file: default **19.8 fps, 68 %** (last 10 s; `aot` 52, `hle` 26, `ge` 14; core 2 busy 50 %, wait 0.1 %), lists on core 2 **19.9 fps, 71 %** (`aot` 54, `hle` 39, `ge` 0; core 2 busy 74 %, the game waits for it 31.9 %); whole run 613.7 s and 616.4 s. Reports: `.tmp/perf/az_gesync.txt`, `.tmp/perf/az_geasync.txt`. No gain: the game enqueues each list only at the end of building its frame, so a frame takes about the game's work before the enqueue plus all of core 2's work. [UNVERIFIED] on hardware.
 - [INFERRED] With lists on core 2 the frame rate follows core 2: draw preparation (`prep` 25.7 % of the time: per model draw a state signature of about 150 words is built and compared, texture lookup), list decoding (about 23 points of core-2 busy) and vertices (13.2 %). Making core 2 about 40 % cheaper would reach the game's 30 fps in this model; on the default path only faster guest code (#148) helps.
-- Next: decide with measurements of a cheaper core-2 draw path whether lists on core 2 become the default.
+- [VERIFIED] Core-2 cost breakdown, temporary counters (`.tmp` only), share of time: `prep` 29 = signature 7 + texture lookup 5 + batch flush 12 (vertex-run fill inside it) + the rest. Of about 5,300 model draws per second that take the slow path, 4,064 joined the open batch anyway: `state_version` moved on commands that re-sent equal values.
+- #158: `GeManager::execute` bumps `state_version` only when a register value or a matrix element really changes; LOADCLUT, TFLUSH, TSYNC and TRXKICK still bump on every write. [VERIFIED] `test_hle_graphics` (equal re-sends keep the version, new values and LOADCLUT move it); PC battle frames with `--ge-async` identical (2,624 frames). [VERIFIED] Azahar, lists on core 2, A/B on the same base:
+  - speed **77 %** for the last 10 s (71 % before), wall 605.8 s (616.4 s);
+  - fast-path draws 6,350k (5,722k);
+  - `prep` 20.1 % (25.6 %); the game waits for core 2 27.7 % (32.2 %);
+  - the same 14,107,536 HLE calls.
+- Next: the next core-2 costs are vertex fill (about 16 %, a copy of cached vertices every frame) and the signature of the remaining slow draws.
 
 ## Function-level code generator: measurements before the design (#148 S0, 2026-12-10)
 

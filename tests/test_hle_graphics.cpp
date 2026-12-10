@@ -35,6 +35,15 @@ struct GeRecorder final : p3p3ds::ge::GeRenderer {
     void sync() override { log.push_back(0x5555u); }
     const p3p3ds::ge::DrawStats &stats() const override { return s; }
 };
+// state_version of each draw (#158).
+struct VersionRecorder final : p3p3ds::ge::GeRenderer {
+    std::vector<std::uint64_t> versions;
+    p3p3ds::ge::DrawStats s;
+    void draw(psprecomp::GuestMemory &,const p3p3ds::ge::GeRegisters &r,p3p3ds::ge::Prim,std::uint32_t,std::uint32_t,std::uint32_t) override { versions.push_back(r.state_version); }
+    void transfer(psprecomp::GuestMemory &,const p3p3ds::ge::GeRegisters &) override {}
+    void sync() override {}
+    const p3p3ds::ge::DrawStats &stats() const override { return s; }
+};
 std::vector<std::uint32_t> g_finish_log; // (token, end pc) of each finish callback
 void finish_handler(psprecomp::Runtime &, psprecomp::AllegrexContext &c) {
     g_finish_log.push_back(c.gpr[4]); g_finish_log.push_back(c.gpr[6]); c.pc=c.gpr[31];
@@ -123,6 +132,27 @@ int main() {
         CHECK(k.threads().vblank_count()==7u); CHECK(c.pc==0x08804100u); // plus 1us per syscall
         r.invoke_import("sceDisplay",0xDBA6C4C4,c); CHECK(std::abs(c.fpr[0]-59.94006f)<0.001f);
         r.invoke_import("sceDisplay",0x7ED59BC4,c); CHECK(c.gpr[2]==0);
+    }
+    {
+        // state_version moves only when the render state really changes (#158):
+        // re-sent equal values (registers, matrix elements) keep it, new ones move it.
+        psprecomp::Runtime r; GeManager g; auto &m=r.memory(); const unsigned a=0x08802000;
+        auto rec=std::make_unique<VersionRecorder>(); VersionRecorder *v=rec.get(); g.set_renderer(std::move(rec));
+        const unsigned words[]={0x1200011Cu,0xC9000001u,0x3A000000u,0x3B3F8000u,0x04030003u,              // state, world[0] = 1, draw 0
+                                0x1200011Cu,0xC9000001u,0x3A000000u,0x3B3F8000u,0x04030003u,              // the same again: draw 1
+                                0xC9000002u,0x04030003u,                                                  // new TFUNC: draw 2
+                                0x3A000000u,0x3B400000u,0x04030003u,                                      // new world[0]: draw 3
+                                0xC4000000u,0x04030003u,                                                  // LOADCLUT always: draw 4
+                                0x0F000000u,0x0C000000u};
+        for(unsigned i=0;i<sizeof words/4;++i) m.store32(a+4*i,words[i]);
+        g.enqueue_list(r,a,0,-1,0); CHECK(g.sync(r,0,0,true)==0);
+        CHECK(v->versions.size()==5u);
+        if(v->versions.size()==5u) {
+            CHECK(v->versions[1]==v->versions[0]);
+            CHECK(v->versions[2]>v->versions[1]);
+            CHECK(v->versions[3]>v->versions[2]);
+            CHECK(v->versions[4]>v->versions[3]);
+        }
     }
     {
         psprecomp::Runtime r; GeManager g; auto &m=r.memory(); const unsigned a=0x08800000;

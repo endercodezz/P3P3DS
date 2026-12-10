@@ -248,13 +248,22 @@ void GeManager::count_features(std::uint32_t prim_type) {
 void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t word) {
     const auto op=word>>24, arg=word&0xFFFFFF;
     auto &mem=rt.memory();
+    // state_version counts render-state changes: renderers skip their state
+    // work while it stays the same. A command that re-sends a register's
+    // current value changes nothing (in the first battle about 4,000 of
+    // 5,300 model draws per second came after such commands only, #158).
+    const bool changed=regs_.reg[op]!=arg;
     regs_.reg[op]=arg;
     regs_.mark_reg(op);
     switch(op) { // list control, VADDR, IADDR, PRIM, BASE, OFFSET, ORIGIN leave the render state
     case 0x00: case 0x01: case 0x02: case 0x04: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C:
     case 0x0E: case 0x0F: case 0x10: case 0x13: case 0x14: break;
-    default: ++regs_.state_version; break;
+    case 0x2B: case 0x3B: case 0x3D: case 0x3F: case 0x41: break; // matrix data: counted per element below
+    case 0xC4: case 0xCB: case 0xCC: case 0xEA: ++regs_.state_version; break; // LOADCLUT, TFLUSH, TSYNC, TRXKICK act on every write
+    default: if(changed) ++regs_.state_version; break;
     }
+    // A matrix element write changes the state only with a new value.
+    auto element=[this](float &slot,std::uint32_t a){ const float v=ge::ge_float(a); if(slot!=v) { slot=v; ++regs_.state_version; return true; } return false; };
     state_.registers[op]=arg;
     auto target=[&](std::uint32_t a){ return state_.relative(a)&~3u; };
     switch(op) {
@@ -299,15 +308,15 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
     case 0x13: state_.offset=arg<<8; break;
     case 0x14: state_.offset=l.pc; break; // ORIGIN
     case 0x2A: regs_.reg[0x2A]=arg; state_.matrix_index[0]=arg&0x7F; break;
-    case 0x2B: { auto &i=state_.matrix_index[0]; if(i<regs_.bone.size()) { regs_.bone[i]=ge::ge_float(arg); regs_.matrix_dirty|=1u<<(i/12u); } ++i; break; }
+    case 0x2B: { auto &i=state_.matrix_index[0]; if(i<regs_.bone.size() && element(regs_.bone[i],arg)) regs_.matrix_dirty|=1u<<(i/12u); ++i; break; }
     case 0x3A: state_.matrix_index[1]=arg&0xF; break;
-    case 0x3B: { auto &i=state_.matrix_index[1]; if(i<12) { regs_.world[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kWorldDirty; } ++i; break; }
+    case 0x3B: { auto &i=state_.matrix_index[1]; if(i<12 && element(regs_.world[i],arg)) regs_.matrix_dirty|=ge::GeRegisters::kWorldDirty; ++i; break; }
     case 0x3C: state_.matrix_index[2]=arg&0xF; break;
-    case 0x3D: { auto &i=state_.matrix_index[2]; if(i<12) { regs_.view[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kViewDirty; } ++i; break; }
+    case 0x3D: { auto &i=state_.matrix_index[2]; if(i<12 && element(regs_.view[i],arg)) regs_.matrix_dirty|=ge::GeRegisters::kViewDirty; ++i; break; }
     case 0x3E: state_.matrix_index[3]=arg&0xF; break;
-    case 0x3F: { auto &i=state_.matrix_index[3]; if(i<16) { regs_.proj[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kProjDirty; } ++i; break; }
+    case 0x3F: { auto &i=state_.matrix_index[3]; if(i<16 && element(regs_.proj[i],arg)) regs_.matrix_dirty|=ge::GeRegisters::kProjDirty; ++i; break; }
     case 0x40: state_.matrix_index[4]=arg&0xF; break;
-    case 0x41: { auto &i=state_.matrix_index[4]; if(i<12) { regs_.tgen[i]=ge::ge_float(arg); regs_.matrix_dirty|=ge::GeRegisters::kTgenDirty; } ++i; break; }
+    case 0x41: { auto &i=state_.matrix_index[4]; if(i<12 && element(regs_.tgen[i],arg)) regs_.matrix_dirty|=ge::GeRegisters::kTgenDirty; ++i; break; }
     case 0xC4: { // LOADCLUT: arg blocks of 32 bytes from CLUTADDR (+ upper bits)
         const auto address=(regs_.reg[0xB0]&0xFFFFF0u)|((regs_.reg[0xB1]&0x0F0000u)<<8);
         const auto bytes=std::min<std::uint32_t>((arg&0x3F)*32u,1024u);
