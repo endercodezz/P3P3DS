@@ -19,7 +19,7 @@ Use when analysing the decrypted executable, changing control-flow analysis, jum
 - Re-prove the game replay (`p3p-run-triage` skill). A change that should not alter behaviour must reproduce the previous replay SHA-256 exactly.
 - Instruction semantics against hardware: `python tools/run_autotests.py` runs the pspautotests CPU/FPU/VFPU programs through `build/p3p_autotest` and compares with `tests/autotest_baseline.txt`; one program: `build/p3p_autotest.exe references/pspautotests/tests/cpu/vfpu/vrot.prx`. After a fix, rerun with `--update` and commit the better baseline.
 - Whether P3P uses an instruction at all: `build/mnemonic_histogram.exe profiles/p3p/game/eboot.elf v cvt`.
-- `recomp/PSPRecomp/tools/codegen_main.cpp` has mixed CRLF/LF endings: edit it byte-exactly (`p3p3ds-commit` skill, section 4) and mark each patch `P3P3DS:`.
+- `recomp/PSPRecomp/tools/codegen_main.cpp` has mixed CRLF/LF endings: edit it byte-exactly (`p3p3ds-commit` skill, section 4).
 
 ## 3. An unsupported opcode or a bad block
 

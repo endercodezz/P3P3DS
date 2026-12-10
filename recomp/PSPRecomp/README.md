@@ -1,5 +1,7 @@
 # PSPRecomp
 
+> **P3P3DS fork.** This directory is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia, developed further as part of P3P3DS (see the P3P3DS `AGENTS.md`, section 5). The original copyright and MIT license are kept in [`LICENSE`](LICENSE). The text below is the upstream README with short P3P3DS notes.
+
 PSPRecomp is a static recompilation framework for PSP software. It reads an Allegrex/MIPS executable, analyzes guest code, emits C++ translation units, and runs them through a native host runtime instead of shipping a PSP interpreter or JIT.
 
 The repository is split between a reusable framework and game-specific profiles. The first working profile is GTA: Vice City Stories (`profiles/vcs`). P3P3DS: the upstream GTA: Vice City Stories profile (`profiles/vcs`) is not part of this copy; P3P3DS does not build it (#151).
