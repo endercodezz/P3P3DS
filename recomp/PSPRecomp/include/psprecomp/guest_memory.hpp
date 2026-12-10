@@ -143,7 +143,11 @@ public:
               write_watch_enabled_(write_watch) {}
         [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH static constexpr std::uint32_t ram_offset_of_fast(
             std::uint32_t address) noexcept {
-            return (address & 0x1FFFFFFFu) - GuestMemory::kPhysicalBase;
+            // P3P3DS: no canonicalizing mask. Only the 0x08000000 view of RAM
+            // takes the fast path; a mirror (0x48..., 0x88...) and everything
+            // else lands far above the limit and the slow path canonicalizes it.
+            // One instruction less on each generated guest load and store.
+            return address - GuestMemory::kPhysicalBase;
         }
         GuestMemory *owner_{};
         std::uint8_t *ram_data_{};

@@ -276,8 +276,12 @@ int main(int argc,char **argv) {
                     {"time_us",kernel.threads().now()}});
             }
         };
+#if !defined(PSPRECOMP_NO_FRONTIER_DIAGNOSTICS)
+        // Production runtime: no events, and an installed dispatch observer would
+        // keep imports out of generated code (Runtime::invoke_chained_import), unlike the 3DS.
         psprecomp::set_runtime_pre_dispatch_hook([](auto &r,auto &,auto pc,auto) {r.diagnostic_pc=pc;r.event("guest_enter",{{"target",pc}});});
         psprecomp::set_runtime_pre_chained_call_hook([](auto &r,auto &,auto pc,auto) {r.diagnostic_pc=pc;r.event("guest_enter",{{"target",pc}});});
+#endif
         p3p3ds::VramActivity activity;
         rt.memory().vram_write_observer=[&](std::uint32_t address,std::size_t bytes) {activity.observe(rt,kernel,address,bytes,stop_any_vram);};
         std::cout<<"P3P3DS bootstrap: entry="<<psprecomp::hex32(entry)<<" relocations="<<reloc.total

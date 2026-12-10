@@ -293,9 +293,9 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
         out << "    ctx.fpr[" << d.sa << "] = ctx.fpr[" << d.rd << "] - ctx.fpr[" << d.rt << "];\n";
         break;
     case psprecomp::OpcodeKind::MulS:
-        out << "    { const float fs = ctx.fpr[" << d.rd << "]; const float ft = ctx.fpr[" << d.rt << "]; "
-            << "if ((std::isinf(fs) && ft == 0.0f) || (std::isinf(ft) && fs == 0.0f)) ctx.set_fpr_bits(" << d.sa << ", 0x7FC00000u); "
-            << "else ctx.fpr[" << d.sa << "] = fs * ft; }\n";
+        // P3P3DS: the inf * 0 rule lives in AllegrexContext::fpu_mul, which
+        // the New 3DS build compiles to a single VMUL.
+        out << "    ctx.fpr[" << d.sa << "] = AllegrexContext::fpu_mul(ctx.fpr[" << d.rd << "], ctx.fpr[" << d.rt << "]);\n";
         break;
     case psprecomp::OpcodeKind::DivS:
         out << "    ctx.fpr[" << d.sa << "] = ctx.fpr[" << d.rd << "] / ctx.fpr[" << d.rt << "];\n";
@@ -923,7 +923,12 @@ void emit_target(std::ostringstream &body, std::uint32_t target,
     // CFG/unit (e.g. P3P's tail call `j sceKernelCpuResumeIntr` at 0x08B73E24)
     // was otherwise a `goto` into the stub's `jr ra`, silently skipping the HLE.
     if (import_stubs != nullptr && import_stubs->contains(target)) {
-        body << indent << "ctx.pc = " << psprecomp::hex32(target) << "u; return;\n";
+        // P3P3DS: run the import here (Runtime::invoke_chained_import); a tail
+        // call `j import` then continues at $ra like a `jr $ra`.
+        body << indent << "ctx.pc = " << psprecomp::hex32(target) << "u;\n"
+             << indent << "if (rt.invoke_chained_import(ctx)) { local_pc = ctx.pc; "
+             << "if (++local_transfers < 2048u) { entry_id = 0u; goto LOCAL_DISPATCH; } }\n"
+             << indent << "return;\n";
         return;
     }
 
@@ -1145,8 +1150,14 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
                         const bool target_is_import = function.import_stubs != nullptr &&
                             function.import_stubs->contains(target);
                         if (target_is_import) {
-                            body << "    ctx.pc = " << psprecomp::hex32(target) << "u;\n"
-                                 << "    return;\n";
+                            body << "    ctx.pc = " << psprecomp::hex32(target) << "u;\n";
+                            // P3P3DS: run the import in place and resume at the
+                            // return address (Runtime::invoke_chained_import).
+                            if (function.entry_labels.contains(return_pc))
+                                body << "    if (rt.invoke_chained_import(ctx) && ctx.pc == "
+                                     << psprecomp::hex32(return_pc) << "u) goto L_"
+                                     << psprecomp::hex32(return_pc).substr(2) << ";\n";
+                            body << "    return;\n";
                             // P3P3DS: was `continue`, which re-emitted this
                             // instruction forever (pc never advanced) in --auto.
                             break;
