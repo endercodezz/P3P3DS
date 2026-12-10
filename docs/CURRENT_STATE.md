@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Builder: window messages no longer leak or get lost (#134, 2026-12-09)
+
+- [VERIFIED] The Windows Builder posted heap payloads from its worker threads with `PostMessageW(..., new T)` and ignored the result in six places (`builder_main.cpp`: build progress x3, log lines, build done, mod done); only the update check freed its payload on failure. `PostMessageW` refuses when the window is gone or its queue holds 10,000 messages (measured by `test_post_owned`); a long compiler log posts one message per line. A refused post leaked the payload, and a refused build-done or mod-done message left the window busy for good.
+- `platform/pc/builder/post_owned.hpp`: `post_owned(wnd, msg, unique_ptr<T>, Delivery)` hands the payload over only when the post succeeds and frees it otherwise; `Delivery::UntilWindowGone` (build done, mod done) retries every 10 ms while the window exists. All seven posts use it.
+- [VERIFIED] New CTest `p3p_post_owned` (Windows) with a real message-only window: delivered payload freed by the window procedure; full queue and destroyed window free it in `post_owned` (live-object count 0); a completion message posted to a full queue waits and arrives once the window reads its queue. CTest 34/34 (game-free build); `builder_main.cpp` also compiles on Linux (g++-14).
+- [UNVERIFIED] A build in the window with a log long enough to fill the queue.
+
 ## One PARAM.SFO reader, checked against the buffer (#130, 2026-12-09)
 
 - [VERIFIED] The savedata HLE read PARAM.SFO keys with `std::string(const char *)` (`core/src/hle/savedata.cpp`, `read_sfo_strings`), with only the key's start checked: a key table without a NUL before the end of the file was read past the end of the buffer. The old code, built on its own and given a one-entry PSF whose key `TITL` ends the buffer, returned a 68-byte key: the 64 guard bytes after the buffer were read. Its value check `v + len > d.size()` adds in `size_t`, which wraps on the New 3DS (32 bits) and lets a large offset through.
