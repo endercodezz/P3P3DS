@@ -224,7 +224,7 @@ Reaches the title screen in about 45 s and prints the stop reason. Two runs with
 
 ## License
 
-The P3P3DS code and documentation are under the [MIT License](LICENSE). Third-party code here keeps its own license: `recomp/PSPRecomp` (MIT; its `profiles/vcs/` belongs to upstream and is not used) and `p3p/p3p-patches` (community CWCheat list). Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
+The P3P3DS code and documentation are under the [MIT License](LICENSE). Third-party code here keeps its own license: `recomp/PSPRecomp` (MIT; without upstream's unused GTA: Vice City Stories profile) and `p3p/p3p-patches` (community CWCheat list). Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
 
 ## Legal notice
 

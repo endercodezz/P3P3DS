@@ -33,7 +33,7 @@ Build the framework tools and run `psp_analyze` against the local executable. Ke
 
 Use the root `psp_recomp` when ordinary PSPRecomp lowering is sufficient. If a title needs verified, address-specific lowering, keep that code in a profile tool rather than hardcoding the address in `tools/codegen_main.cpp` or `src/runtime.cpp`.
 
-The VCS profile demonstrates this split with its own `vcs_recomp` target while the root `psp_recomp` remains game-neutral.
+Upstream, the VCS profile demonstrates this split with its own `vcs_recomp` target while the root `psp_recomp` remains game-neutral. P3P3DS: the upstream GTA: Vice City Stories profile (`profiles/vcs`) is not part of this copy; P3P3DS does not build it (#151).
 
 ## 4. Implement the host profile
 
