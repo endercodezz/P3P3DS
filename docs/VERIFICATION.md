@@ -10,7 +10,7 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 - [INFERRED] (#163) The PSP does not switch threads while the running thread has interrupts suspended (`sceKernelCpuSuspendIntr`), so `ThreadManager` defers a pending preemption until they are resumed. No uOFW or hardware-test citation yet.
 - [VERIFIED] (#166) Over the `new_game.txt` route and the first battle the PC runner's frames and audio are unchanged by #163 (frame hashes and WAV); thread preemptions between background threads 28-32 moved by about 1 us of virtual time.
-- [VERIFIED] (#167) The native leaves of #163 make the AOT code skip guest instructions that the pure interpreter executes, so `p3p_interpreter_differential` cannot match them transfer by transfer.
+- [VERIFIED] (#167) The direct functions and native leaves of #163 record no control transfers, so `p3p_interpreter_differential` could not match them transfer by transfer (431 failures of 1,200). Builds that record transfers now keep them off: 0 failures, and a deliberately broken ADDU is still caught (19 mismatches).
 - [INFERRED] (#162) An 80 ms output lag covers the 3DS audio gaps (contributor's hardware gaps up to about 73 ms); not measured by the maintainer.
 
 ## `p3p-cpk patch` (#83, 2026-11-06)
