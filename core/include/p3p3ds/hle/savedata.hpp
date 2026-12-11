@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -66,6 +67,14 @@ private:
     int choice_{-2};
     std::optional<SavedataDialog> dialog_;
     std::uint64_t operations_{};
+    // File work of the current request on the host worker (KernelState io
+    // worker): the utility stays "running" (status 2) while it is in flight,
+    // and the game keeps polling Update, as with the PSP's own utility.
+    std::uint64_t job_ticket_{};
+    std::shared_ptr<SavedataDialog> job_dialog_;                          // slots being described
+    std::shared_ptr<std::optional<std::vector<std::uint8_t>>> job_load_;  // save file being read
+    bool job_save_{};                                                     // files being written
+    std::int64_t job_result_{};                                           // result of the finished job
 };
 
 void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel);

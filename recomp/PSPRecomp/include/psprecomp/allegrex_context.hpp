@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cmath>
 #include <limits>
+#include <utility> // P3P3DS: index_sequence (compile-time matrix helpers)
 
 namespace psprecomp {
 
@@ -312,6 +313,16 @@ struct alignas(16) AllegrexContext {
     PSPRECOMP_CONTEXT_FORCEINLINE void write_vfpu_vector_with_destination_prefix_ct(const float *source) noexcept {
         static_assert(Length >= 1u && Length <= 4u);
         const std::uint32_t destination_prefix = vfpu_ctrl[2];
+        // P3P3DS: no destination prefix (the usual case): the same lane writes
+        // without the per-lane saturation and mask tests.
+        if (destination_prefix == 0u) {
+            vfpu[std::integral_constant<std::size_t, vfpu_vector_lane_index(VectorRegister, Length, 0u)>::value] = source[0];
+            if constexpr (Length >= 2u) vfpu[std::integral_constant<std::size_t, vfpu_vector_lane_index(VectorRegister, Length, 1u)>::value] = source[1];
+            if constexpr (Length >= 3u) vfpu[std::integral_constant<std::size_t, vfpu_vector_lane_index(VectorRegister, Length, 2u)>::value] = source[2];
+            if constexpr (Length >= 4u) vfpu[std::integral_constant<std::size_t, vfpu_vector_lane_index(VectorRegister, Length, 3u)>::value] = source[3];
+            eat_vfpu_prefixes();
+            return;
+        }
         float value[4]{source[0], Length >= 2u ? source[1] : 0.0f,
                        Length >= 3u ? source[2] : 0.0f, Length >= 4u ? source[3] : 0.0f};
         auto saturate_lane = [&](std::uint32_t i) {
@@ -1304,6 +1315,116 @@ struct alignas(16) AllegrexContext {
         }
 
         write_vfpu_vector_with_destination_prefix(result, destination_register, length);
+    }
+
+    // P3P3DS: compile-time forms of the matrix helpers below for generated
+    // code, whose matrix registers and sides are encoded literals. Same lane
+    // mapping as read_vfpu_matrix / write_vfpu_matrix, fully unrolled; the
+    // vmmul sums keep the generic loop's order (0.0f, then lanes 0..side-1).
+    // Matrix init / vmmov / vmscl take the generic path whenever a prefix is
+    // set, since their final-row prefix rules are not repeated here.
+    [[nodiscard]] static constexpr std::size_t vfpu_matrix_lane_index(
+        std::uint32_t matrix_register, std::uint32_t side, std::uint32_t j, std::uint32_t i) noexcept {
+        const std::uint32_t matrix = (matrix_register >> 2u) & 7u;
+        const std::uint32_t column = matrix_register & 3u;
+        bool transpose = ((matrix_register >> 5u) & 1u) != 0u;
+        std::uint32_t row = 0u;
+        if (side == 1u) { transpose = false; row = (matrix_register >> 5u) & 3u; }
+        else if (side == 2u || side == 4u) row = (matrix_register >> 5u) & 2u;
+        else if (side == 3u) row = (matrix_register >> 6u) & 1u;
+        const std::size_t base = static_cast<std::size_t>(matrix * 16u);
+        return transpose
+            ? base + static_cast<std::size_t>(((row + i) & 3u) * 4u + ((column + j) & 3u))
+            : base + static_cast<std::size_t>(((column + j) & 3u) * 4u + ((row + i) & 3u));
+    }
+
+    template <std::uint32_t MatrixRegister, std::uint32_t Side>
+    PSPRECOMP_CONTEXT_FORCEINLINE void read_vfpu_matrix_ct(float *destination) const noexcept {
+        static_assert(Side >= 1u && Side <= 4u);
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+            ((destination[(K / Side) * 4u + (K % Side)] =
+                  vfpu[std::integral_constant<std::size_t, vfpu_matrix_lane_index(
+                      MatrixRegister, Side, static_cast<std::uint32_t>(K / Side),
+                      static_cast<std::uint32_t>(K % Side))>::value]), ...);
+        }(std::make_index_sequence<Side * Side>{});
+    }
+
+    template <std::uint32_t MatrixRegister, std::uint32_t Side>
+    PSPRECOMP_CONTEXT_FORCEINLINE void write_vfpu_matrix_ct(const float *source) noexcept {
+        static_assert(Side >= 1u && Side <= 4u);
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+            ((vfpu[std::integral_constant<std::size_t, vfpu_matrix_lane_index(
+                  MatrixRegister, Side, static_cast<std::uint32_t>(K / Side),
+                  static_cast<std::uint32_t>(K % Side))>::value] = source[(K / Side) * 4u + (K % Side)]), ...);
+        }(std::make_index_sequence<Side * Side>{});
+    }
+
+    template <std::uint32_t Side>
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float vfpu_mmul_lane(
+        const float *s, const float *t, std::uint32_t b, std::uint32_t a) noexcept {
+        float sum = 0.0f;
+        sum += s[b * 4u + 0u] * t[a * 4u + 0u];
+        if constexpr (Side >= 2u) sum += s[b * 4u + 1u] * t[a * 4u + 1u];
+        if constexpr (Side >= 3u) sum += s[b * 4u + 2u] * t[a * 4u + 2u];
+        if constexpr (Side >= 4u) sum += s[b * 4u + 3u] * t[a * 4u + 3u];
+        return sum;
+    }
+
+    template <std::uint32_t Destination, std::uint32_t Source, std::uint32_t Target, std::uint32_t Side>
+    PSPRECOMP_CONTEXT_FORCEINLINE void execute_vfpu_vmmul_ct() noexcept {
+        float s[16], t[16], d[16];
+        read_vfpu_matrix_ct<Source, Side>(s);
+        read_vfpu_matrix_ct<Target, Side>(t);
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+            ((d[(K / Side) * 4u + (K % Side)] = vfpu_mmul_lane<Side>(
+                  s, t, static_cast<std::uint32_t>(K % Side), static_cast<std::uint32_t>(K / Side))), ...);
+        }(std::make_index_sequence<Side * Side>{});
+        write_vfpu_matrix_ct<Destination, Side>(d);
+        eat_vfpu_prefixes();
+    }
+
+    template <std::uint32_t Destination, std::uint32_t Side, std::uint32_t Operation>
+    PSPRECOMP_CONTEXT_FORCEINLINE void execute_vfpu_matrix_init_ct() noexcept {
+        static_assert(Operation == 3u || Operation == 6u || Operation == 7u);
+        if (vfpu_ctrl[0] != 0xE4u || vfpu_ctrl[2] != 0u) {
+            execute_vfpu_matrix_init(Destination, Side, Operation);
+            return;
+        }
+        float m[16];
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+            ((m[(K / Side) * 4u + (K % Side)] = Operation == 7u ? 1.0f
+                  : (Operation == 3u && (K / Side) == (K % Side) ? 1.0f : 0.0f)), ...);
+        }(std::make_index_sequence<Side * Side>{});
+        write_vfpu_matrix_ct<Destination, Side>(m);
+        eat_vfpu_prefixes();
+    }
+
+    template <std::uint32_t Destination, std::uint32_t Source, std::uint32_t Side>
+    PSPRECOMP_CONTEXT_FORCEINLINE void execute_vfpu_vmmov_ct() noexcept {
+        if (vfpu_ctrl[0] != 0xE4u || vfpu_ctrl[2] != 0u) {
+            execute_vfpu_vmmov(Destination, Source, Side);
+            return;
+        }
+        float m[16];
+        read_vfpu_matrix_ct<Source, Side>(m);
+        write_vfpu_matrix_ct<Destination, Side>(m);
+        eat_vfpu_prefixes();
+    }
+
+    template <std::uint32_t Destination, std::uint32_t Source, std::uint32_t Target, std::uint32_t Side>
+    PSPRECOMP_CONTEXT_FORCEINLINE void execute_vfpu_vmscl_ct() noexcept {
+        if (vfpu_ctrl[0] != 0xE4u || vfpu_ctrl[1] != 0xE4u || vfpu_ctrl[2] != 0u) {
+            execute_vfpu_vmscl(Destination, Source, Target, Side);
+            return;
+        }
+        float m[16];
+        read_vfpu_matrix_ct<Source, Side>(m);
+        const float scalar = vfpu[std::integral_constant<std::size_t, vfpu_scalar_index(Target & 0x7Fu)>::value];
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+            ((m[(K / Side) * 4u + (K % Side)] = m[(K / Side) * 4u + (K % Side)] * scalar), ...);
+        }(std::make_index_sequence<Side * Side>{});
+        write_vfpu_matrix_ct<Destination, Side>(m);
+        eat_vfpu_prefixes();
     }
 
     void read_vfpu_matrix(float *destination, std::uint32_t matrix_register, std::uint32_t side) const noexcept {

@@ -45,6 +45,16 @@ void guest_call_return_trampoline(psprecomp::Runtime &runtime, psprecomp::Allegr
 
 std::uint32_t u(std::int32_t value) { return static_cast<std::uint32_t>(value); }
 
+std::uint32_t read_le32(const std::uint8_t *src) noexcept {
+    std::uint32_t v{};
+    std::memcpy(&v, src, sizeof(v));
+    return v;
+}
+
+void write_le32(std::uint8_t *dst, std::uint32_t v) noexcept {
+    std::memcpy(dst, &v, sizeof(v));
+}
+
 } // namespace
 
 ThreadManager::ThreadManager(SysMemManager &sysmem) : sysmem_(sysmem) {
@@ -54,6 +64,9 @@ ThreadManager::ThreadManager(SysMemManager &sysmem) : sysmem_(sysmem) {
 void ThreadManager::reset() {
     next_uid_ = 1;
     current_thread_id_ = 0;
+    current_tcb_ = nullptr;
+    preempt_check_needed_ = false;
+    lw_mutex_waiter_count_ = 0;
     now_us_ = 0;
     idle_advances_ = 0;
     for (const auto &[uid, t] : threads_) sysmem_.release(t.stack_address);
@@ -93,8 +106,10 @@ std::int32_t ThreadManager::init_root_thread(std::string_view name, std::uint32_
     root.context.set_gpr(30, sp);
     root.context.set_gpr(31, kThreadReturnSentinel);
 
-    threads_[uid] = root;
+    auto &inserted = threads_[uid];
+    inserted = root;
     current_thread_id_ = uid;
+    current_tcb_ = &inserted;
     psprecomp::set_runtime_thread_identity(uid, root.name);
     return uid;
 }
@@ -223,6 +238,7 @@ std::int32_t ThreadManager::start_thread(std::int32_t thid, std::uint32_t arg_si
         remove_ready(thid);
         const auto from = current->uid;
         current_thread_id_ = thid;
+        current_tcb_ = target;
         target->status = InternalThreadState::Running;
         caller_ctx = target->context;
         psprecomp::set_runtime_thread_identity(target->uid, target->name);
@@ -297,6 +313,8 @@ bool ThreadManager::exit_current_thread(std::int32_t exit_status, psprecomp::All
         return entry.second.status == InternalThreadState::Waiting;
     });
     if (!any_ready && !any_waiting) {
+        current_thread_id_ = 0;
+        current_tcb_ = nullptr;
         runtime.stop("All threads completed");
         return false;
     }
@@ -319,8 +337,8 @@ const ThreadControlBlock *ThreadManager::get_thread(std::int32_t uid) const noex
     return it != threads_.end() ? &it->second : nullptr;
 }
 
-ThreadControlBlock *ThreadManager::current_thread() noexcept { return get_thread(current_thread_id_); }
-const ThreadControlBlock *ThreadManager::current_thread() const noexcept { return get_thread(current_thread_id_); }
+ThreadControlBlock *ThreadManager::current_thread() noexcept { return current_tcb_; }
+const ThreadControlBlock *ThreadManager::current_thread() const noexcept { return current_tcb_; }
 
 bool ThreadManager::switch_to(std::int32_t target_thid, psprecomp::AllegrexContext &ctx) {
     auto *target = get_thread(target_thid);
@@ -337,6 +355,7 @@ bool ThreadManager::switch_to(std::int32_t target_thid, psprecomp::AllegrexConte
     active_entry_.reset();
     target->entry_dispatch_pending = false; // Arbitrary switch is not a proven initial start.
     current_thread_id_ = target_thid;
+    current_tcb_ = target;
     target->status = InternalThreadState::Running;
     ctx = target->context;
     psprecomp::set_runtime_thread_identity(target->uid, target->name);
@@ -372,6 +391,7 @@ void ThreadManager::enqueue_ready(std::int32_t uid, bool front) {
     remove_ready(uid);
     if (front) ready_queue_.insert(ready_queue_.begin(), uid);
     else ready_queue_.push_back(uid);
+    preempt_check_needed_ = true;
 }
 
 void ThreadManager::remove_ready(std::int32_t uid) {
@@ -380,12 +400,23 @@ void ThreadManager::remove_ready(std::int32_t uid) {
 
 ThreadControlBlock *ThreadManager::best_ready() noexcept {
     ThreadControlBlock *best = nullptr;
+    const ThreadControlBlock *owner = host_job_owner_ != 0 ? get_thread(host_job_owner_) : nullptr;
     for (const auto uid : ready_queue_) {
         auto *t = get_thread(uid);
         if (t == nullptr || !runnable(*t)) continue;
+        if (owner != nullptr && t != owner && t->current_priority >= owner->current_priority) continue;
         if (best == nullptr || t->current_priority < best->current_priority) best = t;
     }
     return best;
+}
+
+std::uint32_t ThreadManager::threads_below(std::int32_t uid) const noexcept {
+    const auto *owner = get_thread(uid);
+    if (owner == nullptr) return 0u;
+    std::uint32_t n = 0;
+    for (const auto &[id, t] : threads_)
+        if (id != uid && t.current_priority >= owner->current_priority) ++n;
+    return n;
 }
 
 void ThreadManager::load_thread(ThreadControlBlock &t, psprecomp::AllegrexContext &ctx, std::int32_t from_uid) {
@@ -397,6 +428,8 @@ void ThreadManager::load_thread(ThreadControlBlock &t, psprecomp::AllegrexContex
     remove_ready(t.uid);
     active_entry_.reset();
     current_thread_id_ = t.uid;
+    current_tcb_ = &t;
+    preempt_check_needed_ = false;
     t.status = InternalThreadState::Running;
     if (t.callback_pending_run) {
         // Woken from a CB wait to run notified callbacks. If the wait itself
@@ -424,6 +457,7 @@ void ThreadManager::dispatch_next(psprecomp::Runtime &rt, psprecomp::AllegrexCon
         for (const auto &[uid, t] : threads_)
             if (t.status == InternalThreadState::Waiting && !t.suspended) deadline = std::min(deadline, t.wait.deadline);
         if (deadline == kNoDeadline) {
+            preempt_check_needed_ = false;
             std::string detail = "Deadlock: all threads wait without a deadline:";
             for (const auto &[uid, t] : threads_)
                 if (t.status == InternalThreadState::Waiting)
@@ -479,7 +513,10 @@ void ThreadManager::remove_from_object(ThreadControlBlock &t) {
     case WaitType::Mutex: if (auto it = mutexes_.find(t.wait.object); it != mutexes_.end()) erase(it->second.waiters); break;
     case WaitType::LwMutex:
         if (auto it = lw_mutexes_.find(t.wait.object); it != lw_mutexes_.end()) {
+            const auto before_count = it->second.waiters.size();
             erase(it->second.waiters);
+            const auto removed = static_cast<std::uint32_t>(before_count - it->second.waiters.size());
+            lw_mutex_waiter_count_ = lw_mutex_waiter_count_ >= removed ? (lw_mutex_waiter_count_ - removed) : 0u;
             if (memory_ != nullptr) memory_->store32(it->second.workarea + 12u, u(static_cast<std::int32_t>(it->second.waiters.size())));
         }
         break;
@@ -578,7 +615,16 @@ std::optional<std::int32_t> ThreadManager::block_or_result(psprecomp::Runtime &r
 }
 
 void ThreadManager::preempt_if_needed(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
-    auto *cur = current_thread();
+    // [INFERRED] The PSP does not switch threads while the running thread has
+    // interrupts suspended (sceKernelCpuSuspendIntr): ULUS-10512's malloc lock
+    // is such a section. Keep the check pending until they are resumed.
+    if (g_active_kernel != nullptr && !g_active_kernel->interrupts_enabled()) {
+        preempt_check_needed_ = true;
+        return;
+    }
+    preempt_check_needed_ = false;
+    if (ready_queue_.empty()) return;
+    auto *cur = current_tcb_;
     auto *best = best_ready();
     if (cur == nullptr || best == nullptr || cur->status != InternalThreadState::Running) return;
     if (best->current_priority >= cur->current_priority) return;
@@ -592,12 +638,26 @@ void ThreadManager::preempt_if_needed(psprecomp::Runtime &rt, psprecomp::Allegre
 }
 
 void ThreadManager::on_syscall_return(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
-    memory_ = &rt.memory();
-    runtime_ = &rt;
     now_us_ += kSyscallCostUs;
-    expire_deadlines(rt);
+    if (__builtin_expect(time_floor_fn_ != nullptr, 0) && --time_floor_countdown_ == 0u) {
+        time_floor_countdown_ = kTimeFloorSyscalls;
+        const std::uint64_t floor = time_floor_fn_(time_floor_user_);
+        if (floor > now_us_) {
+            now_us_ = floor;
+            ++time_floor_advances_;
+        }
+    }
+    if (__builtin_expect(now_us_ >= earliest_deadline_, 0)) {
+        memory_ = &rt.memory();
+        runtime_ = &rt;
+        expire_deadlines(rt);
+    }
     // Callbacks are delivered only at CB waits and sceKernelCheckCallback.
-    preempt_if_needed(rt, ctx);
+    if (__builtin_expect(preempt_check_needed_, 0)) {
+        memory_ = &rt.memory();
+        runtime_ = &rt;
+        preempt_if_needed(rt, ctx);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -791,8 +851,9 @@ std::int32_t ThreadManager::change_priority(psprecomp::Runtime &rt, psprecomp::A
     if (priority < 8 || priority > 119) return SCE_KERNEL_ERROR_ILLEGAL_PRIORITY;
     t->current_priority = priority;
     if (t->status == InternalThreadState::Ready) enqueue_ready(t->uid);
+    else if (t->uid == current_thread_id_) preempt_check_needed_ = true;
     ctx.set_gpr(2, 0u);
-    preempt_if_needed(rt, ctx);
+    if (preempt_check_needed_) preempt_if_needed(rt, ctx);
     return 0;
 }
 
@@ -811,8 +872,9 @@ std::int32_t ThreadManager::resume_thread(psprecomp::Runtime &rt, psprecomp::All
     if (t == nullptr) return SCE_KERNEL_ERROR_UNKNOWN_THID;
     if (!t->suspended) return SCE_KERNEL_ERROR_NOT_SUSPEND;
     t->suspended = false;
+    if (t->status == InternalThreadState::Ready) preempt_check_needed_ = true;
     ctx.set_gpr(2, 0u);
-    preempt_if_needed(rt, ctx);
+    if (preempt_check_needed_) preempt_if_needed(rt, ctx);
     return 0;
 }
 
@@ -1157,15 +1219,40 @@ std::int32_t ThreadManager::delete_lw_mutex(psprecomp::Runtime &rt, psprecomp::A
     auto it = lw_mutexes_.find(uid);
     if (it == lw_mutexes_.end() || it->second.workarea != workarea) return SCE_KERNEL_ERROR_LWMUTEX_NOT_FOUND;
     auto waiters = it->second.waiters;
+    const auto removed = static_cast<std::uint32_t>(waiters.size());
+    lw_mutex_waiter_count_ = lw_mutex_waiter_count_ >= removed ? (lw_mutex_waiter_count_ - removed) : 0u;
     lw_mutexes_.erase(it);
     for (const auto w : waiters) wake(rt, w, SCE_KERNEL_ERROR_WAIT_DELETE);
     memory.store32(workarea + 16u, 0xFFFFFFFFu);
     ctx.set_gpr(2, 0u);
-    preempt_if_needed(rt, ctx);
+    if (preempt_check_needed_) preempt_if_needed(rt, ctx);
     return 0;
 }
 
 std::int32_t ThreadManager::try_lock_lw_mutex(psprecomp::GuestMemory &memory, std::uint32_t workarea, std::int32_t count) {
+    std::uint8_t *raw = (psprecomp::GuestMemory::canonical(workarea) >= psprecomp::GuestMemory::kPhysicalBase)
+        ? memory.raw_pointer(workarea, 32u)
+        : nullptr;
+    if (raw != nullptr) {
+        if (count <= 0) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+        if (static_cast<std::int32_t>(read_le32(raw + 16u)) < 0) return SCE_KERNEL_ERROR_LWMUTEX_NOT_FOUND;
+        const auto lock_count = static_cast<std::int32_t>(read_le32(raw + 0u));
+        const auto owner = static_cast<std::int32_t>(read_le32(raw + 4u));
+        const auto attr = read_le32(raw + 8u);
+        const bool recursive = (attr & kMutexRecursive) != 0u;
+        if (owner == current_thread_id_) {
+            if (!recursive) return SCE_KERNEL_ERROR_LWMUTEX_RECURSIVE;
+            if (static_cast<std::int64_t>(lock_count) + count > std::numeric_limits<std::int32_t>::max())
+                return SCE_KERNEL_ERROR_LWMUTEX_LOCK_OVERFLOW;
+            write_le32(raw + 0u, u(lock_count + count));
+            return 0;
+        }
+        if (owner != 0) return SCE_KERNEL_ERROR_LWMUTEX_LOCKED;
+        if (count != 1 && !recursive) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+        write_le32(raw + 4u, u(current_thread_id_));
+        write_le32(raw + 0u, u(count));
+        return 0;
+    }
     if (!memory.contains(workarea, 32u)) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
     if (count <= 0) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
     if (static_cast<std::int32_t>(memory.load32(workarea + 16u)) < 0) return SCE_KERNEL_ERROR_LWMUTEX_NOT_FOUND;
@@ -1204,11 +1291,15 @@ std::optional<std::int32_t> ThreadManager::lock_lw_mutex(psprecomp::Runtime &rt,
     // that of an uncontended lock (uOFW has no body for the kernel half).
     if (count != 1 && (memory.load32(workarea + 8u) & kMutexRecursive) == 0u) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
     insert_waiter(mutex.waiters, current_thread_id_, (mutex.attr & 0x100u) != 0u);
+    ++lw_mutex_waiter_count_;
     memory.store32(workarea + 12u, u(static_cast<std::int32_t>(mutex.waiters.size())));
     auto blocked = block_or_result(rt, ctx, WaitInfo{WaitType::LwMutex, uid, kNoDeadline, 0u, callbacks, u(count), workarea},
                                    timeout_ptr);
     if (blocked) {
+        const auto before_count = mutex.waiters.size();
         mutex.waiters.erase(std::remove(mutex.waiters.begin(), mutex.waiters.end(), current_thread_id_), mutex.waiters.end());
+        const auto removed = static_cast<std::uint32_t>(before_count - mutex.waiters.size());
+        lw_mutex_waiter_count_ = lw_mutex_waiter_count_ >= removed ? (lw_mutex_waiter_count_ - removed) : 0u;
         memory.store32(workarea + 12u, u(static_cast<std::int32_t>(mutex.waiters.size())));
     }
     return blocked;
@@ -1228,23 +1319,45 @@ std::int32_t ThreadManager::unlock_lw_mutex(psprecomp::Runtime &rt, psprecomp::A
                                             std::int32_t count) {
     auto &memory = rt.memory();
     memory_ = &memory;
-    if (!memory.contains(workarea, 32u)) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
-    if (count <= 0) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
-    const auto uid = static_cast<std::int32_t>(memory.load32(workarea + 16u));
-    if (uid < 0) return SCE_KERNEL_ERROR_LWMUTEX_NOT_FOUND;
-    const auto attr = memory.load32(workarea + 8u);
-    if (count != 1 && (attr & kMutexRecursive) == 0u) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
-    if (static_cast<std::int32_t>(memory.load32(workarea + 4u)) != current_thread_id_) return SCE_KERNEL_ERROR_LWMUTEX_UNLOCKED;
-    const auto lock_count = static_cast<std::int32_t>(memory.load32(workarea + 0u));
-    if (lock_count - count > 0) { memory.store32(workarea + 0u, u(lock_count - count)); ctx.set_gpr(2, 0u); return 0; }
-    if (lock_count - count < 0) return SCE_KERNEL_ERROR_LWMUTEX_UNLOCK_UNDERFLOW;
-    memory.store32(workarea + 0u, 0u);
-    memory.store32(workarea + 4u, 0u);
-    if (auto it = lw_mutexes_.find(uid); it != lw_mutexes_.end()) release_lw_mutex_waiters(rt, it->second);
+    std::uint8_t *raw = (psprecomp::GuestMemory::canonical(workarea) >= psprecomp::GuestMemory::kPhysicalBase)
+        ? memory.raw_pointer(workarea, 32u)
+        : nullptr;
+    std::int32_t uid = 0;
+    if (raw != nullptr) {
+        if (count <= 0) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+        uid = static_cast<std::int32_t>(read_le32(raw + 16u));
+        if (uid < 0) return SCE_KERNEL_ERROR_LWMUTEX_NOT_FOUND;
+        const auto attr = read_le32(raw + 8u);
+        if (count != 1 && (attr & kMutexRecursive) == 0u) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+        if (static_cast<std::int32_t>(read_le32(raw + 4u)) != current_thread_id_) return SCE_KERNEL_ERROR_LWMUTEX_UNLOCKED;
+        const auto lock_count = static_cast<std::int32_t>(read_le32(raw + 0u));
+        if (lock_count - count > 0) { write_le32(raw + 0u, u(lock_count - count)); ctx.set_gpr(2, 0u); return 0; }
+        if (lock_count - count < 0) return SCE_KERNEL_ERROR_LWMUTEX_UNLOCK_UNDERFLOW;
+        write_le32(raw + 0u, 0u);
+        write_le32(raw + 4u, 0u);
+    } else {
+        if (!memory.contains(workarea, 32u)) return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
+        if (count <= 0) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+        uid = static_cast<std::int32_t>(memory.load32(workarea + 16u));
+        if (uid < 0) return SCE_KERNEL_ERROR_LWMUTEX_NOT_FOUND;
+        const auto attr = memory.load32(workarea + 8u);
+        if (count != 1 && (attr & kMutexRecursive) == 0u) return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+        if (static_cast<std::int32_t>(memory.load32(workarea + 4u)) != current_thread_id_) return SCE_KERNEL_ERROR_LWMUTEX_UNLOCKED;
+        const auto lock_count = static_cast<std::int32_t>(memory.load32(workarea + 0u));
+        if (lock_count - count > 0) { memory.store32(workarea + 0u, u(lock_count - count)); ctx.set_gpr(2, 0u); return 0; }
+        if (lock_count - count < 0) return SCE_KERNEL_ERROR_LWMUTEX_UNLOCK_UNDERFLOW;
+        memory.store32(workarea + 0u, 0u);
+        memory.store32(workarea + 4u, 0u);
+    }
+    if (__builtin_expect(lw_mutex_waiter_count_ != 0u, 0)) {
+        if (auto it = lw_mutexes_.find(uid); it != lw_mutexes_.end()) release_lw_mutex_waiters(rt, it->second);
+    }
     ctx.set_gpr(2, 0u);
-    preempt_if_needed(rt, ctx);
+    if (__builtin_expect(preempt_check_needed_, 0)) preempt_if_needed(rt, ctx);
     return 0;
 }
+
+KernelState *active_kernel_state() noexcept { return g_active_kernel; }
 
 void install_threadman_post_import_hook() {
     psprecomp::set_runtime_post_import_hook([](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {

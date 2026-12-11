@@ -42,6 +42,8 @@ public:
 [[nodiscard]] std::optional<std::string> normalize(std::string_view path);
 
 // ISO9660 image (PSP UMD). Lookups are case-insensitive, like the UMD driver.
+struct IsoCache;
+
 class IsoFileSystem final : public FileSystem {
 public:
     explicit IsoFileSystem(std::filesystem::path image);
@@ -61,6 +63,7 @@ private:
     void load_directory(const std::string &key, std::uint32_t lba, std::uint32_t size, int depth);
     std::shared_ptr<std::ifstream> stream_;
     std::shared_ptr<std::mutex> lock_;
+    std::shared_ptr<IsoCache> cache_;
     std::map<std::string, Node> nodes_; // upper-case path -> node ("" = root)
     std::size_t files_{};
 };

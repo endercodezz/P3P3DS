@@ -4,6 +4,7 @@
 #include <chrono> // P3P3DS profiling
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -35,6 +36,7 @@ RuntimePostDispatchHook g_post_dispatch_hook = nullptr;
 RuntimePreChainedCallHook g_pre_chained_call_hook = nullptr;
 RuntimePostChainedCallHook g_post_chained_call_hook = nullptr;
 RuntimeFallbackHook g_fallback_hook = nullptr; // P3P3DS interpreter fallback
+std::atomic<std::uint32_t> g_fn_table_gen{0u};
 }
 
 // Execution counter for a handful of guest addresses, armed by
@@ -117,8 +119,8 @@ void set_runtime_fallback_hook(RuntimeFallbackHook hook) noexcept {
 void set_runtime_post_import_hook(RuntimePostImportHook hook) noexcept { g_post_import_hook = hook; }
 std::uint64_t runtime_import_entry_generation() noexcept { return g_runtime_import_entry_generation; }
 // P3P3DS: see RuntimeProfile in runtime.hpp.
-RuntimeProfile &runtime_profile() noexcept { static RuntimeProfile profile; return profile; }
 namespace {
+RuntimeProfile g_runtime_profile;
 std::uint64_t profile_clock(const RuntimeProfile &p) noexcept {
     if (p.clock != nullptr) return p.clock();
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -159,6 +161,7 @@ struct HleTimer {
     }
 };
 } // namespace
+RuntimeProfile &runtime_profile() noexcept { return g_runtime_profile; }
 void set_runtime_thread_identity(std::int32_t uid, const std::string &name) noexcept {
     if (uid != g_runtime_thread_uid) ++g_runtime_thread_switch_generation_fast;
     g_runtime_thread_uid = uid;
@@ -329,7 +332,7 @@ bool Runtime::invoke_chained_call(AllegrexContext &ctx, GuestMemory::AotFastView
     // ownership without passing through run_starvation_boundary(). Keep the
     // generation guard here even in production; compile-time direct chains use
     // chain_context_invalidated_ and retain their cheaper hot path.
-    if (caller_generation != g_runtime_thread_switch_generation_fast) {
+    if (chain_context_invalidated_ || caller_generation != g_runtime_thread_switch_generation_fast) {
         (void)account_dispatch_work(ctx, false);
         return false;
     }
@@ -371,7 +374,7 @@ bool Runtime::invoke_chained_unit(AllegrexContext &ctx, std::uint32_t unit_index
 
     // A descendant scheduler boundary may have switched the PSP context while
     // this frame was active. Never let a stale native caller resume it.
-    if (caller_generation != g_runtime_thread_switch_generation_fast) {
+    if (chain_context_invalidated_ || caller_generation != g_runtime_thread_switch_generation_fast) {
         (void)account_dispatch_work(ctx, false);
         return false;
     }
@@ -471,10 +474,22 @@ const NidRegistry &Runtime::nids() const noexcept { return nids_; }
 
 void Runtime::register_function(std::uint32_t address, RecompiledFunction function, std::string name) {
     if (!function) throw Error("Attempted to register a null recompiled function");
+    g_fn_table_gen.fetch_add(1u, std::memory_order_relaxed);
     const std::string &pooled_name = *function_names_.insert(std::move(name)).first;  // P3P3DS
-    functions_[address] = FunctionEntry{function, &pooled_name};
+    const bool chainable = pooled_name.starts_with("recomp_unit_");
     const std::uint32_t c = memory_.canonical(address);
+#if defined(PSPRECOMP_DIRECT_WINDOW_MAX)
+    // P3P3DS: keep in-window entries only in direct_functions_ to save ~10+ MiB
+    // of map nodes and >15-byte heap strings on 3DS; sentinels and out-of-window
+    // dynamic PRX stubs stay in functions_.
+    if ((c & 3u) != 0u || c < GuestMemory::kPhysicalBase) {
+        functions_[address] = FunctionEntry{function, &pooled_name};
+        return;
+    }
+#else
+    functions_[address] = FunctionEntry{function, &pooled_name};
     if ((c & 3u) != 0u || c < GuestMemory::kPhysicalBase) return;
+#endif
 
     // The direct table covers only the window that actually holds registered
     // code.  Spanning the whole 32 MiB of guest RAM made it a 64 MiB array that
@@ -495,7 +510,6 @@ void Runtime::register_function(std::uint32_t address, RecompiledFunction functi
 #else
     constexpr bool in_window = true;
 #endif
-    const bool chainable = pooled_name.starts_with("recomp_unit_");
     if (in_window) {
     const auto shift_forward = [](std::vector<RecompiledFunction> &table, std::size_t slots) {
         std::vector<RecompiledFunction> grown(table.size() + slots, nullptr);
@@ -526,6 +540,11 @@ void Runtime::register_function(std::uint32_t address, RecompiledFunction functi
     // chaining would keep running the raw code instead of the wrapper.
     direct_chainable_[index] = chainable ? function : nullptr;
     }
+#if defined(PSPRECOMP_DIRECT_WINDOW_MAX)
+    else {
+        functions_[address] = FunctionEntry{function, &pooled_name};
+    }
+#endif
 
     if (!chainable && generated_unit_span_ != 0u && c >= generated_unit_base_) {
         const std::uint32_t unit_delta = c - generated_unit_base_;
@@ -539,6 +558,7 @@ void Runtime::register_function(std::uint32_t address, RecompiledFunction functi
 
 // P3P3DS: see runtime.hpp.
 void Runtime::unregister_function(std::uint32_t address) {
+    g_fn_table_gen.fetch_add(1u, std::memory_order_relaxed);
     functions_.erase(address);
     const std::uint32_t delta = memory_.canonical(address) - direct_base_;
     const std::size_t index = static_cast<std::size_t>(delta) / 4u;
@@ -589,7 +609,18 @@ void Runtime::register_hle(std::string library, std::uint32_t nid, HleFunction f
 }
 
 bool Runtime::has_function(std::uint32_t address) const { return lookup_function(address) != nullptr; }
-std::size_t Runtime::function_count() const noexcept { return functions_.size(); }
+
+std::size_t Runtime::function_count() const noexcept {
+#if defined(PSPRECOMP_DIRECT_WINDOW_MAX)
+    std::size_t count = functions_.size();
+    for (const auto fn : direct_functions_) {
+        if (fn != nullptr) ++count;
+    }
+    return count;
+#else
+    return functions_.size();
+#endif
+}
 
 void Runtime::set_game_root(std::filesystem::path root) { game_root_ = std::filesystem::weakly_canonical(std::move(root)); }
 const std::filesystem::path &Runtime::game_root() const noexcept { return game_root_; }
@@ -744,32 +775,50 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
         std::uint64_t next_heartbeat = heartbeat_every;
         const RuntimeStarvationHook starvation = g_starvation_hook;
         const std::uint64_t starvation_every = starvation != nullptr ? g_starvation_interval : 0u;
+        struct PcCacheSlot {
+            std::uint32_t pc{0xFFFFFFFFu};
+            RecompiledFunction fn{nullptr};
+        };
+        std::array<PcCacheSlot, 256u> pc_cache{};
+        std::uint32_t cache_gen = g_fn_table_gen.load(std::memory_order_relaxed);
         std::uint64_t executed_dispatches = 0u;
         for (; executed_dispatches < max_dispatches && !stopped_; ++executed_dispatches) {
             const std::uint32_t before = cpu_.pc;
             chain_context_invalidated_ = false;
             const std::int32_t dispatch_thread_uid = g_runtime_thread_uid;
-            // Most outer dispatches are ordinary AOT PCs.  Resolve those
-            // through the tiny generated-unit table first; the old per-PC
-            // table spans several MiB and an effectively random probe here can
-            // cost a cache/TLB miss at every outer return.  Any unit containing
-            // a host/import override is poisoned at registration and falls
-            // back to exact per-PC dispatch automatically.
-            // P3P3DS: with a fallback installed, require an exact entry; the
-            // unit table also answers for interior PCs that are not entries.
-            RecompiledFunction function = g_fallback_hook != nullptr ? nullptr : lookup_generated_unit(before);
-            if (function == nullptr) function = lookup_function(before);
+            const std::uint32_t gen = g_fn_table_gen.load(std::memory_order_relaxed);
+            if (__builtin_expect(gen != cache_gen, 0)) {
+                pc_cache.fill(PcCacheSlot{});
+                cache_gen = gen;
+            }
+            const std::size_t cache_slot = (before >> 2u) & 0xFFu;
+            RecompiledFunction function = pc_cache[cache_slot].pc == before ? pc_cache[cache_slot].fn : nullptr;
             if (function == nullptr) {
-                if (g_fallback_hook != nullptr && g_fallback_hook(*this, cpu_)) {
-                    if (!stopped_ && starvation_every != 0u && starvation != nullptr)
-                        (void)account_dispatch_work(cpu_, true);
-                    continue;
+                // Most outer dispatches are ordinary AOT PCs.  Resolve those
+                // through the tiny generated-unit table first; the old per-PC
+                // table spans several MiB and an effectively random probe here can
+                // cost a cache/TLB miss at every outer return.  Any unit containing
+                // a host/import override is poisoned at registration and falls
+                // back to exact per-PC dispatch automatically.
+                // P3P3DS: with a fallback installed, require an exact entry; the
+                // unit table also answers for interior PCs that are not entries.
+                function = g_fallback_hook != nullptr ? nullptr : lookup_generated_unit(before);
+                if (function == nullptr) function = lookup_function(before);
+                if (function == nullptr) {
+                    if (g_fallback_hook != nullptr && g_fallback_hook(*this, cpu_)) {
+                        if (!stopped_ && starvation_every != 0u && starvation != nullptr)
+                            (void)account_dispatch_work(cpu_, true);
+                        continue;
+                    }
+                    stop("No recompiled function registered at " + hex32(before));
+                    break;
                 }
-                stop("No recompiled function registered at " + hex32(before));
-                break;
+                pc_cache[cache_slot] = PcCacheSlot{before, function};
             }
             g_runtime_dispatch_pc = before;
+#if !defined(PSPRECOMP_AOT_PRODUCTION_FASTPATHS)
             count_pc(before);
+#endif
             if (g_pre_dispatch_hook != nullptr)
                 g_pre_dispatch_hook(*this, cpu_, before, dispatch_thread_uid);
             try {
@@ -1298,6 +1347,13 @@ void Runtime::invoke_native_fast_path(std::uint32_t address, AllegrexContext &ct
     ctx.gpr[0] = 0u;
 }
 
+} // namespace psprecomp
+// P3P3DS: what the game's thread runs right now, for the New 3DS diagnostic
+// sampler (0: guest code, an import stub address inside its HLE call, 1: GE
+// list processing, 3: per-frame host work).
+extern "C" { volatile std::uint32_t psp_host_phase = 0; volatile std::uint32_t psp_host_block = 0; }
+namespace psprecomp {
+
 void Runtime::invoke_import_cached(std::uint32_t slot, std::string_view library,
                                    std::uint32_t nid, AllegrexContext &ctx) {
     event("hle_hit", {{"nid", nid}, {"stub", ctx.pc}}, library);
@@ -1342,7 +1398,10 @@ void Runtime::invoke_import_cached(std::uint32_t slot, std::string_view library,
         const HleTimer hle_timer(library, nid, timed, shift, &duration);
         const std::uint64_t outer_entry = g_runtime_import_entry_generation; // P3P3DS: nested imports
         g_runtime_import_entry_generation = g_runtime_thread_switch_generation_fast;
+        const std::uint32_t outer_phase = psp_host_phase; // P3P3DS
+        psp_host_phase = ctx.pc;
         (*bound)(*this, ctx);
+        psp_host_phase = outer_phase;
         if (!stopped_ && g_post_import_hook != nullptr) g_post_import_hook(*this, ctx);
         g_runtime_import_entry_generation = outer_entry;
     }

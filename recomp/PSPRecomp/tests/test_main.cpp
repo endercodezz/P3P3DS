@@ -798,6 +798,34 @@ static void test_automatic_cfg_and_codegen() {
 #endif
 }
 
+static void test_stack_packet_codegen() {
+#ifdef PSPRECOMP_CODEGEN_PATH
+    const auto root = std::filesystem::temp_directory_path() / "psprecomp_stack_packet_test";
+    std::filesystem::create_directories(root);
+    const auto elf = root / "stack.elf", profile = root / "native.txt", output = root / "generated";
+    auto bytes = make_branch_delay_test_elf();
+    // A descending, contiguous save of four GPRs, followed by a write to
+    // the stack pointer. The latter must use the ordinary translated code.
+    for (unsigned i = 0; i < 4; ++i)
+        put32(bytes, 0x80 + i * 4, (0x2bu << 26) | (29u << 21) | ((19u - i) << 16) | (12u - 4*i));
+    put32(bytes, 0x90, 0x8FBD0000u); // lw sp, 0(sp)
+    { std::ofstream f(elf, std::ios::binary); f.write(reinterpret_cast<const char *>(bytes.data()), bytes.size()); }
+    { std::ofstream f(profile); f << "stack-range 0x08804000 0x0880401C\n"; }
+    const std::string command = shell_quote(std::filesystem::path(PSPRECOMP_CODEGEN_PATH)) + " " + shell_quote(elf)
+        + " --auto " + shell_quote(output) + " 0x08804000 64 --no-transfer-records --native-leaves " + shell_quote(profile);
+    require(std::system(shell_command(command).c_str()) == 0, "Stack packet generation failed");
+    {
+        std::ifstream f(output / "generated_unit_0000.cpp");
+        const std::string text((std::istreambuf_iterator<char>(f)), {});
+        require(text.find("std::memcpy(stack + 0, ctx.gpr.data() + 16, 16)") != std::string::npos,
+                "Stack register order or copy size changed");
+        require(text.find("ctx.gpr[29] = (aot_mem.aot_load32") != std::string::npos,
+                "Stack-pointer write must stay on its original path");
+    }
+    std::filesystem::remove_all(root);
+#endif
+}
+
 static void test_automatic_cross_unit_tail_chaining() {
 #ifndef PSPRECOMP_CODEGEN_PATH
     throw std::runtime_error("PSPRECOMP_CODEGEN_PATH was not provided by CMake");
@@ -1951,6 +1979,7 @@ int main() {
         test_codegen_vh2f_lowering();
         test_vfpu_branch_cfg_discovery();
         test_automatic_cfg_and_codegen();
+        test_stack_packet_codegen();
         test_automatic_cross_unit_tail_chaining();
         test_materialized_function_pointer_discovery();
         test_manual_cfg_out_of_line_block();

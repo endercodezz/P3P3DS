@@ -4,6 +4,7 @@
 #include "psprecomp/allegrex_context.hpp"
 #include "psprecomp/runtime.hpp"
 
+#include <algorithm>
 #include <iostream>
 
 namespace p3p3ds::hle {
@@ -17,8 +18,10 @@ void register_display_module(psprecomp::Runtime &runtime, KernelState &kernel) {
             const int height = static_cast<int>(ctx.gpr[6]);
             kernel.display().set_mode(mode, width, height);
             rt.event("display_mode", {{"mode",ctx.gpr[4]}, {"width",ctx.gpr[5]}, {"height",ctx.gpr[6]}});
-            std::cout << "[DISPLAY] sceDisplaySetMode(mode=" << mode
-                      << ", width=" << width << ", height=" << height << ")\n";
+            if (std::cout.rdbuf() != nullptr) {
+                std::cout << "[DISPLAY] sceDisplaySetMode(mode=" << mode
+                          << ", width=" << width << ", height=" << height << ")\n";
+            }
             ctx.set_gpr(2, 0u);
         });
 
@@ -31,14 +34,16 @@ void register_display_module(psprecomp::Runtime &runtime, KernelState &kernel) {
             const int sync = static_cast<int>(ctx.gpr[7]);
             kernel.display().set_framebuf(topaddr, bufferwidth, pixelformat, sync);
             rt.event("display_framebuffer", {{"address",topaddr},{"stride",ctx.gpr[5]},{"format",ctx.gpr[6]},{"sync",ctx.gpr[7]}});
-            std::cout << "\n====================================================\n"
-                      << "   [P3P3DS VISUAL PROBE] REAL PSP FRAMEBUFFER SET!\n"
-                      << "====================================================\n"
-                      << "  topaddr:      0x" << std::hex << topaddr << "\n"
-                      << "  bufferwidth:  " << std::dec << bufferwidth << "\n"
-                      << "  pixelformat:  " << pixelformat << " (0:565, 1:5551, 2:4444, 3:8888)\n"
-                      << "  sync:         " << sync << "\n"
-                      << "====================================================\n\n";
+            if (std::cout.rdbuf() != nullptr) {
+                std::cout << "\n====================================================\n"
+                          << "   [P3P3DS VISUAL PROBE] REAL PSP FRAMEBUFFER SET!\n"
+                          << "====================================================\n"
+                          << "  topaddr:      0x" << std::hex << topaddr << "\n"
+                          << "  bufferwidth:  " << std::dec << bufferwidth << "\n"
+                          << "  pixelformat:  " << pixelformat << " (0:565, 1:5551, 2:4444, 3:8888)\n"
+                          << "  sync:         " << sync << "\n"
+                          << "====================================================\n\n";
+            }
             ctx.set_gpr(2, 0u);
         });
 
@@ -88,8 +93,13 @@ void register_display_module(psprecomp::Runtime &runtime, KernelState &kernel) {
     // sceDisplayWaitVblankStartMultiCB(int vblanks)
     runtime.register_hle("sceDisplay", 0x77ED8B3Au,
         [&kernel](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
-            const auto count=static_cast<std::int32_t>(ctx.gpr[4]);
+            auto count=static_cast<std::int32_t>(ctx.gpr[4]);
             if (count<=0) { ctx.set_gpr(2,0x800001FEu); return; }
+            const auto &pace = kernel.display().double_wait_count;
+            if (count == 2 && pace) {
+                count = static_cast<int>(std::min(2u, pace(ctx.gpr[31])));
+                if (!count) { ctx.set_gpr(2,0); return; }
+            }
             auto &tm = kernel.threads();
             for (std::int32_t i=0;i<count;++i) kernel.display().advance_vblank();
             const auto deadline = (tm.vblank_count() + static_cast<std::uint64_t>(count)) * ThreadManager::kVblankPeriodUs;

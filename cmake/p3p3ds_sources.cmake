@@ -5,6 +5,7 @@ set(P3P3DS_CORE_SOURCES
     core/src/frontier.cpp
     core/src/interpreter.cpp
     core/src/vfs.cpp
+    core/src/host_worker.cpp
     core/src/sfo.cpp
     core/src/settings.cpp
     core/src/ui/bottom_ui.cpp
@@ -33,6 +34,8 @@ set(P3P3DS_CORE_SOURCES
     core/src/hle/ge.cpp
     core/src/hle/umd.cpp
     core/src/hle/audio.cpp
+    core/src/hle/native_layla.cpp
+    core/src/hle/native_minimap.cpp
 )
 
 # PSPRecomp runtime sources needed at run time (no host-only tools).

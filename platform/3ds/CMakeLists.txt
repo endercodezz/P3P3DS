@@ -23,7 +23,7 @@ set(P3P_ELF "${P3P_ROOT}/profiles/p3p/game/eboot.elf" CACHE FILEPATH "Decrypted 
 # Same flags as the P3P3DS Builder (platform/pc/builder/pipeline.cpp): GCSE and
 # scheduling cost 27 % of the compile time for 0.8 % of code (docs/3DS_PLATFORM.md 8.5).
 set(P3P_AOT_OPT "-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2" CACHE STRING "Optimization flags for the generated AOT units")
-set(P3P_AOT_HOT_OPT "-O2" CACHE STRING "Optimization flags for P3P_AOT_HOT_UNITS (profiles/p3p/config/aot_layout.cmake)")
+set(P3P_AOT_HOT_OPT "-O2 -fgcse -fschedule-insns2" CACHE STRING "Optimization flags for P3P_AOT_HOT_UNITS (profiles/p3p/config/aot_layout.cmake)")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -78,8 +78,10 @@ if(P3P_HAVE_GAME)
 add_custom_command(
     OUTPUT ${AOT_SOURCES} "${GEN_DIR}/generated_units.hpp"
     COMMAND "${P3P_PSP_RECOMP}" "${P3P_ELF}" --auto "${GEN_DIR}" "${P3P_AOT_LOAD_BASE}" "${P3P_AOT_UNIT_SPAN}" "${PATCH_LIST}" --no-transfer-records
+            --native-leaves "${P3P_ROOT}/profiles/p3p/config/native_leaves.txt"
     COMMAND "${Python3_EXECUTABLE}" "${P3P_ROOT}/tools/verify_aot_layout.py" "${GEN_DIR}" "${P3P_AOT_UNIT_COUNT}" "${P3P_AOT_UNIT_SPAN}"
     DEPENDS "${P3P_PSP_RECOMP}" "${P3P_ELF}" "${P3P_ROOT}/profiles/p3p/config/aot_layout.cmake" "${PATCH_LIST}"
+            "${P3P_ROOT}/profiles/p3p/config/native_leaves.txt"
     COMMENT "Generating P3P AOT units for 3DS (${P3P_AOT_UNIT_COUNT} x ${P3P_AOT_UNIT_SPAN} bytes)..."
     VERBATIM
 )
@@ -97,15 +99,21 @@ target_compile_definitions(psprecomp_runtime PRIVATE PSPRECOMP_DIRECT_WINDOW_MAX
 
 if(P3P_HAVE_GAME)
     add_library(p3p_aot STATIC ${AOT_SOURCES})
-    target_include_directories(p3p_aot PRIVATE "${GEN_DIR}")
+    target_include_directories(p3p_aot PRIVATE "${GEN_DIR}" "${P3P_ROOT}/profiles/p3p/config")
     target_link_libraries(p3p_aot PUBLIC psprecomp_runtime)
     separate_arguments(_aot_opt NATIVE_COMMAND "${P3P_AOT_OPT}")
-    separate_arguments(_aot_hot_opt NATIVE_COMMAND "${P3P_AOT_HOT_OPT}")
     # Per file, not per target: -O2 after -Os would keep the -fno-* flags.
     set_source_files_properties(${AOT_SOURCES} PROPERTIES COMPILE_OPTIONS "${_aot_opt}")
-    foreach(_unit IN LISTS P3P_AOT_HOT_UNITS)
-        set_source_files_properties("${GEN_DIR}/generated_unit_${_unit}.cpp" PROPERTIES COMPILE_OPTIONS "${_aot_hot_opt}")
-    endforeach()
+    if(P3P_AOT_HOT_OPT AND P3P_AOT_HOT_UNITS)
+        separate_arguments(_aot_hot_opt NATIVE_COMMAND "${P3P_AOT_HOT_OPT}")
+        foreach(_unit IN LISTS P3P_AOT_HOT_UNITS)
+            string(LENGTH "${_unit}" _len)
+            math(EXPR _pad "4 - ${_len}")
+            string(REPEAT "0" ${_pad} _zeros)
+            set_source_files_properties("${GEN_DIR}/generated_unit_${_zeros}${_unit}.cpp"
+                                        PROPERTIES COMPILE_OPTIONS "${_aot_hot_opt}")
+        endforeach()
+    endif()
 endif()
 
 add_library(p3p3ds_core STATIC ${P3P3DS_CORE_SOURCES})

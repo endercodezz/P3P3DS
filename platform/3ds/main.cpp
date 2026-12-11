@@ -16,10 +16,11 @@
 // The decrypted executable is read from romfs:/eboot.elf (embedded at build
 // time from the local build; it must match the generated AOT code).
 //
-// GE rendering runs on the PICA200 (gpu_renderer.cpp); audio outputs via NDSP (ndsp_audio.hpp, 44.1 kHz stereo).
+// GE rendering runs on the PICA200 (gpu_renderer.cpp); audio outputs via
+// NDSP (ndsp_audio.hpp, 44.1 kHz stereo; an empty sdmc:/p3p3ds/no_audio.txt disables it).
 // Frame dumps for comparison with the PC runner: dump_every = N (or the number
 // N in sdmc:/p3p3ds/dump_every.txt) saves the top screen every N vblanks to
-// sdmc:/p3p3ds/frames/.
+// sdmc:/p3p3ds/frames/ ("N FROM TO": only within that vblank window).
 // Movies: there is no H.264 decoder yet (pictures are black), so while the
 // game decodes movie frames START is pressed for it, which skips the opening
 // movie (checked on the PC runner: title screen 0.6 s after START instead of
@@ -28,9 +29,13 @@
 // play_movies turns this off.
 // Short slowdowns: profile_seconds writes the time split of every second to
 // sdmc:/p3p3ds/profile_seconds.csv.
+// Frame cadence: frame_pacing.txt (FROM TO guest vblanks) buffers top-screen
+// submissions in RAM and writes frame_pacing.csv after the run.
 // Renderer trace: gpu_trace writes the first 1,200 presents and their
 // screen-space draws to sdmc:/p3p3ds/gpu_trace.log.
 #include "p3p3ds/hle/hle_modules.hpp"
+#include "p3p3ds/hle/native_overrides.hpp"
+#include "p3p_native_matrix.hpp"
 #include "p3p3ds/input.hpp"
 #include "p3p3ds/interpreter.hpp"
 #include "p3p3ds/kernel_state.hpp"
@@ -40,6 +45,10 @@
 #include "p3p3ds/ui/font.hpp"
 #include "p3p3ds/vfs.hpp"
 #include "bootstrap_expectations.hpp"
+#include "p3p_battle_state.hpp"
+#include "p3p_attack_motion.hpp"
+#include "p3p_field_walk.hpp"
+#include "native_overrides.hpp" // profiles/p3p/config: minimap constants
 #include "mod_paths.hpp"
 #include "gpu_renderer.hpp"
 #include "ndsp_audio.hpp"
@@ -50,6 +59,7 @@
 #include <3ds.h>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <cstdio>
 #include <deque>
@@ -81,7 +91,9 @@ void apply_generated_patches(GuestMemory &);
 // hold the 32 MiB guest RAM; a fixed linear size gives the rest to the heap.
 extern "C" {
 u32 __stacksize__ = 1024u * 1024u;
-u32 __ctru_linear_heap_size = 12u * 1024u * 1024u;
+// 14 MiB since frame overlap (GpuRenderer::set_pipeline) keeps a second 1.25 MiB
+// vertex area; the normal heap had ~21 MiB unused at 12 MiB (hardware report).
+u32 __ctru_linear_heap_size = 14u * 1024u * 1024u;
 }
 
 // Heap diagnostics for the report: size of the last allocation that failed.
@@ -105,6 +117,25 @@ void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 #define P3P3DS_BUILD_ID "unknown"
 #endif
 
+extern "C" volatile std::uint32_t psp_host_phase; // runtime.cpp (diagnostic sampler)
+extern "C" volatile std::uint32_t psp_host_block; // set only by block-trace builds
+namespace psprecomp {
+static unsigned field_stride_updates;
+float field_stride_factor(Runtime &rt) {
+    static u64 last_tick;
+    static std::uint64_t last_map;
+    const auto map = p3p3ds::hle::native_override_stats().minimap_calls;
+    const auto now = svcGetSystemTick();
+    const bool consecutive = last_tick && map == last_map + 1;
+    last_map = map;
+    const auto elapsed = now - last_tick;
+    last_tick = now;
+    if (!consecutive || rt.memory().load32(p3p3ds::profile::battle::kBattleWork)) return 1.0f;
+    ++field_stride_updates;
+    return field_walk_scale(static_cast<double>(elapsed) / SYSCLOCK_ARM11);
+}
+}
+
 namespace {
 constexpr const char *kAuthor = "enderlit aka endercodezz";
 constexpr const char *kBase = "sdmc:/p3p3ds";
@@ -120,6 +151,10 @@ struct Stats {
     std::uint32_t last_topaddr{};
     double fps{}, vblank_rate{};
     std::uint32_t buttons{};
+    bool field_pad_tuned{};
+    unsigned attack_updates{};
+    double last_attack_window_s{};
+    int raw_x{}, raw_y{}, psp_x{128}, psp_y{128};
     std::string status{"booting"};
     std::string iso;
     std::string cores; // probe_cores() at start
@@ -128,7 +163,11 @@ struct Stats {
     // rendering and everything of the vblank wait) and rendering by the
     // shared profilers.
     u64 run_start_ticks{}, present_ticks{}, idle_ticks{}, ui_ticks{};
+    // Frame dumps: every dump_every vblanks inside any of the first dump_windows
+    // [from, to) windows (one unbounded window when the file names none).
     std::uint64_t dump_every{};
+    std::uint64_t dump_from[4]{}, dump_to[4]{~0ull};
+    unsigned dump_windows{1};
     bool skip_movies{true};
     std::uint64_t movie_vblanks{}, movie_frames_seen{};
     // Memory over the run (sample_memory, once per second): heap in use now,
@@ -210,6 +249,30 @@ double ticks_to_s(u64 ticks) { return static_cast<double>(ticks) / SYSCLOCK_ARM1
 constexpr double kNsPerTick = 1e9 / SYSCLOCK_ARM11;
 std::uint64_t profile_ticks() noexcept { return svcGetSystemTick(); }
 
+struct FramePacingSample {
+    std::uint64_t vblank{}, guest_us{}, underruns{}, audible_underruns{};
+    u64 submitted_tick{};
+    std::uint64_t display_seq{}, source_seq{};
+    std::uint32_t seq{}, topaddr{};
+};
+
+void write_frame_pacing(const std::vector<FramePacingSample> &samples, u64 start) {
+    if (samples.empty()) return;
+    FILE *f = std::fopen("sdmc:/p3p3ds/frame_pacing.csv", "w");
+    if (!f) return;
+    std::fputs("seq,vblank,wall_us,guest_us,display_seq,topaddr,source_seq,underruns,audible_underruns\n", f);
+    for (const auto &s : samples) {
+        if (s.submitted_tick == 0u) continue;
+        std::fprintf(f, "%lu,%llu,%.0f,%llu,%llu,0x%08lx,%llu,%llu,%llu\n",
+                     static_cast<unsigned long>(s.seq), static_cast<unsigned long long>(s.vblank),
+                     ticks_to_s(s.submitted_tick - start) * 1e6, static_cast<unsigned long long>(s.guest_us),
+                     static_cast<unsigned long long>(s.display_seq), static_cast<unsigned long>(s.topaddr),
+                     static_cast<unsigned long long>(s.source_seq), static_cast<unsigned long long>(s.underruns),
+                     static_cast<unsigned long long>(s.audible_underruns));
+    }
+    std::fclose(f);
+}
+
 // Cumulative time counters, sampled once per second; the report shows the
 // split over the last 10 s next to the run average, so slow places show up.
 struct TimeSample {
@@ -217,57 +280,158 @@ struct TimeSample {
     u64 prep{}, vertex{}, uniform{}, submit{}; // GPU renderer steps (GpuStats)
     u64 fill{};                                // model vertices into the arena (part of vertex)
     u64 gpu_busy{}, gpu_wait{};                // GE worker busy; game's thread waiting for it
+    u64 pica{}, pica_frames{}, splits{};       // GpuStats pica_ticks, pica_frames, splits
+    u64 prep_draws{}, prep_draws16{};          // GpuStats: draws, those into 16-bit framebuffers
+    u64 pica_vertices{}, skin_vertices{}, uniform_sets{}, cmd_words{}, rt_binds{}, gpu_draws{};
+    u64 lit_vertices{}, light_terms{};
+    u64 vp_wait[3]{}, vp_frames[3]{}; // GpuStats: FrameBegin wait and frames by clip kind
+    u64 arena_peak{}, index_peak{}, cmd_peak{};
+    u64 lf_wait[2]{}, lf_frames[2]{}, fast_light_terms{};
+    u64 gaps{}, gap_us{}, knee{}, clipped{}, max_gap_us{}, joined{}, fade_outs{};
+    u64 skipped_frames{}, gpu_busy_ticks{}, gpu_frames_done{};
     double vc_hits{}, vc_uses{};               // vertex cache hits / model draws that asked it
     double guest_us{}, hle_ns{}, render_ns{}, io_ns{}, io_bytes{}, hle_calls{};
+    double pump_ns{}, ge_commands{};
     std::uint64_t vblanks{}, game_frames{};
 };
 std::deque<TimeSample> g_samples;
 // sdmc:/p3p3ds/profile_seconds.txt present: one CSV line per second with the
 // split of that second, to find short slowdowns the 10 s report averages out.
 FILE *g_seconds_log = nullptr;
+// With profile_seconds.txt: one line per long vblank period (log_frame).
+FILE *g_stall_log = nullptr;
+
+// Virtual-clock floor, sdmc:/p3p3ds/time_floor.txt (optional slack in ms,
+// default 33): while guest code runs long between vblanks, the virtual clock
+// follows real time minus the pacing offset and the slack (ThreadManager::
+// set_time_floor), so the game's audio thread keeps being scheduled and the
+// mixer, which releases audio only up to guest time, keeps the NDSP fed.
+struct TimeFloor {
+    u64 run_start_ticks{};
+    double wall_minus_guest_us{};
+    double slack_us{33000.0};
+    bool started{};
+};
+TimeFloor g_time_floor;
+
+std::uint64_t guest_time_floor(void *) {
+    if (!g_time_floor.started) return 0u;
+    const double wall_us =
+        static_cast<double>(svcGetSystemTick() - g_time_floor.run_start_ticks) * 1e6 / static_cast<double>(SYSCLOCK_ARM11);
+    const double floor = wall_us - g_time_floor.wall_minus_guest_us - g_time_floor.slack_us;
+    return floor > 0.0 ? static_cast<std::uint64_t>(floor) : 0u;
+}
+// With profile_seconds.txt: one line per texture conversion (write_upload_log).
+FILE *g_tex_log = nullptr;
+std::vector<p3p3ds::n3ds::UploadRecord> g_upload_records;
+// The part of AsyncStats::drain_wait spent in the drain before aptMainLoop.
+u64 g_pre_apt_drain_ticks = 0;
+u64 g_worker_retry_wait_ticks = 0;
+u64 g_apt_ticks = 0;
+u64 g_upload_log_ticks = 0;
+std::atomic<std::uint32_t> g_frame_seq{0}; // presented vblanks (stalls.csv "seq")
+struct FrameMark {
+    u64 tick{}, idle{}, present{}, ui{}, io{}, io_bytes{}, render{}, pre_apt{}, drain{}, full{}, hash{}, upload{};
+    u64 pump{}, ge_callbacks{}, worker_wait{}, worker_busy{}, apt{}, upload_log{}, ge_window{}, gpu_busy{};
+    u64 g_wait{}, g_prep{}, g_vertex{}, g_uniform{}, g_submit{}, g_draws{}, g_fast{};
+    u64 pica{}, splits{};
+    std::uint64_t ge_commands{}, worker_submitted{}, worker_completed{}, worker_retries{};
+    std::uint64_t guest_us{}, und{}, aud{};
+};
 // Longest rewrite of report.txt so far (shown as `sd max`) and rewrites so far.
 std::atomic<std::uint32_t> g_report_write_max_ms{};
 std::atomic<std::uint32_t> g_report_writes{};
+std::atomic<std::uint32_t> g_snapshot_writes{};
 
-// 3DS buttons -> PSP buttons by position (PSP: Cross bottom, Circle right,
-// Square left, Triangle top).
+// New 3DS controls for the PSP input port.
 class HidSource final : public p3p3ds::input::InputSource {
 public:
     p3p3ds::input::PadState sample(std::uint64_t) override { return pad; }
     p3p3ds::input::PadState pad;
-    void poll() {
+    void poll(std::uint64_t) {
         hidScanInput();
         const u32 held = hidKeysHeld();
         using namespace p3p3ds::input::button;
         static constexpr std::pair<u32, std::uint32_t> kMap[] = {
             {KEY_DUP, Up}, {KEY_DDOWN, Down}, {KEY_DLEFT, Left}, {KEY_DRIGHT, Right},
             {KEY_START, Start}, {KEY_SELECT, Select}, {KEY_L, LTrigger}, {KEY_R, RTrigger},
-            {KEY_B, Cross}, {KEY_A, Circle}, {KEY_Y, Square}, {KEY_X, Triangle},
+            {KEY_A, Cross}, {KEY_B, Circle}, {KEY_Y, Square}, {KEY_X, Triangle},
         };
         p3p3ds::input::PadState p;
         for (const auto &[from, to] : kMap)
             if (held & from) p.buttons |= to;
         circlePosition c;
         hidCircleRead(&c); // about -156..156
+        raw = c;
         auto axis = [](int v) { return static_cast<std::uint8_t>(std::clamp(128 + v * 127 / 156, 0, 255)); };
         p.analog_x = axis(c.dx);
         p.analog_y = axis(-c.dy);
+        // Outside active Tartarus 3D free-roam, menus read only the D-pad: there a
+        // deliberate Circle Pad tilt also holds the D-pad direction of its dominant
+        // axis (the game repeats held directions itself). Hysteresis: on at 50 %
+        // tilt, off below 30 %.
+        cpad_dir = 0u;
+        in_battle = memory && memory->load32(p3p3ds::profile::battle::kBattleWork) != 0u;
+        const bool in_tartarus_walk = !in_battle && memory && psprecomp::tartarus_walk_active(*memory);
+        if (in_tartarus_walk) {
+            // Preserve heading for gentle walks. The tuned movement gate
+            // opens at 13, below the original field dead zone of 48.
+            const int x = int(p.analog_x) - 128;
+            const int y = int(p.analog_y) - 128;
+            const int peak = std::max(std::abs(x), std::abs(y));
+            if (peak > 12 && peak < 64) {
+                // Even a diagonal at this floor stays below the run gate (100).
+                p.analog_x = static_cast<std::uint8_t>(128 + x * 64 / peak);
+                p.analog_y = static_cast<std::uint8_t>(128 + y * 64 / peak);
+            }
+            if (held & KEY_CSTICK_LEFT) p.buttons |= LTrigger;
+            if (held & KEY_CSTICK_RIGHT) p.buttons |= RTrigger;
+        } else {
+            const int ax = std::abs(c.dx), ay = std::abs(c.dy);
+            const bool horizontal = ax > ay;
+            const int mag = horizontal ? ax : ay;
+            const std::uint32_t dir = horizontal ? (c.dx > 0 ? Right : Left) : (c.dy > 0 ? Up : Down);
+            if (mag >= 78 || (dir == last_cpad_dir && mag >= 47)) cpad_dir = dir;
+            p.buttons |= cpad_dir;
+        }
+        last_cpad_dir = cpad_dir;
         pad = p;
     }
+    const psprecomp::GuestMemory *memory = nullptr;
+    circlePosition raw{};
+    std::uint32_t cpad_dir = 0u, last_cpad_dir = 0u;
+    bool in_battle = false;
 };
 
 p3p3ds::n3ds::GpuRenderer *g_gpu = nullptr;
+// sdmc:/p3p3ds/gpu_split.txt: "off" disables splitting GPU frames (GpuRenderer::set_split),
+// "ab" switches it off and on every 10 s for a same-run comparison; default on.
+int g_split_mode = 1;
+// sdmc:/p3p3ds/gpu_probe.txt: GPU cost probe (GpuRenderer::set_probe), modes 0-4 for 3 s
+// each in turn, splitting off so pica_ms is the whole GPU time of a frame. Wrong pictures.
+bool g_probe = false;
+// sdmc:/p3p3ds/gpu_native.txt: "off" draws at the PSP's 480x272 instead of 400x240
+// (GpuRenderer::set_native), "ab" switches every 10 s; default on.
+int g_native_mode = 1;
+// gpu_trace.txt with a vblank number: the GPU trace starts at that vblank (0: not pending).
+std::uint64_t g_trace_vblank = 0;
+std::uint32_t g_trace_presents = 12000; // presents traced from g_trace_vblank
+// sdmc:/p3p3ds/gpu_pipe.txt: "off" disables overlapping GPU frames (GpuRenderer::set_pipeline),
+// "ab" switches every 10 s; default on (also needed for frame skipping).
+int g_pipe_mode = 1;
+bool g_probe_shader = false; // gpu_probe.txt says "shader": cycle modes 0, 6, 7 instead
+p3p3ds::n3ds::NdspAudioOutput *g_audio = nullptr;
+const p3p3ds::hle::AudioState *g_audio_state = nullptr; // gap counters (AudioState::gap_stats)
+// Hardware audio gaps observed up to ~73 ms; 80 ms lag keeps streams continuous.
+constexpr std::uint32_t kAudioLagMs = 80;
+std::uint32_t g_audio_lag_ms = 0;
+bool g_audio_disabled_by_file = false;
 // Texture pack state for the report: "<n> textures", an error, or empty (no pack).
 std::string g_texture_pack;
 // The GE back end on core 2 (nullptr: the renderer runs on the game's thread).
 // Everything that touches citro3d goes through it: posted in order, or called
 // once the worker is idle.
 p3p3ds::ge::AsyncRenderer *g_async = nullptr;
-p3p3ds::n3ds::NdspAudioOutput *g_audio = nullptr;
-bool g_audio_disabled = false;
-// Late audio buffers up to 80 ms continue the stream seamlessly with matching
-// output lag so long frames do not produce silence gaps.
-constexpr std::uint32_t kAudioLagMs = 80;
 Thread g_gpu_thread = nullptr;
 bool start_gpu_thread(void (*entry)(void *), void *arg) {
     s32 priority = 0x30;
@@ -282,7 +446,48 @@ void join_gpu_thread() {
     g_gpu_thread = nullptr;
 }
 void gpu_pause() { svcSleepThread(20000); } // 20 us between polls of the queue
-void gpu_present(psprecomp::GuestMemory &memory, const p3p3ds::hle::DisplayFramebufInfo &fb) {
+LightEvent g_gpu_wake;
+void gpu_sleep() { LightEvent_WaitTimeout(&g_gpu_wake, 1000000); } // at most 1 ms (a missed wake)
+void gpu_wake() { LightEvent_Signal(&g_gpu_wake); }
+// Host worker (large UMD reads, native decompression; p3p3ds/host_worker.hpp)
+// on core 2, one priority step below the GE worker, so a long job never holds
+// up rendering; it sleeps on an event while there is nothing to do.
+Thread g_host_thread = nullptr;
+const p3p3ds::HostWorker *g_host_worker = nullptr; // for the report
+LightEvent g_host_wake;
+bool start_host_thread(void (*entry)(void *), void *arg) {
+    s32 priority = 0x30;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    LightEvent_Init(&g_host_wake, RESET_ONESHOT);
+    g_host_thread = threadCreate(entry, arg, 64u << 10, std::min<s32>(priority + 1, 0x3F), 2, false);
+    return g_host_thread != nullptr;
+}
+void join_host_thread() {
+    if (g_host_thread == nullptr) return;
+    threadJoin(g_host_thread, U64_MAX);
+    threadFree(g_host_thread);
+    g_host_thread = nullptr;
+}
+void host_signal() { LightEvent_Signal(&g_host_wake); }
+void host_idle_wait() { LightEvent_Wait(&g_host_wake); }
+void host_retry_wait() {
+    const u64 start = g_stall_log != nullptr ? svcGetSystemTick() : 0;
+    svcSleepThread(500000);
+    if (g_stall_log != nullptr) g_worker_retry_wait_ticks += svcGetSystemTick() - start;
+}
+void gpu_present(psprecomp::GuestMemory &memory, const p3p3ds::hle::DisplayFramebufInfo &fb, FramePacingSample *sample) {
+    if (sample != nullptr) {
+        const auto present_and_sample = [&memory, fb, sample](p3p3ds::ge::GeRenderer &) {
+            g_gpu->present(memory, fb);
+            // Timestamp the submission or no-op. GX completion and scanout are later.
+            sample->submitted_tick = svcGetSystemTick();
+            sample->display_seq = g_gpu->presented_content_count();
+            sample->source_seq = g_gpu->presented_source_version();
+        };
+        if (g_async != nullptr) g_async->post(present_and_sample);
+        else present_and_sample(*g_gpu);
+        return;
+    }
     if (g_async == nullptr) {
         g_gpu->present(memory, fb);
         return;
@@ -329,7 +534,6 @@ struct RunnerSetting {
 constexpr RunnerSetting kSettings[] = {
     {{"play_movies", "0", "play_movies.txt"}, "Play the opening movie", false, false},
     {{"report_live", "0", "report_live.txt"}, "Save the report every 5 s", false, false},
-    {{"audio", "1", "no_audio.txt", true}, "Audio output (NDSP)", true, false},
     {{"ge_async", "1", "no_ge_async.txt", true}, "GE display lists on core 2", true, true},
     {{"gpu_thread", "1", "no_gpu_thread.txt", true}, "GPU renderer on core 2", true, true},
     {{"vertex_cache", "1", "no_vertex_cache.txt", true}, "Vertex cache", true, true},
@@ -451,7 +655,7 @@ void bottom_credits() {
 }
 
 // Save/load list dialogs of sceUtilitySavedata (the PSP draws them as system
-// UI): shown on the bottom screen. D-Pad chooses, B confirms (Cross), A goes
+// UI): shown on the bottom screen. D-Pad chooses, A confirms (Cross), B goes
 // back (Circle); saving over an existing slot asks again. The game receives
 // no buttons while the menu is open, nor until every button is released.
 struct SaveMenu {
@@ -472,7 +676,8 @@ void draw_save_menu(const p3p3ds::hle::SavedataDialog &d, const SaveMenu &menu) 
     view.cursor = menu.cursor;
     const auto &sel = d.slots[static_cast<std::size_t>(menu.cursor)];
     view.detail = sel.exists ? sel.detail : std::string();
-    view.hint = menu.confirm ? tr("save.overwrite", "Overwrite this save?  B: yes  A: no") : tr("save.hint", "D-Pad: choose  B: confirm  A: back");
+    view.hint = menu.confirm ? tr("save.overwrite", "Overwrite this save?  A: yes  B: no")
+                             : tr("save.hint", "Stick/D-Pad: choose  A: ok  B: back");
     g_bottom.ui->show_save_list(std::move(view));
 }
 
@@ -494,14 +699,14 @@ bool update_save_menu(p3p3ds::hle::SavedataUtility &sd, SaveMenu &menu) {
         menu.cursor = best < 0 ? 0 : best;
     }
     const u32 repeat = hidKeysDownRepeat(), pressed = hidKeysDown();
-    if (!menu.confirm && (repeat & KEY_DUP)) { menu.cursor = (menu.cursor + n - 1) % n; menu.dirty = true; }
-    if (!menu.confirm && (repeat & KEY_DDOWN)) { menu.cursor = (menu.cursor + 1) % n; menu.dirty = true; }
-    if (pressed & KEY_B) {
+    if (!menu.confirm && (repeat & KEY_UP)) { menu.cursor = (menu.cursor + n - 1) % n; menu.dirty = true; }
+    if (!menu.confirm && (repeat & KEY_DOWN)) { menu.cursor = (menu.cursor + 1) % n; menu.dirty = true; }
+    if (pressed & KEY_A) {
         const bool overwrite = d->kind != p3p3ds::hle::SavedataDialog::Kind::Load && d->slots[static_cast<std::size_t>(menu.cursor)].exists;
         if (overwrite && !menu.confirm) { menu.confirm = true; menu.dirty = true; }
         else { sd.resolve(menu.cursor); menu.active = false; g_bottom.ui->hide_save_list(); return true; }
     }
-    if (pressed & KEY_A) {
+    if (pressed & KEY_B) {
         if (menu.confirm) { menu.confirm = false; menu.dirty = true; }
         else { sd.resolve(-1); menu.active = false; g_bottom.ui->hide_save_list(); return true; }
     }
@@ -510,6 +715,8 @@ bool update_save_menu(p3p3ds::hle::SavedataUtility &sd, SaveMenu &menu) {
 }
 std::uint64_t g_skip_presses = 0;
 
+std::string g_marks; // autotest segment starts (report line "marks")
+
 // Unattended runs (sdmc:/p3p3ds/autotest/, for measuring on hardware or in
 // Azahar without anyone at the controls): input.txt is a vblank-keyed input
 // script (core/include/p3p3ds/input.hpp) added to the buttons, savedata.txt a
@@ -517,9 +724,27 @@ std::uint64_t g_skip_presses = 0;
 // which the run ends (report written, app closed), dump_every.txt as in
 // sdmc:/p3p3ds/, and ms0/ the memory stick used instead of sdmc:/p3p3ds/ms0
 // (so the player's own saves are not touched).
+// input.txt may be split into segments by "@idle <N>" lines: a segment's
+// times are relative to its own start, which waits until the host worker (large
+// reads, decompression, save files) took no new job for N vblanks, i.e. the
+// previous load finished. Routes then survive builds that load faster or slower.
+// "@idle <N> align <D>" also waits until the game's last controller read
+// (sceCtrlReadBuffer*) is D vblanks back, so taps fall on the same game frames
+// at any CPU speed (the game reads every second vblank at 30 fps). The report's
+// marks give each segment's start as seg<i>@<vblank>/<vblanks since that read>.
+struct AutotestSegment {
+    std::uint64_t wait_idle{};   // vblanks without a new worker job before starting
+    std::int64_t align{-1};      // required vblanks since the game's last controller read; -1: any
+    std::uint64_t last_time{};   // last event time in the segment (relative)
+    std::unique_ptr<p3p3ds::input::InputScript> script;
+};
 struct Autotest {
     bool active{};
     std::unique_ptr<p3p3ds::input::InputScript> script;
+    std::vector<AutotestSegment> segments;
+    std::size_t segment{};
+    bool segment_started{};
+    std::uint64_t segment_start{}, idle_vblanks{}, last_jobs{}, large_ticket{};
     int savedata_slot{-1};
     std::uint64_t stop_vblank{};
     std::string ms0;
@@ -542,7 +767,35 @@ Autotest load_autotest() {
     const std::string input = read_text(dir + "/input.txt");
     if (input.empty()) return a;
     a.active = true;
-    a.script = std::make_unique<p3p3ds::input::InputScript>(p3p3ds::input::InputScript::parse(input));
+    {   // "@idle N" segments (see AutotestSegment)
+        AutotestSegment current;
+        std::string text;
+        auto flush = [&] {
+            current.script = std::make_unique<p3p3ds::input::InputScript>(p3p3ds::input::InputScript::parse(text));
+            a.segments.push_back(std::move(current));
+            current = AutotestSegment{};
+            text.clear();
+        };
+        std::size_t pos = 0;
+        while (pos < input.size()) {
+            std::size_t end = input.find('\n', pos);
+            if (end == std::string::npos) end = input.size();
+            const std::string line = input.substr(pos, end - pos);
+            pos = end + 1;
+            if (line.rfind("@idle", 0) == 0) {
+                flush();
+                char *rest = nullptr;
+                current.wait_idle = std::strtoull(line.c_str() + 5, &rest, 10);
+                if (const char *al = std::strstr(rest, "align")) current.align = std::strtoll(al + 5, nullptr, 10);
+                continue;
+            }
+            const std::uint64_t t = std::strtoull(line.c_str(), nullptr, 10);
+            if (!line.empty() && std::isdigit(static_cast<unsigned char>(line[0]))) current.last_time = std::max(current.last_time, t);
+            text += line;
+            text += '\n';
+        }
+        flush();
+    }
     a.savedata_slot = std::atoi(read_text(dir + "/savedata.txt").c_str());
     a.stop_vblank = std::strtoull(read_text(dir + "/stop.txt").c_str(), nullptr, 10);
     std::error_code ec;
@@ -604,6 +857,15 @@ std::string gpu_text() {
 }
 
 TimeSample time_sample(const Stats &s, std::uint64_t guest_us) {
+    TimeSample gap_part;
+    if (g_audio_state != nullptr) {
+        const auto &g = g_audio_state->gap_stats();
+        gap_part.gaps = g.gaps; gap_part.gap_us = g.gap_us; gap_part.max_gap_us = g.max_gap_us; gap_part.joined = g.joined;
+    }
+    if (g_audio != nullptr) {
+        const auto a = g_audio->stats();
+        gap_part.knee = a.knee; gap_part.clipped = a.clipped; gap_part.fade_outs = a.fade_outs;
+    }
     TimeSample t;
     t.wall = svcGetSystemTick() - s.run_start_ticks;
     t.present = s.present_ticks;
@@ -619,6 +881,19 @@ TimeSample time_sample(const Stats &s, std::uint64_t guest_us) {
         t.uniform = g.uniform_ticks;
         t.submit = g.submit_ticks;
         t.fill = g.fill_ticks;
+        t.pica = g.pica_ticks;
+        t.pica_frames = g.pica_frames;
+        t.splits = g.splits;
+        t.prep_draws = g.prep_draws;
+        t.prep_draws16 = g.prep_draws16;
+        t.pica_vertices = g.pica_vertices; t.skin_vertices = g.skin_vertices; t.uniform_sets = g.uniform_sets;
+        t.cmd_words = g.cmd_words; t.rt_binds = g.rt_binds; t.gpu_draws = g.draws;
+        t.lit_vertices = g.lit_vertices; t.light_terms = g.light_terms;
+        for (int i = 0; i < 3; ++i) { t.vp_wait[i] = g.vp_wait[i]; t.vp_frames[i] = g.vp_frames[i]; }
+        t.arena_peak = g.arena_peak; t.index_peak = g.index_peak; t.cmd_peak = g.cmd_peak_words;
+        for (int i = 0; i < 2; ++i) { t.lf_wait[i] = g.lf_wait[i]; t.lf_frames[i] = g.lf_frames[i]; }
+        t.fast_light_terms = g.fast_light_terms;
+        t.skipped_frames = g.skipped_frames; t.gpu_busy_ticks = g.gpu_busy_ticks; t.gpu_frames_done = g.gpu_frames_done;
         if (g_async != nullptr) {
             const auto &a = g_async->async_stats();
             t.gpu_busy = a.busy.load(std::memory_order_relaxed);
@@ -633,10 +908,14 @@ TimeSample time_sample(const Stats &s, std::uint64_t guest_us) {
     t.hle_ns = static_cast<double>(psprecomp::runtime_profile().hle_ns) * kNsPerTick;
     t.hle_calls = static_cast<double>(psprecomp::runtime_profile().hle_calls);
     t.render_ns = static_cast<double>(p3p3ds::host_profile().render_ns) * kNsPerTick;
+    t.pump_ns = static_cast<double>(p3p3ds::host_profile().ge_pump_ns) * kNsPerTick;
+    t.ge_commands = static_cast<double>(p3p3ds::host_profile().ge_commands);
     t.io_ns = static_cast<double>(p3p3ds::host_profile().io_ns) * kNsPerTick;
     t.io_bytes = static_cast<double>(p3p3ds::host_profile().io_bytes);
     t.vblanks = s.frames;
     t.game_frames = s.game_frames;
+    t.gaps = gap_part.gaps; t.gap_us = gap_part.gap_us; t.max_gap_us = gap_part.max_gap_us;
+    t.knee = gap_part.knee; t.clipped = gap_part.clipped; t.joined = gap_part.joined; t.fade_outs = gap_part.fade_outs;
     return t;
 }
 
@@ -649,14 +928,19 @@ struct Split { double wall, aot, hle, ge, io, present, idle, ui; };
 Split split_of(const TimeSample &a, const TimeSample &b) {
     Split s{};
     s.wall = ticks_to_s(b.wall - a.wall);
-    const double hle = (b.hle_ns - a.hle_ns) / 1e9;
     s.ge = (b.render_ns - a.render_ns) / 1e9;
     s.io = (b.io_ns - a.io_ns) / 1e9;
     s.present = ticks_to_s(b.present - a.present);
     s.idle = ticks_to_s(b.idle - a.idle);
     s.ui = ticks_to_s(b.ui - a.ui);
-    s.aot = s.wall - hle;
-    s.hle = hle - s.ge - s.io - s.present - s.idle - s.ui;
+    if (psprecomp::runtime_profile().enabled) {
+        const double hle = (b.hle_ns - a.hle_ns) / 1e9;
+        s.aot = s.wall - hle;
+        s.hle = hle - s.ge - s.io - s.present - s.idle - s.ui;
+    } else {
+        s.aot = std::max(0.0, s.wall - s.ge - s.io - s.present - s.idle - s.ui);
+        s.hle = 0.0;
+    }
     return s;
 }
 
@@ -667,12 +951,21 @@ std::string split_text(const char *label, const TimeSample &a, const TimeSample 
     if (s.wall <= 0) return {};
     auto pct = [&s](double v) { return 100.0 * v / s.wall; };
     char buf[320];
-    std::snprintf(buf, sizeof buf,
-        "%s: speed %3.0f%%  (%% of time)\n"
-        " aot %2.0f hle %2.0f ge %2.0f io %2.0f pres %2.0f idle %2.0f\n"
-        " ge: hash %.1f tex %.1f wait %.1f ui %.1f\n",
-        label, 100.0 * (b.guest_us - a.guest_us) / 1e6 / s.wall, pct(s.aot), pct(s.hle), pct(s.ge), pct(s.io), pct(s.present), pct(s.idle),
-        pct(ticks_to_s(b.hash - a.hash)), pct(ticks_to_s(b.upload - a.upload)), pct(ticks_to_s(b.wait - a.wait)), pct(s.ui));
+    if (psprecomp::runtime_profile().enabled) {
+        std::snprintf(buf, sizeof buf,
+            "%s: speed %3.0f%%  (%% of time)\n"
+            " aot %2.0f hle %2.0f ge %2.0f io %2.0f pres %2.0f idle %2.0f\n"
+            " ge: hash %.1f tex %.1f wait %.1f ui %.1f\n",
+            label, 100.0 * (b.guest_us - a.guest_us) / 1e6 / s.wall, pct(s.aot), pct(s.hle), pct(s.ge), pct(s.io), pct(s.present), pct(s.idle),
+            pct(ticks_to_s(b.hash - a.hash)), pct(ticks_to_s(b.upload - a.upload)), pct(ticks_to_s(b.wait - a.wait)), pct(s.ui));
+    } else {
+        std::snprintf(buf, sizeof buf,
+            "%s: speed %3.0f%%  (%% of time)\n"
+            " cpu %2.0f ge %2.0f io %2.0f pres %2.0f idle %2.0f\n"
+            " ge: hash %.1f tex %.1f wait %.1f ui %.1f\n",
+            label, 100.0 * (b.guest_us - a.guest_us) / 1e6 / s.wall, pct(s.aot), pct(s.ge), pct(s.io), pct(s.present), pct(s.idle),
+            pct(ticks_to_s(b.hash - a.hash)), pct(ticks_to_s(b.upload - a.upload)), pct(ticks_to_s(b.wait - a.wait)), pct(s.ui));
+    }
     std::string text = buf;
     if (draws) {
         std::snprintf(buf, sizeof buf, " draw: prep %.1f vtx %.1f unif %.1f sub %.1f\n", pct(ticks_to_s(b.prep - a.prep)),
@@ -733,11 +1026,292 @@ void log_second(const TimeSample &a, const TimeSample &b, const psprecomp::Runti
     const Split s = split_of(a, b);
     if (s.wall <= 0) return;
     auto pct = [&s](double v) { return 100.0 * v / s.wall; };
-    std::fprintf(g_seconds_log, "%.1f,%.2f,%.2f,%llu,%llu,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%s\n", ticks_to_s(b.wall), b.guest_us / 1e6,
+    const double gpu_busy_pct = pct(ticks_to_s(b.gpu_busy - a.gpu_busy));
+    const double gpu_wait_pct = pct(ticks_to_s(b.gpu_wait - a.gpu_wait));
+    const auto astats = g_audio != nullptr ? g_audio->stats() : p3p3ds::n3ds::NdspAudioStats{};
+    const std::string imports = psprecomp::runtime_profile().per_import ? top_imports(rt) : std::string{};
+    std::fprintf(g_seconds_log, "%.1f,%.2f,%.2f,%llu,%llu,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.1f,%.0f,%llu,%.1f,%.1f,%d,%.1f,%llu,%llu,%d,%.0f,%llu,%.1f,%.1f,%.1f,%.1f,%llu,%.1f,%.1f,%d,%d,%.2f,%llu,%.2f,%llu,%.2f,%llu,%.0f,%.0f,%.1f,%d,%d,%.2f,%llu,%.2f,%llu,%.1f,%llu,%.1f,%.1f,%llu,%llu,%llu,%llu,%llu,%llu,%.1f,%.1f,%s\n",
+                 ticks_to_s(b.wall), b.guest_us / 1e6,
                  s.wall, static_cast<unsigned long long>(b.vblanks - a.vblanks), static_cast<unsigned long long>(b.game_frames - a.game_frames),
                  pct(s.aot), pct(s.hle), pct(s.ge), pct(s.io), pct(s.present), pct(s.idle), pct(s.ui), (b.io_bytes - a.io_bytes) / 1024.0,
-                 b.hle_calls - a.hle_calls, 100.0 * (b.guest_us - a.guest_us) / 1e6 / s.wall, top_imports(rt).c_str());
-    std::fflush(g_seconds_log);
+                 b.hle_calls - a.hle_calls, 100.0 * (b.guest_us - a.guest_us) / 1e6 / s.wall,
+                 gpu_busy_pct, gpu_wait_pct, static_cast<double>(astats.current_rate_hz),
+                 static_cast<unsigned long long>(astats.underruns), pct((b.pump_ns - a.pump_ns) / 1e9),
+                 (b.ge_commands - a.ge_commands) / 1000.0 / s.wall, g_gpu != nullptr && g_gpu->split_on() ? 1 : 0,
+                 b.pica_frames > a.pica_frames ? ticks_to_s(b.pica - a.pica) * 1000.0 / static_cast<double>(b.pica_frames - a.pica_frames) : 0.0,
+                 static_cast<unsigned long long>(b.pica_frames - a.pica_frames), static_cast<unsigned long long>(b.splits - a.splits),
+                 g_gpu != nullptr ? g_gpu->probe() : 0,
+                 b.prep_draws > a.prep_draws ? 100.0 * static_cast<double>(b.prep_draws16 - a.prep_draws16) / static_cast<double>(b.prep_draws - a.prep_draws) : 0.0,
+                 static_cast<unsigned long long>(b.gpu_draws - a.gpu_draws), (b.pica_vertices - a.pica_vertices) / 1000.0,
+                 (b.skin_vertices - a.skin_vertices) / 1000.0, (b.uniform_sets - a.uniform_sets) / 1000.0,
+                 (b.cmd_words - a.cmd_words) / 1000.0, static_cast<unsigned long long>(b.rt_binds - a.rt_binds),
+                 (b.lit_vertices - a.lit_vertices) / 1000.0, (b.light_terms - a.light_terms) / 1000.0,
+                 g_gpu != nullptr && g_gpu->native_requested() ? 1 : 0, g_gpu != nullptr ? g_gpu->viewport_clip_mode() : 0,
+                 b.vp_frames[0] > a.vp_frames[0] ? ticks_to_s(b.vp_wait[0] - a.vp_wait[0]) * 1000.0 / static_cast<double>(b.vp_frames[0] - a.vp_frames[0]) : 0.0,
+                 static_cast<unsigned long long>(b.vp_frames[0] - a.vp_frames[0]),
+                 b.vp_frames[1] > a.vp_frames[1] ? ticks_to_s(b.vp_wait[1] - a.vp_wait[1]) * 1000.0 / static_cast<double>(b.vp_frames[1] - a.vp_frames[1]) : 0.0,
+                 static_cast<unsigned long long>(b.vp_frames[1] - a.vp_frames[1]),
+                 b.vp_frames[2] > a.vp_frames[2] ? ticks_to_s(b.vp_wait[2] - a.vp_wait[2]) * 1000.0 / static_cast<double>(b.vp_frames[2] - a.vp_frames[2]) : 0.0,
+                 static_cast<unsigned long long>(b.vp_frames[2] - a.vp_frames[2]),
+                 b.arena_peak / 1024.0, b.index_peak / 1024.0, b.cmd_peak / 1000.0,
+                 g_gpu != nullptr && g_gpu->pipeline_requested() ? 1 : 0, g_gpu != nullptr ? g_gpu->fast_lights_mode() : 0,
+                 b.lf_frames[0] > a.lf_frames[0] ? ticks_to_s(b.lf_wait[0] - a.lf_wait[0]) * 1000.0 / static_cast<double>(b.lf_frames[0] - a.lf_frames[0]) : 0.0,
+                 static_cast<unsigned long long>(b.lf_frames[0] - a.lf_frames[0]),
+                 b.lf_frames[1] > a.lf_frames[1] ? ticks_to_s(b.lf_wait[1] - a.lf_wait[1]) * 1000.0 / static_cast<double>(b.lf_frames[1] - a.lf_frames[1]) : 0.0,
+                 static_cast<unsigned long long>(b.lf_frames[1] - a.lf_frames[1]),
+                 (b.fast_light_terms - a.fast_light_terms) / 1000.0,
+                 static_cast<unsigned long long>(b.gaps - a.gaps), (b.gap_us - a.gap_us) / 1000.0, b.max_gap_us / 1000.0,
+                 static_cast<unsigned long long>(b.knee - a.knee), static_cast<unsigned long long>(b.clipped - a.clipped),
+                 static_cast<unsigned long long>(b.joined - a.joined), static_cast<unsigned long long>(b.fade_outs - a.fade_outs),
+                 static_cast<unsigned long long>(b.skipped_frames - a.skipped_frames),
+                 static_cast<unsigned long long>(b.gpu_frames_done - a.gpu_frames_done),
+                 b.gpu_frames_done > a.gpu_frames_done ? ticks_to_s(b.gpu_busy_ticks - a.gpu_busy_ticks) * 1000.0 / static_cast<double>(b.gpu_frames_done - a.gpu_frames_done) : 0.0,
+                 g_gpu != nullptr ? static_cast<double>(g_gpu->gpu_cost_ms()) : 0.0,
+                 imports.c_str());
+    static int flush_div = 0;
+    if (++flush_div >= 5) {
+        flush_div = 0;
+        std::fflush(g_seconds_log);
+        if (g_stall_log) std::fflush(g_stall_log);
+        if (g_tex_log) std::fflush(g_tex_log);
+    }
+}
+
+// Cumulative counters at the drained point of each presented vblank (after the
+// pre-APT drain, before the next present is posted: the GE worker is idle, so
+// its counters are stable). Two consecutive marks bound one vblank period.
+FrameMark frame_mark(const Stats &s, std::uint64_t guest_us) {
+    FrameMark m;
+    m.tick = svcGetSystemTick();
+    m.idle = s.idle_ticks;
+    m.present = s.present_ticks;
+    m.ui = s.ui_ticks;
+    const auto &profile = p3p3ds::host_profile();
+    m.io = profile.io_ns;
+    m.io_bytes = profile.io_bytes;
+    m.render = profile.render_ns;
+    m.pump = profile.ge_pump_ns;
+    m.ge_commands = profile.ge_commands;
+    m.ge_callbacks = profile.ge_callback_ns;
+    m.ge_window = profile.ge_window_ns;
+    m.pre_apt = g_pre_apt_drain_ticks;
+    m.worker_wait = g_worker_retry_wait_ticks;
+    m.apt = g_apt_ticks;
+    m.upload_log = g_upload_log_ticks;
+    if (g_host_worker != nullptr) {
+        const auto &worker = g_host_worker->stats();
+        m.worker_submitted = worker.jobs;
+        m.worker_completed = g_host_worker->completed_jobs();
+        m.worker_retries = worker.retries;
+        m.worker_busy = worker.busy.load(std::memory_order_relaxed);
+    }
+    if (g_async != nullptr) {
+        const auto &a = g_async->async_stats();
+        m.drain = a.drain_wait;
+        m.full = a.full_wait;
+        m.gpu_busy = a.busy.load(std::memory_order_relaxed);
+    }
+    if (g_gpu != nullptr) {
+        const auto &g = g_gpu->gpu_stats();
+        m.hash = g.hash_ticks;
+        m.upload = g.upload_ticks;
+        m.g_wait = g.wait_ticks; m.g_prep = g.prep_ticks; m.g_vertex = g.vertex_ticks; m.g_uniform = g.uniform_ticks;
+        m.g_submit = g.submit_ticks; m.g_draws = g.draws; m.g_fast = g.fast_draws;
+        m.pica = g.pica_ticks; m.splits = g.splits;
+    }
+    m.guest_us = guest_us;
+    if (g_audio != nullptr) {
+        m.und = g_audio->underrun_count();
+        m.aud = g_audio->audible_underrun_count();
+    }
+    return m;
+}
+
+// sdmc:/p3p3ds/sample_ra.txt "<from vblank> <to vblank>" (diagnostics): a
+// core-2 thread samples the guest's $ra and pc about every 0.5 ms inside that
+// window. In a leaf loop $ra is its caller's return address, so the hot callee
+// is the jal before it. Counts go to sdmc:/p3p3ds/ra_samples.csv at the end.
+struct RaSampler {
+    struct Sample { std::uint32_t seq, phase, ra, block, gpu; };
+    static constexpr std::size_t kMaxSamples = 200000u;
+    std::atomic<bool> quit{false};
+    const volatile std::uint32_t *ra{};
+    const p3p3ds::hle::ThreadManager *threads{};
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> windows; // vblank [from, to)
+    std::vector<Sample> samples;
+};
+RaSampler *g_ra_sampler = nullptr;
+Thread g_ra_thread = nullptr;
+void ra_sampler_main(void *) {
+    auto &s = *g_ra_sampler;
+    bool in = false;
+    while (!s.quit.load(std::memory_order_relaxed)) {
+        // Outside the windows it hardly runs: 2000 wakeups a second slowed
+        // core 2's background jobs enough to change a scripted run.
+        svcSleepThread(in ? 500000 : 10000000);
+        const std::uint64_t v = s.threads->vblank_count(); // racy read: window edges are approximate
+        in = false;
+        for (const auto &[from, to] : s.windows) in = in || (v >= from && v < to);
+        if (in && s.samples.size() < RaSampler::kMaxSamples)
+            s.samples.push_back({g_frame_seq.load(std::memory_order_relaxed), psp_host_phase, *s.ra, psp_host_block, p3p_gpu_phase});
+    }
+}
+// Slow-frame sampler (sdmc:/p3p3ds/sample_slow.txt): a core-1 thread records the guest's
+// $ra and HLE phase every ~1 ms into a small ring; log_frame keeps the samples of vblank
+// periods in which the game's own work (busy minus GE sync wait) exceeded 30 ms. Written to
+// sdmc:/p3p3ds/ra_slow.csv at exit: which game code runs when the game itself is slow.
+struct SlowSampler {
+    struct Sample { std::uint32_t vblank, ra, phase; };
+    static constexpr std::size_t kRing = 1024u, kMaxKept = 400000u;
+    std::array<Sample, kRing> ring{};
+    std::atomic<std::uint32_t> head{0};
+    std::atomic<bool> quit{false};
+    const volatile std::uint32_t *ra{};
+    const p3p3ds::hle::ThreadManager *threads{};
+    std::vector<Sample> kept;
+    std::uint64_t slow_periods{};
+    std::uint32_t last_kept_vblank{};
+};
+SlowSampler *g_slow = nullptr;
+Thread g_slow_thread = nullptr;
+void slow_sampler_main(void *) {
+    auto &s = *g_slow;
+    while (!s.quit.load(std::memory_order_relaxed)) {
+        svcSleepThread(1000000);
+        const std::uint32_t i = s.head.load(std::memory_order_relaxed);
+        s.ring[i % SlowSampler::kRing] = {static_cast<std::uint32_t>(s.threads->vblank_count()), *s.ra, psp_host_phase};
+        s.head.store(i + 1u, std::memory_order_release);
+    }
+}
+// Main thread: keep the ring's samples for vblanks (first, last].
+void keep_slow_samples(std::uint64_t first, std::uint64_t last) {
+    auto &s = *g_slow;
+    ++s.slow_periods;
+    const std::uint32_t head = s.head.load(std::memory_order_acquire);
+    const std::uint32_t n = std::min<std::uint32_t>(head, SlowSampler::kRing - 16u);
+    const std::uint64_t lo = std::max<std::uint64_t>(first, s.last_kept_vblank); // not twice
+    for (std::uint32_t k = head - n; k != head && s.kept.size() < SlowSampler::kMaxKept; ++k) {
+        const auto &x = s.ring[k % SlowSampler::kRing];
+        if (x.vblank > lo && x.vblank <= last) s.kept.push_back(x);
+    }
+    s.last_kept_vblank = static_cast<std::uint32_t>(last);
+}
+void stop_slow_sampler() {
+    if (g_slow == nullptr) return;
+    g_slow->quit.store(true, std::memory_order_relaxed);
+    if (g_slow_thread != nullptr) { threadJoin(g_slow_thread, U64_MAX); threadFree(g_slow_thread); g_slow_thread = nullptr; }
+    if (FILE *f = std::fopen("sdmc:/p3p3ds/ra_slow.csv", "w")) {
+        std::fprintf(f, "vblank,ra,phase\n");
+        for (const auto &x : g_slow->kept)
+            std::fprintf(f, "%lu,%lx,%lx\n", static_cast<unsigned long>(x.vblank), static_cast<unsigned long>(x.ra),
+                         static_cast<unsigned long>(x.phase));
+        std::fclose(f);
+    }
+    delete g_slow;
+    g_slow = nullptr;
+}
+
+void stop_ra_sampler() {
+    if (g_ra_sampler == nullptr) return;
+    g_ra_sampler->quit.store(true, std::memory_order_relaxed);
+    if (g_ra_thread != nullptr) { threadJoin(g_ra_thread, U64_MAX); threadFree(g_ra_thread); g_ra_thread = nullptr; }
+    if (FILE *f = std::fopen("sdmc:/p3p3ds/ra_samples.csv", "w")) {
+        std::fprintf(f, "seq,phase,ra,block,gpu\n");
+        for (const auto &x : g_ra_sampler->samples)
+            std::fprintf(f, "%lu,%lx,%lx,%lx,%lu\n", static_cast<unsigned long>(x.seq), static_cast<unsigned long>(x.phase),
+                         static_cast<unsigned long>(x.ra), static_cast<unsigned long>(x.block), static_cast<unsigned long>(x.gpu));
+        std::fclose(f);
+    }
+    delete g_ra_sampler;
+    g_ra_sampler = nullptr;
+}
+
+// Texture conversions since the last call; the GE worker must be idle.
+void write_upload_log(u64 run_start, std::uint64_t vblank) {
+    if (g_tex_log == nullptr || g_gpu == nullptr) return;
+    g_gpu->take_upload_log(g_upload_records);
+    const double wall = ticks_to_s(svcGetSystemTick() - run_start);
+    const auto ms = [](std::uint32_t ticks) { return ticks_to_s(ticks) * 1000.0; };
+    for (const auto &r : g_upload_records)
+        std::fprintf(g_tex_log, "%.2f,%llu,%llu,%08lx,%lu,%lu,%lu,%lu,%u,%u,%u,%lu,%016llx,%.2f,%.2f,%.2f,%lu,%lu,%llu\n", wall,
+                     static_cast<unsigned long long>(vblank), static_cast<unsigned long long>(r.frame),
+                     static_cast<unsigned long>(r.address), static_cast<unsigned long>(r.width), static_cast<unsigned long>(r.height),
+                     static_cast<unsigned long>(r.format), static_cast<unsigned long>(r.clut_format), static_cast<unsigned>(r.swizzled),
+                     static_cast<unsigned>(r.path), static_cast<unsigned>(r.changed), static_cast<unsigned long>(r.bytes),
+                     static_cast<unsigned long long>(r.hash), ms(r.hash_ticks), ms(r.decode_ticks), ms(r.tile_ticks),
+                     static_cast<unsigned long>(r.cached_textures), static_cast<unsigned long>(r.cached_bytes / 1024u),
+                     static_cast<unsigned long long>(g_gpu->gpu_stats().evicted_textures));
+}
+
+// One stalls.csv line for a vblank period whose non-sleep time reached 34 ms
+// (a 30 fps frame has 33.3 ms; the audio queue holds ~70 ms) or during which an underrun was counted.
+// guest_sync = drain_wait outside the pre-APT drain (sceGeListSync/DrawSync);
+// pump includes renderer submission, queue waits, and finish callbacks. Keep
+// it separate from the legacy rest estimate since those timings can overlap.
+// Worker busy time is published on completion and can cover earlier periods.
+void log_frame(const FrameMark &a, const FrameMark &b, std::uint64_t vblank, u64 run_start, double ahead_us) {
+    const auto ms = [](u64 ticks) { return ticks_to_s(ticks) * 1000.0; };
+    const double period = ms(b.tick - a.tick);
+    const double busy = period - ms(b.idle - a.idle);
+    if (busy < 34.0 && b.und == a.und && b.aud == a.aud) return; // over the 30 fps budget
+    const double io = ms(b.io - a.io), ge = ms(b.render - a.render), pre_apt = ms(b.pre_apt - a.pre_apt);
+    const double guest_sync = ms((b.drain - a.drain) - (b.pre_apt - a.pre_apt)), full = ms(b.full - a.full);
+    const double present = ms(b.present - a.present), ui = ms(b.ui - a.ui);
+    if (g_slow != nullptr && busy - guest_sync > 30.0) // the game's own work, not GE waits
+        keep_slow_samples(vblank - static_cast<std::uint64_t>(period / (1000.0 / 60.0) + 1.5), vblank);
+    std::fprintf(g_stall_log, "%.2f,%.3f,%llu,%.1f,%.1f,%.1f,%.1f,%.0f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%llu,%llu"
+                 ",%.2f,%llu,%.2f,%.2f,%llu,%llu,%llu,%llu,%.2f,%.2f,%.2f,%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%llu,%llu,%d,%.2f,%llu\n",
+                 ticks_to_s(b.tick - run_start), static_cast<double>(b.guest_us) / 1e6,
+                 static_cast<unsigned long long>(vblank), period, busy,
+                 static_cast<double>(b.guest_us - a.guest_us) / 1000.0, io,
+                 static_cast<double>(b.io_bytes - a.io_bytes) / 1024.0, ge, pre_apt, guest_sync, full, present, ui,
+                 ms(b.hash - a.hash), ms(b.upload - a.upload),
+                 busy - io - ge - pre_apt - guest_sync - full - present - ui, ahead_us / 1000.0,
+                 static_cast<unsigned long long>(b.und), static_cast<unsigned long long>(b.aud),
+                 ms(b.pump - a.pump), static_cast<unsigned long long>(b.ge_commands - a.ge_commands),
+                 ms(b.ge_callbacks - a.ge_callbacks), ms(b.worker_wait - a.worker_wait),
+                 static_cast<unsigned long long>(b.worker_submitted - a.worker_submitted),
+                 static_cast<unsigned long long>(b.worker_completed - a.worker_completed),
+                 static_cast<unsigned long long>(b.worker_submitted - b.worker_completed),
+                 static_cast<unsigned long long>(b.worker_retries - a.worker_retries),
+                 ms(b.worker_busy - a.worker_busy), ms(b.apt - a.apt), ms(b.upload_log - a.upload_log),
+                 static_cast<unsigned long>(g_frame_seq.load(std::memory_order_relaxed)), ms(b.ge_window - a.ge_window),
+                 ms(b.gpu_busy - a.gpu_busy), ms(b.g_wait - a.g_wait), ms(b.g_prep - a.g_prep), ms(b.g_vertex - a.g_vertex),
+                 ms(b.g_uniform - a.g_uniform), ms(b.g_submit - a.g_submit), static_cast<unsigned long long>(b.g_draws - a.g_draws),
+                 static_cast<unsigned long long>(b.g_fast - a.g_fast), g_gpu != nullptr && g_gpu->split_on() ? 1 : 0,
+                 ms(b.pica - a.pica), static_cast<unsigned long long>(b.splits - a.splits));
+}
+
+std::string audio_summary_line() {
+    if (g_audio_disabled_by_file) return "audio  : off (disabled)\n";
+    if (g_audio == nullptr) return "audio  : off\n";
+    const auto a = g_audio->stats();
+    char buf[160];
+    if (!a.enabled) {
+        std::snprintf(buf, sizeof buf, "audio  : off (0x%08lx)\n", static_cast<unsigned long>(a.init_result));
+        return buf;
+    }
+    std::snprintf(buf, sizeof buf, "audio  : on c%d buf %llu nz %llu drop %llu\n", a.core,
+                  static_cast<unsigned long long>(a.submitted_buffers),
+                  static_cast<unsigned long long>(a.nonzero_buffers),
+                  static_cast<unsigned long long>(a.dropped_frames));
+    return buf;
+}
+
+std::string audio_detail_text() {
+    if (g_audio == nullptr || g_audio_disabled_by_file) return {};
+    const auto a = g_audio->stats();
+    if (!a.enabled) return {};
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "audio  : late %llu lim %llu und %llu ndsp %lu peak %lu rate %.0f aud %llu\n",
+                  static_cast<unsigned long long>(a.late_frames),
+                  static_cast<unsigned long long>(a.clipped),
+                  static_cast<unsigned long long>(a.underruns),
+                  static_cast<unsigned long>(a.ndsp_dropped_frames),
+                  static_cast<unsigned long>(a.peak),
+                  static_cast<double>(a.current_rate_hz),
+                  static_cast<unsigned long long>(a.audible_underruns));
+    return buf;
 }
 
 std::string profile_text(const Stats &s) {
@@ -746,27 +1320,39 @@ std::string profile_text(const Stats &s) {
     std::string text = split_text("last 10s", g_samples.front(), g_samples.back(), true);
     text += split_text("run avg ", start, g_samples.back());
     char buf[96];
-    std::snprintf(buf, sizeof buf, "hle    : %llu calls  interp %.1f%%\n", static_cast<unsigned long long>(psprecomp::runtime_profile().hle_calls),
-                  100.0 * ticks_to_s(p3p3ds::host_profile().interpreter_ns) / ticks_to_s(g_samples.back().wall));
-    return text + buf + gpu_text();
-}
-
-std::string audio_summary_line() {
-    if (g_audio_disabled) return "audio  : off (disabled)\n";
-    if (g_audio == nullptr) return "audio  : off\n";
-    const auto a = g_audio->stats();
-    char buf[160];
-    if (!a.enabled) {
-        std::snprintf(buf, sizeof buf, "audio  : off (0x%08lx)\n", static_cast<unsigned long>(a.init_result));
-        return buf;
+    const double interp_pct = 100.0 * ticks_to_s(p3p3ds::host_profile().interpreter_ns) / ticks_to_s(g_samples.back().wall);
+    if (psprecomp::runtime_profile().enabled) {
+        std::snprintf(buf, sizeof buf, "hle    : %llu calls  interp %.1f%%\n",
+                      static_cast<unsigned long long>(psprecomp::runtime_profile().hle_calls), interp_pct);
+    } else {
+        std::snprintf(buf, sizeof buf, "hle    : off (profile.txt)  interp %.1f%%\n", interp_pct);
     }
-    std::snprintf(buf, sizeof buf, "audio  : on c%d buf %llu nz %llu und %llu aud %llu drop %llu\n", a.core,
-                  static_cast<unsigned long long>(a.submitted_buffers),
-                  static_cast<unsigned long long>(a.nonzero_buffers),
-                  static_cast<unsigned long long>(a.underruns),
-                  static_cast<unsigned long long>(a.audible_underruns),
-                  static_cast<unsigned long long>(a.dropped_frames));
-    return buf;
+    const auto &n = p3p3ds::hle::native_override_stats();
+    char native[256];
+    std::snprintf(native, sizeof native, "native : layla %s %08lx calls %llu %llu KiB hand %llu chk %llu bad %llu"
+                  " wk %llu p%lx held %lu matrix chk %llu bad %llu map %s %llu/%llu/%llu\n",
+                  n.layla_enabled ? "on" : "off", static_cast<unsigned long>(n.layla_code_hash),
+                  static_cast<unsigned long long>(n.layla_calls), static_cast<unsigned long long>(n.layla_bytes / 1024u),
+                  static_cast<unsigned long long>(n.layla_handovers), static_cast<unsigned long long>(n.layla_checked),
+                  static_cast<unsigned long long>(n.layla_mismatches), static_cast<unsigned long long>(n.layla_on_worker),
+                  static_cast<unsigned long>(n.layla_thread_priority), static_cast<unsigned long>(n.layla_held_threads),
+                  static_cast<unsigned long long>(psprecomp::matrix_checked),
+                  static_cast<unsigned long long>(psprecomp::matrix_mismatches),
+                  n.minimap_enabled ? "on" : "off", static_cast<unsigned long long>(n.minimap_calls),
+                  static_cast<unsigned long long>(n.minimap_rewrites), static_cast<unsigned long long>(n.minimap_skipped));
+    char worker[128] = "";
+    if (g_host_worker != nullptr) {
+        const auto &w = g_host_worker->stats();
+        std::snprintf(worker, sizeof worker, "worker : %s jobs %llu inline %llu retries %llu busy %.1f s\n",
+                      g_host_worker->threaded() ? "core2" : "off", static_cast<unsigned long long>(w.jobs),
+                      static_cast<unsigned long long>(w.inline_jobs), static_cast<unsigned long long>(w.retries),
+                      ticks_to_s(w.busy.load(std::memory_order_relaxed)));
+    }
+    std::string marks = "marks  :";
+    for (const auto v : p3p3ds::hle::power_clock_vblanks()) marks += " clock@" + std::to_string(v);
+    marks += g_marks + "\n";
+    return text + buf + native + "walk   : paced steps " + std::to_string(psprecomp::field_stride_updates) + "\n"
+           + worker + marks + audio_detail_text() + gpu_text();
 }
 
 std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::KernelState &k) {
@@ -779,32 +1365,38 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         "static recompilation port\n"
         "by %s\n"
         "build %s\n"
-        "report : %lu written\n"
+        "report : %lu written (%lu snap)\n"
         "status : %s\n"
         "fps    : %.1f game frames/s (%.0f vblank/s)\n"
         "speed  : %.0f%% of real time\n"
-        "guest  : %.1f s   wall: %.1f s\n"
+        "guest  : %.1f s   wall: %.1f s   clock floor: %llu\n"
         "frames : %llu   vblank: %llu\n"
-        "input  : %08lx\n"
+        "input  : %08lx\npad    : %d,%d -> %d,%d field %s\n"
+        "attack : %u accelerated updates, %u faster model steps, last window %.2f s\n"
         "app mem: %lu KiB used / %lu KiB\n"
         "heap   : %lu KiB in use (run start %lu, peak %lu)\n"
         "linear : %lu KiB free (lowest %lu)  sd max %lu ms\n"
         "cores  : %s\n"
+        "%s"
         "iso    : %s\n"
         "stop   : %s\n"
-        "%s"
-        "%s"
-        "\nSTART+SELECT: quit\n",
-        kAuthor, P3P3DS_BUILD_ID, static_cast<unsigned long>(g_report_writes.load(std::memory_order_relaxed)), s.status.c_str(), s.fps, s.vblank_rate, wall > 0 ? 100.0 * guest / wall : 0.0, guest, wall,
+        "%s",
+        kAuthor, P3P3DS_BUILD_ID, static_cast<unsigned long>(g_report_writes.load(std::memory_order_relaxed)),
+        static_cast<unsigned long>(g_snapshot_writes.load(std::memory_order_relaxed)),
+        s.status.c_str(), s.fps, s.vblank_rate, wall > 0 ? 100.0 * guest / wall : 0.0, guest, wall,
+        static_cast<unsigned long long>(k.threads().time_floor_advances()),
         static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(k.threads().vblank_count()),
-        static_cast<unsigned long>(s.buttons),
+        static_cast<unsigned long>(s.buttons), s.raw_x, s.raw_y, s.psp_x, s.psp_y,
+        s.field_pad_tuned ? "tuned" : "original",
+        s.attack_updates, psprecomp::attack_motion_steps, s.last_attack_window_s,
         static_cast<unsigned long>(app_memory().used / 1024u), static_cast<unsigned long>(app_memory().size / 1024u),
         static_cast<unsigned long>(s.heap_now / 1024u), static_cast<unsigned long>(s.heap_at_start / 1024u),
         static_cast<unsigned long>(s.heap_peak / 1024u),
         static_cast<unsigned long>(s.linear_now / 1024u),
         static_cast<unsigned long>((s.linear_lowest == 0xFFFFFFFFu ? s.linear_now : s.linear_lowest) / 1024u),
-        static_cast<unsigned long>(g_report_write_max_ms.load(std::memory_order_relaxed)), s.cores.c_str(), s.iso.c_str(),
-        rt.stopped() ? rt.stop_reason().c_str() : "-", audio_summary_line().c_str(), profile_text(s).c_str());
+        static_cast<unsigned long>(g_report_write_max_ms.load(std::memory_order_relaxed)), s.cores.c_str(),
+        audio_summary_line().c_str(), s.iso.c_str(),
+        rt.stopped() ? rt.stop_reason().c_str() : "-", profile_text(s).c_str());
     return buf;
 }
 
@@ -828,6 +1420,17 @@ void write_report(const std::string &text) {
     g_report_writes.fetch_add(1u, std::memory_order_relaxed);
 }
 
+void append_snapshot(const std::string &text) {
+    const u64 start = osGetTime();
+    if (FILE *f = std::fopen("sdmc:/p3p3ds/snapshots.txt", "a")) {
+        std::fputs(text.c_str(), f);
+        std::fclose(f);
+    }
+    const auto ms = static_cast<std::uint32_t>(osGetTime() - start);
+    if (ms > g_report_write_max_ms.load(std::memory_order_relaxed)) g_report_write_max_ms.store(ms, std::memory_order_relaxed);
+    g_snapshot_writes.fetch_add(1u, std::memory_order_relaxed);
+}
+
 // During play report.txt is written by a thread of its own on core 0 below
 // the game's priority: on a slow SD card one rewrite took about 3 s (user
 // report, 0.3.0: `ui` 60 % of the time, 36 % speed) and the game stood still
@@ -839,6 +1442,7 @@ struct ReportWriter {
     LightLock lock;
     LightEvent wake;
     std::string pending, config; // report.txt, config.ini
+    std::deque<std::string> pending_snapshots;
     bool has_pending{}, has_config{}, quit{};
     Thread thread{};
 };
@@ -852,11 +1456,14 @@ void report_writer_main(void *) {
         const bool quit = w.quit;
         std::string text, config;
         if (w.has_pending) { text.swap(w.pending); w.has_pending = false; }
+        std::deque<std::string> snaps;
+        if (!w.pending_snapshots.empty()) snaps.swap(w.pending_snapshots);
         const bool has_config = w.has_config;
         if (has_config) { config.swap(w.config); w.has_config = false; }
         LightLock_Unlock(&w.lock);
         if (!text.empty()) write_report(text);
         if (has_config) write_config(config);
+        for (const auto &snap : snaps) append_snapshot(snap);
         if (quit) return;
     }
 }
@@ -877,6 +1484,21 @@ void post_report(const std::string &text) {
     LightLock_Lock(&w.lock);
     w.pending = text; // a newer report replaces one not yet written
     w.has_pending = true;
+    LightLock_Unlock(&w.lock);
+    LightEvent_Signal(&w.wake);
+}
+
+void post_snapshot(const std::string &report, const std::string &snapshot) {
+    auto &w = g_report_writer;
+    if (w.thread == nullptr) {
+        write_report(report);
+        append_snapshot(snapshot);
+        return;
+    }
+    LightLock_Lock(&w.lock);
+    w.pending = report;
+    w.has_pending = true;
+    if (w.pending_snapshots.size() < 64u) w.pending_snapshots.push_back(snapshot);
     LightLock_Unlock(&w.lock);
     LightEvent_Signal(&w.wake);
 }
@@ -924,8 +1546,18 @@ void wait_exit(const std::string &message) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     osSetSpeedupEnable(true); // New 3DS: 804 MHz + L2 cache
+    // Arguments from the Homebrew Launcher network loader (3dslink app.3dsx log):
+    // "log" creates the empty sdmc:/p3p3ds/profile_seconds.txt switch, which stays
+    // for later launches; "nolog" removes it.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "log") == 0) {
+            if (FILE *f = std::fopen("sdmc:/p3p3ds/profile_seconds.txt", "a")) std::fclose(f);
+        } else if (std::strcmp(argv[i], "nolog") == 0) {
+            std::remove("sdmc:/p3p3ds/profile_seconds.txt");
+        }
+    }
     gfxInitDefault();
     bottom_init();
     romfsInit();
@@ -966,7 +1598,6 @@ int main() {
     // Guest RAM (32 MiB) and kernel state are the largest heap allocations.
     std::unique_ptr<psprecomp::Runtime> rt_owner;
     std::unique_ptr<p3p3ds::KernelState> kernel_owner;
-    std::unique_ptr<p3p3ds::n3ds::NdspAudioOutput> audio_out;
     try {
         rt_owner = std::make_unique<psprecomp::Runtime>();
         kernel_owner = std::make_unique<p3p3ds::KernelState>();
@@ -979,53 +1610,178 @@ int main() {
     auto &rt = *rt_owner;
     auto &kernel = *kernel_owner;
     auto hid = std::make_shared<HidSource>();
+    std::unique_ptr<p3p3ds::n3ds::NdspAudioOutput> audio_out;
+    std::vector<FramePacingSample> frame_pacing;
+    std::uint64_t pacing_from{}, pacing_to{};
     std::string fatal;
     std::string stage = "load eboot";
     try {
-        const auto elf = psprecomp::Elf32Image::from_file("romfs:/eboot.elf");
-        const auto entry = elf.runtime_entry();
-        (void)elf.load_and_relocate(rt.memory());
-        psprecomp::apply_generated_patches(rt.memory());
-        const auto module = elf.find_module_info(rt.memory());
-        if (!module) throw std::runtime_error("missing module info");
-        const auto sp = p3p3ds::profile::stack_top - 0x100;
-        rt.memory().zero(p3p3ds::profile::stack_top - p3p3ds::profile::stack_size, p3p3ds::profile::stack_size);
-        rt.cpu().gpr[28] = module->gp; rt.cpu().gpr[29] = sp; rt.cpu().gpr[26] = sp;
-        rt.cpu().gpr[31] = p3p3ds::hle::ThreadManager::kThreadReturnSentinel;
-        stage = "register AOT";
-        boot_log(tr("boot.aot", "Registering AOT code..."));
-        psprecomp::register_generated_functions(rt);
-
-        stage = "mount iso";
-        kernel.umd().set_medium_present(true);
-        kernel.io().mount("disc0:", std::make_shared<p3p3ds::vfs::IsoFileSystem>(stats.iso));
+        std::uint32_t entry{};
         std::error_code ec;
-        autotest = load_autotest();
-        const std::string ms0 = autotest.ms0.empty() ? std::string(kBase) + "/ms0" : autotest.ms0;
-        std::filesystem::create_directories(ms0, ec);
-        std::filesystem::create_directories(std::string(kBase) + "/mods", ec);
-        kernel.io().mount("ms0:", std::make_shared<p3p3ds::vfs::HostFileSystem>(ms0), true);
-        kernel.savedata().root = ms0 + "/PSP/SAVEDATA";
-        // Read-only and unchanged while the game runs: lookups cached (vfs.hpp).
-        kernel.io().alias(p3p3ds::profile::kModPrefix, std::make_shared<p3p3ds::vfs::HostFileSystem>(std::string(kBase) + "/mods", true));
-        kernel.threads().init_root_thread("root", entry, sp, module->gp);
-        std::set<std::uint32_t> stubs;
-        std::vector<std::tuple<std::string, std::uint32_t, std::uint32_t>> imports;
-        for (const auto &import : elf.scan_imports(rt.memory(), *module)) {
-            stubs.insert(import.stub_address);
-            imports.emplace_back(import.library, import.nid, import.stub_address);
+        {
+            // Release the ROMFS file after copying its segments and metadata into the runtime.
+            const auto elf = psprecomp::Elf32Image::from_file("romfs:/eboot.elf");
+            entry = elf.runtime_entry();
+            (void)elf.load_and_relocate(rt.memory());
+            psprecomp::apply_generated_patches(rt.memory());
+            stats.field_pad_tuned = psprecomp::tune_field_pad(rt.memory());
+            const auto module = elf.find_module_info(rt.memory());
+            if (!module) throw std::runtime_error("missing module info");
+            const auto sp = p3p3ds::profile::stack_top - 0x100;
+            rt.memory().zero(p3p3ds::profile::stack_top - p3p3ds::profile::stack_size, p3p3ds::profile::stack_size);
+            rt.cpu().gpr[28] = module->gp; rt.cpu().gpr[29] = sp; rt.cpu().gpr[26] = sp;
+            rt.cpu().gpr[31] = p3p3ds::hle::ThreadManager::kThreadReturnSentinel;
+            stage = "register AOT";
+            boot_log(tr("boot.aot", "Registering AOT code..."));
+            psprecomp::register_generated_functions(rt);
+
+            stage = "mount iso";
+            kernel.umd().set_medium_present(true);
+            kernel.io().mount("disc0:", std::make_shared<p3p3ds::vfs::IsoFileSystem>(stats.iso));
+            autotest = load_autotest();
+            const std::string ms0 = autotest.ms0.empty() ? std::string(kBase) + "/ms0" : autotest.ms0;
+            std::filesystem::create_directories(ms0, ec);
+            std::filesystem::create_directories(std::string(kBase) + "/mods", ec);
+            kernel.io().mount("ms0:", std::make_shared<p3p3ds::vfs::HostFileSystem>(ms0), true);
+            kernel.savedata().root = ms0 + "/PSP/SAVEDATA";
+            // Read-only and unchanged while the game runs: lookups cached (vfs.hpp).
+            kernel.io().alias(p3p3ds::profile::kModPrefix, std::make_shared<p3p3ds::vfs::HostFileSystem>(std::string(kBase) + "/mods", true));
+            kernel.threads().init_root_thread("root", entry, sp, module->gp);
+            std::set<std::uint32_t> stubs;
+            std::vector<std::tuple<std::string, std::uint32_t, std::uint32_t>> imports;
+            for (const auto &import : elf.scan_imports(rt.memory(), *module)) {
+                stubs.insert(import.stub_address);
+                imports.emplace_back(import.library, import.nid, import.stub_address);
+            }
+            kernel.modules().set_host_imports(std::move(imports));
+            kernel.threads().set_import_stubs(std::move(stubs));
         }
-        kernel.modules().set_host_imports(std::move(imports));
-        kernel.threads().set_import_stubs(std::move(stubs));
         stage = "register HLE";
         p3p3ds::hle::register_all_hle_modules(rt, kernel);
+        kernel.display().double_wait_count = [&rt, &stats, phase = 0u, attack_phase = 0u, attack_start = u64{},
+            playback = p3p3ds::profile::battle::AttackPlayback{}](std::uint32_t caller) mutable {
+            using namespace p3p3ds::profile::battle;
+            if (caller != kFrameWaitReturn) return 2u;
+            const auto work = rt.memory().load32(kBattleWork);
+            psprecomp::attack_motion_work = playback.active(rt.memory(), work) ? work : 0;
+            if (psprecomp::attack_motion_work) {
+                // Nine waits per twenty updates, half the previous attack budget.
+                ++stats.attack_updates;
+                if (!attack_start) attack_start = svcGetSystemTick();
+                attack_phase += 9;
+                if (attack_phase < 20) return 0u;
+                attack_phase -= 20;
+                return 1u;
+            }
+            attack_phase = 0;
+            if (attack_start) {
+                stats.last_attack_window_s = ticks_to_s(svcGetSystemTick() - attack_start);
+                attack_start = 0;
+            }
+            return shorten_frame_wait(phase, caller, work != 0) ? 1u : 2u;
+        };
+        // Native versions of hot game routines (profiles/p3p/config/native_overrides.hpp);
+        // sdmc:/p3p3ds/no_native.txt: off (A/B), native_check.txt: compare with the AOT code on every call.
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/no_native.txt", "r")) {
+            std::fclose(f);
+        } else {
+            bool check = false;
+            if (FILE *c = std::fopen("sdmc:/p3p3ds/native_check.txt", "r")) { check = true; std::fclose(c); }
+            psprecomp::matrix_check_enabled = check;
+            p3p3ds::hle::register_native_overrides(rt, check, &kernel);
+        }
         static p3p3ds::Interpreter interpreter;
         p3p3ds::install_interpreter_fallback(&interpreter);
         kernel.input().source = hid;
+        hid->memory = &rt.memory();
         stage = "init gpu";
+        bool hle_profile = false;
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/profile.txt", "r")) { hle_profile = true; std::fclose(f); }
+        bool time_draws = hle_profile;
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/profile_draws.txt", "r")) { time_draws = true; std::fclose(f); }
+        p3p3ds::host_profile().time_draws = time_draws;
         auto gpu = std::make_unique<p3p3ds::n3ds::GpuRenderer>();
+        gpu->set_draw_timing(time_draws);
         g_gpu = gpu.get();
         gpu->set_vertex_options(setting_on("cpu_vertices"), setting_on("vertex_cache"));
+        // Tartarus minimap one texel per pixel at 400x240 (whole-pixel offset that
+        // keeps its bottom-left corner where the 400/480 x 240/272 scaling puts it).
+        if (p3p3ds::hle::native_override_stats().minimap_enabled) {
+            namespace nat = p3p3ds::profile::native;
+            const float ax = nat::kMinimapAnchor[0], ay = nat::kMinimapAnchor[1];
+            gpu->set_pixel_exact({nat::kMinimapTfltMarker, nat::kMinimapRect[0], nat::kMinimapRect[1], nat::kMinimapRect[2],
+                                  nat::kMinimapRect[3], std::round(ax * 400.0f / 480.0f) - ax, std::round(ay * 240.0f / 272.0f) - ay});
+        }
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_split.txt", "r")) {
+            char word[8] = {};
+            if (std::fgets(word, sizeof word, f) != nullptr)
+                g_split_mode = std::strncmp(word, "off", 3) == 0 ? 0 : std::strncmp(word, "ab", 2) == 0 ? 2 : 1;
+            std::fclose(f);
+        }
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_probe.txt", "r")) {
+            char word[8] = {};
+            g_probe_shader = std::fgets(word, sizeof word, f) != nullptr && std::strncmp(word, "shader", 6) == 0;
+            g_probe = true;
+            g_split_mode = 0;
+            std::fclose(f);
+        }
+        g_gpu->set_split(g_split_mode == 1);
+        // sdmc:/p3p3ds/draw_cost.txt: time every draw of 40 heavy frames (GpuRenderer::set_capture);
+        // "all" captures without waiting for a heavy frame (Azahar does not model GPU time).
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/draw_cost.txt", "r")) {
+            char word[8] = {};
+            const bool all = std::fgets(word, sizeof word, f) != nullptr && std::strncmp(word, "all", 3) == 0;
+            std::fclose(f);
+            if (FILE *out = std::fopen("sdmc:/p3p3ds/draw_cost.csv", "w")) {
+                std::fputs("frame,idx,ms,prim,n,through,weights,tex,tw,th,tfmt,blend,ztest,zwrite,light,fb\n", out);
+                g_gpu->set_capture(out, 40u, all ? 0u : SYSCLOCK_ARM11 / 100u);
+            }
+        }
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_native.txt", "r")) {
+            char word[8] = {};
+            if (std::fgets(word, sizeof word, f) != nullptr)
+                g_native_mode = std::strncmp(word, "off", 3) == 0 ? 0 : std::strncmp(word, "ab", 2) == 0 ? 2 : 1;
+            std::fclose(f);
+        }
+        g_gpu->set_native(g_native_mode == 1);
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_pipe.txt", "r")) {
+            char word[8] = {};
+            if (std::fgets(word, sizeof word, f) != nullptr)
+                g_pipe_mode = std::strncmp(word, "off", 3) == 0 ? 0 : std::strncmp(word, "ab", 2) == 0 ? 2 : 1;
+            std::fclose(f);
+        }
+        g_gpu->set_pipeline(g_pipe_mode == 1);
+        // sdmc:/p3p3ds/gpu_skip.txt: "off" disables adaptive frame skipping (GpuRenderer::
+        // set_frame_skip, frame overlap only); default on.
+        int skip = 1; // "force": every other frame (tests)
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_skip.txt", "r")) {
+            char word[8] = {};
+            if (std::fgets(word, sizeof word, f) != nullptr)
+                skip = std::strncmp(word, "off", 3) == 0 ? 0 : std::strncmp(word, "force", 5) == 0 ? 2 : 1;
+            std::fclose(f);
+        }
+        g_gpu->set_frame_skip(skip);
+        // sdmc:/p3p3ds/gpu_light.txt: "on" uses the shorter directional-light path
+        // (GpuRenderer::set_fast_lights), "ab" every other frame; else off.
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_light.txt", "r")) {
+            char word[8] = {};
+            if (std::fgets(word, sizeof word, f) != nullptr)
+                g_gpu->set_fast_lights(std::strncmp(word, "on", 2) == 0 ? 1 : std::strncmp(word, "ab", 2) == 0 ? 2 : 0);
+            std::fclose(f);
+        }
+        // sdmc:/p3p3ds/gpu_viewport.txt: viewport clipped to the scissor rectangle
+        // (GpuRenderer::set_viewport_clip) by default (about 18.1 -> 9.4 ms
+        // GPU wait per frame on hardware). "off", "fb" (no saving), "abc" (tests).
+        g_gpu->set_viewport_clip(1);
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_viewport.txt", "r")) {
+            char word[8] = {};
+            if (std::fgets(word, sizeof word, f) != nullptr)
+                g_gpu->set_viewport_clip(std::strncmp(word, "off", 3) == 0   ? 0
+                                         : std::strncmp(word, "fb", 2) == 0  ? 2
+                                         : std::strncmp(word, "abc", 3) == 0 ? 3
+                                                                             : 1);
+            std::fclose(f);
+        }
         // Texture pack (#23): sdmc:/p3p3ds/textures/{index.bin,textures.bin}, made
         // from a PPSSPP pack by `p3p-texpack build` (tools/texpack).
         {
@@ -1039,8 +1795,16 @@ int main() {
         }
         // gpu_trace: presents and screen-space draws of the first 1,200
         // presents (about 20 s) to sdmc:/p3p3ds/gpu_trace.log.
+        // A number V in sdmc:/p3p3ds/gpu_trace.txt starts the trace at vblank V instead.
         if (setting_on("gpu_trace")) {
-            gpu->set_trace(std::fopen("sdmc:/p3p3ds/gpu_trace.log", "w"), 1200u);
+            unsigned from = 0, count = 0;
+            if (FILE *f = std::fopen("sdmc:/p3p3ds/gpu_trace.txt", "r")) {
+                if (std::fscanf(f, "%u %u", &from, &count) < 1) from = 0;
+                if (count != 0u) g_trace_presents = count; // optional "V N": N presents
+                std::fclose(f);
+            }
+            if (from == 0u) gpu->set_trace(std::fopen("sdmc:/p3p3ds/gpu_trace.log", "w"), 1200u);
+            else g_trace_vblank = from;
         }
         // GE back end on core 2 when the probe found a parallel core 2;
         // gpu_thread = 0 keeps it on the game's thread (A/B runs).
@@ -1051,6 +1815,9 @@ int main() {
             hooks.join = join_gpu_thread;
             hooks.pause = gpu_pause;
             hooks.clock = profile_ticks;
+            LightEvent_Init(&g_gpu_wake, RESET_ONESHOT);
+            hooks.sleep = gpu_sleep;
+            hooks.wake = gpu_wake;
             auto async = std::make_unique<p3p3ds::ge::AsyncRenderer>(std::move(gpu), 1536u << 10, std::move(hooks));
             if (async->threaded()) {
                 g_async = async.get();
@@ -1063,44 +1830,144 @@ int main() {
         } else {
             kernel.ge().set_renderer(std::move(gpu));
         }
+        // Legacy sdmc:/p3p3ds/no_ge_thread.txt also keeps lists on the game's thread (A/B runs).
+        if (g_async != nullptr) {
+            if (FILE *f = std::fopen("sdmc:/p3p3ds/no_ge_thread.txt", "r")) {
+                std::fclose(f);
+                kernel.ge().run_lists_on(nullptr);
+            }
+        }
         stats.cores += g_async == nullptr ? ", GE on core0" : kernel.ge().lists_on_worker() ? ", GE+lists on core2" : ", GE on core2";
+        // sdmc:/p3p3ds/no_host_worker.txt keeps large reads synchronous (A/B runs).
+        bool host_worker = stats.cores.rfind("core2 ok", 0) == 0;
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/no_host_worker.txt", "r")) { host_worker = false; std::fclose(f); }
+        if (host_worker) {
+            p3p3ds::HostWorkerHooks hooks;
+            hooks.start = start_host_thread;
+            hooks.join = join_host_thread;
+            hooks.signal = host_signal;
+            hooks.idle_wait = host_idle_wait;
+            hooks.retry_wait = host_retry_wait;
+            kernel.io().worker().start(std::move(hooks), profile_ticks);
+        }
+        g_host_worker = &kernel.io().worker();
+        stats.cores += kernel.io().worker().threaded() ? ", io on core2" : ", io sync";
         rt.memory().vram_write_observer = [](std::uint32_t address, std::size_t bytes) { gpu_note_cpu_write(address, bytes); };
+
         stage = "init audio";
         audio_out = std::make_unique<p3p3ds::n3ds::NdspAudioOutput>();
         g_audio = audio_out.get();
-        g_audio_disabled = false;
-        if (!setting_on("audio")) {
-            g_audio_disabled = true;
+        g_audio_state = &kernel.audio();
+        g_audio_disabled_by_file = false;
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/no_audio.txt", "r")) {
+            g_audio_disabled_by_file = true;
+            std::fclose(f);
         } else if (audio_out->init(stats.cores.rfind("core2 ok", 0) == 0)) {
-            kernel.audio().set_catch_up(static_cast<std::uint64_t>(kAudioLagMs) * 1000u);
-            audio_out->set_lag_frames(static_cast<std::uint64_t>(kAudioLagMs) * p3p3ds::RealTimeAudioMixer::kSampleRate / 1000u);
+            // Late sound buffers continue their stream (no silence holes when the game thread
+            // runs long); the output lags the game clock by the same amount so they still arrive
+            // in time. sdmc:/p3p3ds/audio_lag_ms.txt overrides kAudioLagMs (0 restores the old
+            // behaviour).
+            std::uint32_t lag_ms = kAudioLagMs;
+            if (FILE *f = std::fopen("sdmc:/p3p3ds/audio_lag_ms.txt", "r")) {
+                unsigned v = 0;
+                if (std::fscanf(f, "%u", &v) == 1 && v <= 200u) lag_ms = v;
+                std::fclose(f);
+            }
+            kernel.audio().set_catch_up(static_cast<std::uint64_t>(lag_ms) * 1000u);
+            audio_out->set_lag_frames(static_cast<std::uint64_t>(lag_ms) * 44100u / 1000u);
+            g_audio_lag_ms = lag_ms;
             kernel.audio().set_sink([&audio_out, &kernel](unsigned, std::uint64_t start_us, const std::vector<std::int16_t> &stereo) {
                 audio_out->push(start_us, stereo, kernel.threads().now());
             });
         }
+
         stats.skip_movies = !setting_on("play_movies");
         // Unattended runs keep their own dump_every.txt (autotest folder).
-        stats.dump_every = std::strtoull(
-            (autotest.active ? file_contents(std::string(kBase) + "/autotest/dump_every.txt").value_or("0") : setting(kDumpEvery)).c_str(), nullptr, 10);
-        if (stats.dump_every) std::filesystem::create_directories(std::string(kBase) + "/frames", ec);
+        {
+            const std::string dump_spec = autotest.active
+                ? file_contents(std::string(kBase) + "/autotest/dump_every.txt").value_or("0")
+                : setting(kDumpEvery);
+            unsigned long long every = 0, from = 0, to = 0;
+            int pos = 0;
+            if (std::sscanf(dump_spec.c_str(), "%llu%n", &every, &pos) == 1 && every > 0) {
+                stats.dump_every = every;
+                const char *rest = dump_spec.c_str() + pos;
+                unsigned n = 0;
+                int adv = 0;
+                while (n < 4u && std::sscanf(rest, "%llu %llu%n", &from, &to, &adv) == 2) {
+                    stats.dump_from[n] = from;
+                    stats.dump_to[n] = to;
+                    ++n;
+                    rest += adv;
+                }
+                if (n != 0u) stats.dump_windows = n;
+                std::filesystem::create_directories(std::string(kBase) + "/frames", ec);
+            }
+        }
         stats.report_live = setting_on("report_live");
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/time_floor.txt", "r")) {
+            double slack_ms = 33.0;
+            if (std::fscanf(f, "%lf", &slack_ms) == 1 && slack_ms >= 0.0) g_time_floor.slack_us = slack_ms * 1000.0;
+            std::fclose(f);
+        }
+        kernel.threads().set_time_floor(&guest_time_floor, nullptr);
+        boot_log("Virtual clock floor: real time - " + std::to_string(static_cast<long long>(g_time_floor.slack_us / 1000.0)) + " ms");
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/frame_pacing.txt", "r")) {
+            unsigned long long from{}, to{};
+            const bool valid = std::fscanf(f, "%llu %llu", &from, &to) == 2 && to > from && to - from <= 65536u;
+            std::fclose(f);
+            if (valid) {
+                frame_pacing.reserve(static_cast<std::size_t>(to - from));
+                pacing_from = from;
+                pacing_to = to;
+            }
+        }
         if (setting_on("profile_seconds")) {
             g_seconds_log = std::fopen("sdmc:/p3p3ds/profile_seconds.csv", "w");
             if (g_seconds_log)
                 std::fputs("wall_s,guest_s,span_s,vblanks,game_frames,aot_pct,hle_pct,ge_pct,io_pct,present_pct,idle_pct,ui_pct,io_kib,hle_calls,speed_pct,"
-                           "top_imports_ms_calls\n",
+                           "gpu_busy_pct,gpu_wait_pct,audio_rate_hz,audio_underruns,pump_pct,ge_kcmd,split,pica_ms,pica_frames,splits,probe,fb16_pct,pica_draws,vert_k,skin_vert_k,unif_k,cmd_kw,rt_binds,lit_vert_k,light_term_k,native,vp_mode,vp0_wait_ms,vp0_frames,vp1_wait_ms,vp1_frames,vp2_wait_ms,vp2_frames,arena_peak_kib,index_peak_kib,cmd_peak_kw,pipe,lf_mode,lf0_wait_ms,lf0_frames,lf1_wait_ms,lf1_frames,fast_term_k,audio_gaps,audio_gap_ms,audio_max_gap_ms,limited_samples,clipped_samples,audio_joined,audio_fade_outs,skipped_frames,gpu_frames,gpu_busy_ms_per_frame,gpu_cost_ms,top_imports_ms_calls\n",
                            g_seconds_log);
-            psprecomp::runtime_profile().per_import = g_seconds_log != nullptr;
+            psprecomp::runtime_profile().per_import = hle_profile && (g_seconds_log != nullptr);
+            if (g_seconds_log) g_stall_log = std::fopen("sdmc:/p3p3ds/stalls.csv", "w");
+            if (g_stall_log)
+                std::fputs("wall_s,guest_s,vblank,period_ms,busy_ms,guest_ms,io_ms,io_kib,ge_ms,pre_apt_drain_ms,guest_sync_ms,"
+                           "queue_full_ms,present_ms,ui_ms,tex_hash_ms,tex_upload_ms,rest_ms,ahead_ms,underruns,audible_underruns,"
+                           "pump_ms,ge_commands,ge_callback_ms,worker_retry_sleep_ms,worker_submitted,worker_completed,"
+                           "worker_pending,worker_retries,worker_completed_job_ms,apt_ms,texture_log_ms,seq,ge_window_ms,gpu_busy_ms,g_wait_ms,g_prep_ms,g_vertex_ms,g_uniform_ms,g_submit_ms,g_draws,g_fast,split,pica_ms,splits\n",
+                           g_stall_log);
+            if (g_seconds_log) g_tex_log = std::fopen("sdmc:/p3p3ds/textures.csv", "w");
+            if (g_tex_log) {
+                std::fputs("wall_s,vblank,frame,address,width,height,format,clut_format,swizzled,path,changed,bytes,hash,"
+                           "hash_ms,decode_ms,tile_ms,cached_textures,cached_kib,evicted_total\n",
+                           g_tex_log);
+                if (g_gpu != nullptr) g_gpu->set_upload_log(true);
+            }
         }
+        bool fast_io = true;
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/umd_latency.txt", "r")) { fast_io = false; std::fclose(f); }
+        kernel.io().set_fast_io(fast_io);
 
         stats.status = "running";
         // Profiling clock: raw system ticks (one SVC, no 64-bit division as in
         // steady_clock), converted to seconds only when the report is built.
+        // Per-HLE-call timing is opt-in (profile.txt / profile_seconds.txt) so
+        // battle scenes skip ~50k svcGetSystemTick() calls per game second.
         psprecomp::runtime_profile().clock = profile_ticks;
         psprecomp::runtime_profile().ns_per_unit = kNsPerTick;
         p3p3ds::host_profile().clock = profile_ticks;
         p3p3ds::host_profile().ns_per_unit = kNsPerTick;
-        psprecomp::runtime_profile().enabled = true;
+        { // the cost one clock read adds to a timed scope (median of 9 batches)
+            u64 costs[9];
+            for (auto &c : costs) {
+                const u64 t0 = svcGetSystemTick();
+                for (int i = 0; i < 16; ++i) (void)svcGetSystemTick();
+                c = (svcGetSystemTick() - t0) / 17u;
+            }
+            std::sort(std::begin(costs), std::end(costs));
+            p3p3ds::host_profile().clock_cost = costs[4];
+        }
+        psprecomp::runtime_profile().enabled = hle_profile;
         p3p3ds::host_profile().enabled = true;
         stats.run_start_ticks = svcGetSystemTick();
         sample_memory(stats);
@@ -1115,18 +1982,54 @@ int main() {
         const double ticks_per_us = static_cast<double>(SYSCLOCK_ARM11) / 1e6;
         double wall_minus_guest_us = 0.0;
         bool pacing_started = false;
+        double last_ahead_us = 0.0; // pacing lead at the last vblank (negative: behind real time)
+        FrameMark last_mark{};
+        bool have_frame_mark = false;
         hidSetRepeatParameters(20, 6);
         kernel.display().on_vblank = [&](const p3p3ds::hle::DisplayFramebufInfo &fb) {
             const auto vblank = kernel.threads().vblank_count();
             if (vblank == last_presented_vblank) return;
             last_presented_vblank = vblank;
-            // citro3d must be idle on the GE worker before APT may suspend the
-            // application (HOME menu); the game already waited for its lists.
-            if (g_async != nullptr) g_async->drain();
-            if (!aptMainLoop()) { rt.stop("Closed by the system (HOME)"); throw psprecomp::FrontierHalt{}; }
-            hid->poll();
+            g_frame_seq.fetch_add(1u, std::memory_order_relaxed);
+            struct Phase { std::uint32_t outer{psp_host_phase}; Phase() { psp_host_phase = 3u; } ~Phase() { psp_host_phase = outer; } } phase;
+            hid->poll(vblank);
+            // Report "marks": battle start/end as seen by the input layer (btl@ / btlend@).
+            if (static bool was_battle = false; hid->in_battle != was_battle && g_marks.size() < 2000u) {
+                was_battle = hid->in_battle;
+                g_marks += (was_battle ? " btl@" : " btlend@") + std::to_string(vblank);
+            }
             if (autotest.active) {
-                hid->pad.buttons |= autotest.script->sample(vblank).buttons;
+                if (autotest.segments.size() <= 1u) {
+                    if (!autotest.segments.empty()) hid->pad.buttons |= autotest.segments[0].script->sample(vblank).buttons;
+                } else if (autotest.segment < autotest.segments.size()) {
+                    auto &seg = autotest.segments[autotest.segment];
+                    if (!autotest.segment_started) {
+                        // Streaming reads go on while a scene waits for input; a
+                        // large job still running means the scene is still loading.
+                        const auto &worker = kernel.io().worker();
+                        const std::uint64_t submitted = worker.stats().jobs;
+                        const std::uint64_t jobs = submitted - kernel.io().small_host_reads;
+                        if (jobs != autotest.last_jobs) autotest.large_ticket = submitted;
+                        const bool idle = jobs == autotest.last_jobs && worker.completed_jobs() >= autotest.large_ticket;
+                        autotest.idle_vblanks = idle ? autotest.idle_vblanks + 1u : 0u;
+                        autotest.last_jobs = jobs;
+                        const auto since_read = static_cast<std::int64_t>(vblank - kernel.input().last_read_vcount);
+                        if (autotest.idle_vblanks >= seg.wait_idle && (seg.align < 0 || since_read == seg.align)) {
+                            autotest.segment_started = true;
+                            autotest.segment_start = vblank;
+                            g_marks += " seg" + std::to_string(autotest.segment) + "@" + std::to_string(vblank) + "/" + std::to_string(since_read);
+                        }
+                    } else {
+                        const std::uint64_t t = vblank - autotest.segment_start;
+                        hid->pad.buttons |= seg.script->sample(t).buttons;
+                        if (t > seg.last_time + 30u && autotest.segment + 1u < autotest.segments.size()) {
+                            ++autotest.segment;
+                            autotest.segment_started = false;
+                            autotest.idle_vblanks = 0;
+                            autotest.last_jobs = kernel.io().worker().stats().jobs;
+                        }
+                    }
+                }
                 if (const auto *d = kernel.savedata().pending_dialog(); d != nullptr && autotest.savedata_slot >= 0)
                     kernel.savedata().resolve(std::min(autotest.savedata_slot, static_cast<int>(d->slots.size()) - 1));
                 if (autotest.stop_vblank != 0u && vblank >= autotest.stop_vblank) {
@@ -1156,6 +2059,10 @@ int main() {
                 else hid->pad = {};
             }
             stats.buttons = hid->pad.buttons;
+            stats.raw_x = hid->raw.dx;
+            stats.raw_y = hid->raw.dy;
+            stats.psp_x = hid->pad.analog_x;
+            stats.psp_y = hid->pad.analog_y;
             if ((hidKeysHeld() & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
                 rt.stop("Quit by user (START+SELECT)");
                 throw psprecomp::FrontierHalt{};
@@ -1166,7 +2073,16 @@ int main() {
                 hidTouchRead(&touch);
                 const auto result = g_bottom.ui->touch(touch.px, touch.py);
                 if (result.save_report) {
-                    post_report(report_text(stats, rt, kernel));
+                    const std::string text = report_text(stats, rt, kernel);
+                    const double snap_wall = static_cast<double>(osGetTime() - stats.start_ms) / 1000.0;
+                    const double snap_guest = static_cast<double>(kernel.threads().now()) / 1e6;
+                    char hdr[160];
+                    std::snprintf(hdr, sizeof hdr,
+                                  "\n=== SNAPSHOT #%lu guest %.1fs wall %.1fs vblank %llu ===\n",
+                                  static_cast<unsigned long>(g_snapshot_writes.load(std::memory_order_relaxed) + 1u),
+                                  snap_guest, snap_wall,
+                                  static_cast<unsigned long long>(vblank));
+                    post_snapshot(text, std::string(hdr) + text + "\n");
                     g_bottom.ui->set_debug_note(tr("debug.saved", "saved to report.txt"));
                 }
                 if (result.changed >= 0) {
@@ -1189,19 +2105,69 @@ int main() {
             {
                 const double guest_us = static_cast<double>(kernel.threads().now());
                 const double wall_us = static_cast<double>(svcGetSystemTick() - stats.run_start_ticks) / ticks_per_us;
-                if (!pacing_started || save_menu.active) { wall_minus_guest_us = wall_us - guest_us; pacing_started = true; }
+                if (!pacing_started) {
+                    wall_minus_guest_us = wall_us - guest_us;
+                    pacing_started = true;
+                }
                 const double ahead_us = guest_us + wall_minus_guest_us - wall_us;
+                last_ahead_us = ahead_us;
                 if (ahead_us > 1000.0) {
                     const u64 sleep_start = svcGetSystemTick();
                     svcSleepThread(static_cast<s64>(ahead_us * 1000.0));
                     stats.idle_ticks += svcGetSystemTick() - sleep_start;
                 }
-                else if (ahead_us < -50000.0) wall_minus_guest_us = wall_us - guest_us; // behind: do not race later
+                else if (ahead_us < -50000.0) wall_minus_guest_us = wall_us - guest_us - 50000.0;
+                g_time_floor.run_start_ticks = stats.run_start_ticks;
+                g_time_floor.wall_minus_guest_us = wall_minus_guest_us;
+                g_time_floor.started = true;
+            }
+            // Citro3D must be idle on the GE worker before APT may suspend the
+            // application (HOME menu); draining after sleep lets core 2 finish
+            // the previous present() while core 0 sleeps.
+            if (g_async != nullptr) {
+                const u64 drain_before = g_async->async_stats().drain_wait;
+                g_async->drain();
+                g_pre_apt_drain_ticks += g_async->async_stats().drain_wait - drain_before;
+            }
+            if (g_stall_log != nullptr) {
+                const FrameMark mark = frame_mark(stats, kernel.threads().now());
+                if (have_frame_mark) log_frame(last_mark, mark, vblank, stats.run_start_ticks, last_ahead_us);
+                last_mark = mark;
+                have_frame_mark = true;
+            }
+            const u64 trace_start = g_stall_log != nullptr ? svcGetSystemTick() : 0;
+            write_upload_log(stats.run_start_ticks, vblank);
+            const u64 apt_start = g_stall_log != nullptr ? svcGetSystemTick() : 0;
+            const bool app_running = aptMainLoop();
+            if (g_stall_log != nullptr) {
+                g_upload_log_ticks += apt_start - trace_start;
+                g_apt_ticks += svcGetSystemTick() - apt_start;
+            }
+            if (!app_running) { rt.stop("Closed by the system (HOME)"); throw psprecomp::FrontierHalt{}; }
+            FramePacingSample *pacing_sample = nullptr;
+            if (vblank >= pacing_from && vblank < pacing_to) {
+                auto &sample = frame_pacing.emplace_back();
+                sample.seq = g_frame_seq.load(std::memory_order_relaxed);
+                sample.vblank = vblank;
+                sample.guest_us = kernel.threads().now();
+                sample.topaddr = fb.topaddr;
+                if (audio_out) {
+                    sample.underruns = audio_out->underrun_count();
+                    sample.audible_underruns = audio_out->audible_underrun_count();
+                }
+                pacing_sample = &sample;
             }
             const u64 present_start = svcGetSystemTick();
-            gpu_present(rt.memory(), fb);
+            gpu_present(rt.memory(), fb, pacing_sample);
             stats.present_ticks += svcGetSystemTick() - present_start;
-            if (stats.dump_every && vblank % stats.dump_every == 0u) {
+            bool in_dump_window = false;
+            for (unsigned w = 0; w < stats.dump_windows; ++w)
+                in_dump_window = in_dump_window || (vblank >= stats.dump_from[w] && vblank < stats.dump_to[w]);
+            if (g_trace_vblank != 0u && vblank >= g_trace_vblank && g_gpu != nullptr) {
+                g_gpu->set_trace(std::fopen("sdmc:/p3p3ds/gpu_trace.log", "w"), g_trace_presents, false);
+                g_trace_vblank = 0;
+            }
+            if (stats.dump_every && vblank % stats.dump_every == 0u && in_dump_window) {
                 std::vector<std::uint8_t> rgb;
                 const bool have_screen = g_async != nullptr
                     ? g_async->call_idle([&rgb](p3p3ds::ge::GeRenderer &) { return g_gpu->read_top_screen(rgb); })
@@ -1230,6 +2196,13 @@ int main() {
                     log_second(g_samples[g_samples.size() - 2], g_samples.back(), rt);
                     stats.ui_ticks += svcGetSystemTick() - log_start;
                 }
+                if (g_split_mode == 2 && g_gpu != nullptr) g_gpu->set_split((now - stats.start_ms) / 10000u % 2u == 1u);
+                if (g_native_mode == 2 && g_gpu != nullptr) g_gpu->set_native((now - stats.start_ms) / 10000u % 2u == 1u);
+                if (g_pipe_mode == 2 && g_gpu != nullptr) g_gpu->set_pipeline((now - stats.start_ms) / 10000u % 2u == 1u);
+                if (g_probe && g_gpu != nullptr) {
+                    const auto step = (now - stats.start_ms) / 3000u;
+                    g_gpu->set_probe(g_probe_shader ? static_cast<int>(step % 3u == 0u ? 0u : step % 3u + 5u) : static_cast<int>(step % 5u));
+                }
                 // Debug report every 5 s: redrawing the libctru console each
                 // second cost 8 % of the time in battle on hardware. Sooner after
                 // a save, to show the new count; drawn only while it is visible.
@@ -1247,11 +2220,47 @@ int main() {
         };
         stage = "run";
         write_report(report_text(stats, rt, kernel)); // a run that crashes still leaves its build and `status : running`
+        if (FILE *sf = std::fopen("sdmc:/p3p3ds/snapshots.txt", "w")) {
+            std::fprintf(sf, "=== NEW SESSION build %s ===\n", P3P3DS_BUILD_ID);
+            std::fclose(sf);
+        }
         start_report_writer();
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/sample_slow.txt", "r")) { // SlowSampler
+            std::fclose(f);
+            g_slow = new SlowSampler;
+            g_slow->kept.reserve(SlowSampler::kMaxKept);
+            g_slow->ra = &rt.cpu().gpr[31];
+            g_slow->threads = &kernel.threads();
+            // Core 1 first (outside the game's and the GE thread's cores); core 2 if the
+            // system refuses core 1. The report's cores line says which ran.
+            g_slow_thread = threadCreate(slow_sampler_main, nullptr, 4096, 0x18, 1, false);
+            stats.cores += g_slow_thread != nullptr ? ", sampler core1" : "";
+            if (g_slow_thread == nullptr) {
+                g_slow_thread = threadCreate(slow_sampler_main, nullptr, 4096, 0x18, 2, false);
+                stats.cores += g_slow_thread != nullptr ? ", sampler core2" : ", sampler failed";
+            }
+            if (g_slow_thread == nullptr) { delete g_slow; g_slow = nullptr; }
+        }
+        // sample_ra.txt: "<from vblank> <to vblank>" pairs (core-2 sampler, see RaSampler).
+        if (FILE *f = std::fopen("sdmc:/p3p3ds/sample_ra.txt", "r")) {
+            auto *s = new RaSampler;
+            unsigned long long from = 0, to = 0;
+            while (std::fscanf(f, "%llu %llu", &from, &to) == 2) if (to > from) s->windows.emplace_back(from, to);
+            std::fclose(f);
+            if (!s->windows.empty()) {
+                s->samples.reserve(RaSampler::kMaxSamples);
+                s->ra = &rt.cpu().gpr[31];
+                s->threads = &kernel.threads();
+                g_ra_sampler = s;
+                g_ra_thread = threadCreate(ra_sampler_main, nullptr, 4096, 0x18, 2, false);
+            } else delete s;
+        }
         boot_log(tr("boot.start", "Starting game..."));
         g_bottom.ui->set_message(""); // the tabs from here on
         try { rt.run(entry, ~0ull); }
         catch (const psprecomp::FrontierHalt &) {}
+        stop_ra_sampler();
+        stop_slow_sampler();
     } catch (const std::exception &e) {
         fatal = e.what();
         if (!rt.stopped()) rt.stop(std::string("Exception: ") + fatal);
@@ -1260,8 +2269,17 @@ int main() {
     kernel.audio().set_sink(nullptr);
     if (audio_out) audio_out->stop();
     if (g_async != nullptr) g_async->drain(); // the exit screen runs aptMainLoop: citro3d idle
+    write_frame_pacing(frame_pacing, stats.run_start_ticks);
     stats.status = "stopped";
     if (g_seconds_log) { std::fclose(g_seconds_log); g_seconds_log = nullptr; }
+    if (g_stall_log) { std::fclose(g_stall_log); g_stall_log = nullptr; }
+    stop_ra_sampler(); // also when the run ended by an exception
+    stop_slow_sampler();
+    if (g_tex_log) {
+        write_upload_log(stats.run_start_ticks, kernel.threads().vblank_count()); // the worker was drained above
+        std::fclose(g_tex_log);
+        g_tex_log = nullptr;
+    }
     stop_report_writer(); // the final report below is written here, after any pending one
     const auto text = report_text(stats, rt, kernel) + "stage  : " + stage + "\n" + mem_line();
     write_report(text);
@@ -1272,6 +2290,7 @@ int main() {
     g_gpu = nullptr;
     g_async = nullptr;
     g_audio = nullptr;
+    g_host_worker = nullptr;
     audio_out.reset();
     kernel_owner.reset(); // the GE worker stops, then the GPU renderer (citro3d) shuts down before gfx
     romfsExit();

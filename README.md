@@ -82,14 +82,15 @@ The runner creates `p3p3ds/ms0/` (memory stick, saves in `ms0/PSP/SAVEDATA/`), `
 
 | 3DS | PSP |
 |---|---|
-| B / A / Y / X | Cross (confirm) / Circle (back) / Square / Triangle, by position |
+| A / B / Y / X | Cross (confirm) / Circle (back) / Square / Triangle |
 | D-Pad, Circle Pad | D-Pad, analog stick |
 | L / R, START, SELECT | L / R, START, SELECT |
+| C-stick left / right in Tartarus | L / R camera rotation |
 | START + SELECT | quit P3P3DS |
 
 - The top screen shows the game. The bottom screen is a touch menu: **Settings** (saved to `sdmc:/p3p3ds/config.ini`), **Debug** (fps, speed, memory and where the time goes; *Save report* writes it to `sdmc:/p3p3ds/report.txt`, also written at start and on exit) and **Credits**.
 - Settings: *Play the opening movie* (skipped by default), *Save the report every 5 s* (for crashes; can stutter on a slow card), and developer options ([`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md) section 10). The old empty switch files (`play_movies.txt`, ...) still work for keys `config.ini` does not set.
-- Save and load through the list on the bottom screen (D-Pad to choose, B to confirm, A to go back).
+- Save and load through the list on the bottom screen (D-Pad to choose, A to confirm, B to go back).
 - "Out of memory" on a New 3DS means the Homebrew Launcher started with a smaller memory mode than the game needs.
 
 ## Architecture

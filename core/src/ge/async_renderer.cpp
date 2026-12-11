@@ -11,18 +11,19 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <type_traits>
+
+extern "C" volatile std::uint32_t p3p_gpu_phase = 0;
 
 namespace p3p3ds::ge {
 namespace {
 
-// Everything of GeRegisters but the CLUT (sent on its own, only when it changed).
-struct StatePayload {
-    std::array<std::uint32_t, 256> reg;
-    std::array<float, 12 * 8> bone;
-    std::array<float, 12> world, view, tgen;
-    std::array<float, 16> proj;
-    std::uint64_t state_version;
-};
+// Snapshot the register and matrix prefix directly. CLUT data travels in
+// its own record, so append the version separately.
+static_assert(std::is_standard_layout_v<GeRegisters> && std::is_trivially_copyable_v<GeRegisters>);
+constexpr std::size_t kRegisterBytes = offsetof(GeRegisters, clut);
+constexpr std::size_t kStateBytes = kRegisterBytes + sizeof(GeRegisters::state_version);
+
 struct ClutPayload {
     std::array<std::uint32_t, 256> clut;
     std::uint32_t clut_words;
@@ -88,6 +89,11 @@ void AsyncRenderer::worker_loop() {
     const auto cap = static_cast<std::uint32_t>(ring_.size());
     bool busy = false;
     std::uint64_t busy_start = 0;
+    // Polls while records keep coming (draws arrive microseconds apart), then
+    // sleeps until the game's thread publishes again (see WorkerHooks::sleep).
+    constexpr std::uint32_t kSpinPolls = 50u;
+    const bool can_sleep = hooks_.sleep != nullptr && hooks_.wake != nullptr;
+    std::uint32_t idle_polls = 0;
     for (;;) {
         std::uint32_t t = tail_.load(std::memory_order_relaxed);
         if (t == head_.load(std::memory_order_acquire)) {
@@ -95,9 +101,17 @@ void AsyncRenderer::worker_loop() {
                 stats_.busy.fetch_add(now() - busy_start, std::memory_order_relaxed);
                 busy = false;
             }
-            pause();
+            if (can_sleep && ++idle_polls > kSpinPolls) {
+                sleeping_.store(true, std::memory_order_seq_cst);
+                if (t == head_.load(std::memory_order_seq_cst)) hooks_.sleep();
+                sleeping_.store(false, std::memory_order_relaxed);
+                idle_polls = 0;
+            } else {
+                pause();
+            }
             continue;
         }
+        idle_polls = 0;
         if (!busy) {
             busy = true;
             busy_start = now();
@@ -111,15 +125,8 @@ void AsyncRenderer::worker_loop() {
             tail_.store(0u, std::memory_order_release);
             continue;
         case Type::State: {
-            StatePayload s;
-            std::memcpy(&s, payload, sizeof s);
-            worker_regs_.reg = s.reg;
-            worker_regs_.bone = s.bone;
-            worker_regs_.world = s.world;
-            worker_regs_.view = s.view;
-            worker_regs_.tgen = s.tgen;
-            worker_regs_.proj = s.proj;
-            worker_regs_.state_version = s.state_version;
+            std::memcpy(static_cast<void *>(&worker_regs_), payload, kRegisterBytes);
+            std::memcpy(&worker_regs_.state_version, payload + kRegisterBytes, sizeof worker_regs_.state_version);
             break;
         }
         case Type::StateDelta: {
@@ -190,17 +197,19 @@ std::uint8_t *AsyncRenderer::reserve(std::uint32_t bytes) {
     bool waited = false;
     for (;;) {
         const std::uint32_t t = tail_.load(std::memory_order_acquire);
-        const std::uint32_t free = (t + cap - h - 1u) % cap;
-        if (h + bytes <= cap) {
+        const std::uint32_t to_end = cap - h;
+        const std::uint32_t free = t > h ? t - h - 1u : to_end + t - 1u;
+        if (bytes <= to_end) {
             if (free >= bytes) {
-                pending_ = (h + bytes) % cap;
+                pending_ = bytes == to_end ? 0u : h + bytes;
                 break;
             }
-        } else if (free >= (cap - h) + bytes) {
-            const Header wrap{Type::Wrap, cap - h};
+        } else if (free >= to_end + bytes) {
+            const Header wrap{Type::Wrap, to_end};
             std::memcpy(&ring_[h], &wrap, sizeof wrap);
             pending_ = bytes;
             if (waited) stats_.full_wait += now() - wait_start;
+            stats_.posted_bytes += bytes;
             return ring_.data();
         }
         if (!waited) {
@@ -210,10 +219,17 @@ std::uint8_t *AsyncRenderer::reserve(std::uint32_t bytes) {
         pause();
     }
     if (waited) stats_.full_wait += now() - wait_start;
+    stats_.posted_bytes += bytes;
     return &ring_[h];
 }
 
-void AsyncRenderer::publish() { head_.store(pending_, std::memory_order_release); }
+void AsyncRenderer::publish() {
+    head_.store(pending_, std::memory_order_release);
+    // No fence: a wake missed here is caught by the sleep's timeout.
+    // One signal per sleep: exchange so the posts before the worker runs again
+    // do not each make a (costly) system call.
+    if (sleeping_.load(std::memory_order_relaxed) && sleeping_.exchange(false, std::memory_order_relaxed)) hooks_.wake();
+}
 
 void AsyncRenderer::push(Type type, const void *payload, std::uint32_t payload_bytes) {
     const std::uint32_t bytes = round8(sizeof(Header) + payload_bytes);
@@ -230,44 +246,61 @@ void AsyncRenderer::push(Type type, const void *payload, std::uint32_t payload_b
 // hash changed.
 void AsyncRenderer::push_state(const GeRegisters &regs) {
     if (state_sent_ && regs.state_version == sent_version_) return;
-    if (!state_sent_) { // the first time: everything
-        StatePayload s;
-        s.reg = regs.reg;
-        s.bone = regs.bone;
-        s.world = regs.world;
-        s.view = regs.view;
-        s.tgen = regs.tgen;
-        s.proj = regs.proj;
-        s.state_version = regs.state_version;
-        push(Type::State, &s, sizeof s);
-    } else {
-        // Then only what was written since (a battle draw changes a few
-        // registers and matrices of the 1.6 KiB): written straight into the queue.
+    if (state_sent_) {
         DeltaHeader d{0u, regs.matrix_dirty, regs.state_version};
         for (const auto word : regs.reg_dirty) d.registers += static_cast<std::uint32_t>(__builtin_popcount(word));
-        std::uint32_t floats = 0;
-        for_each_dirty_matrix(regs, d.matrices, [&floats](const float *, std::uint32_t n) { floats += n; });
-        const std::uint32_t bytes = round8(sizeof(Header) + sizeof d + d.registers * 8u + floats * sizeof(float));
-        std::uint8_t *at = reserve(bytes);
-        const Header header{Type::StateDelta, bytes};
-        std::memcpy(at, &header, sizeof header);
-        std::uint8_t *p = at + sizeof header;
-        std::memcpy(p, &d, sizeof d);
-        p += sizeof d;
-        for (std::uint32_t w = 0; w < 8u; ++w)
-            for (std::uint32_t bits = regs.reg_dirty[w]; bits != 0u; bits &= bits - 1u) {
-                const std::uint32_t index = w * 32u + static_cast<std::uint32_t>(__builtin_ctz(bits));
-                const std::uint32_t pair[2] = {index, regs.reg[index]};
-                std::memcpy(p, pair, sizeof pair);
-                p += sizeof pair;
+        if (d.registers != 0u || d.matrices != 0u) {
+            std::uint32_t floats = 0;
+            for_each_dirty_matrix(regs, d.matrices, [&floats](const float *, std::uint32_t n) { floats += n; });
+            const std::uint32_t bytes = round8(sizeof(Header) + sizeof d + d.registers * 8u + floats * sizeof(float));
+            if (bytes < round8(sizeof(Header) + kStateBytes)) {
+                std::uint8_t *at = reserve(bytes);
+                const Header header{Type::StateDelta, bytes};
+                std::memcpy(at, &header, sizeof header);
+                std::uint8_t *p = at + sizeof header;
+                std::memcpy(p, &d, sizeof d);
+                p += sizeof d;
+                for (std::uint32_t w = 0; w < 8u; ++w)
+                    for (std::uint32_t bits = regs.reg_dirty[w]; bits != 0u; bits &= bits - 1u) {
+                        const std::uint32_t index = w * 32u + static_cast<std::uint32_t>(__builtin_ctz(bits));
+                        const std::uint32_t pair[2] = {index, regs.reg[index]};
+                        std::memcpy(p, pair, sizeof pair);
+                        p += sizeof pair;
+                    }
+                for_each_dirty_matrix(regs, d.matrices, [&p](const float *m, std::uint32_t n) {
+                    std::memcpy(p, m, n * sizeof(float));
+                    p += n * sizeof(float);
+                });
+                publish();
+                ++stats_.records;
+                ++stats_.delta_states;
+                regs.reg_dirty = {};
+                regs.matrix_dirty = 0u;
+                state_sent_ = true;
+                sent_version_ = regs.state_version;
+                ++stats_.states;
+                if (clut_sent_ && regs.clut_hash == sent_clut_hash_) return;
+                ClutPayload c;
+                c.clut = regs.clut;
+                c.clut_words = regs.clut_words;
+                c.pad = 0;
+                c.clut_hash = regs.clut_hash;
+                push(Type::Clut, &c, sizeof c);
+                clut_sent_ = true;
+                sent_clut_hash_ = regs.clut_hash;
+                ++stats_.cluts;
+                return;
             }
-        for_each_dirty_matrix(regs, d.matrices, [&p](const float *m, std::uint32_t n) {
-            std::memcpy(p, m, n * sizeof(float));
-            p += n * sizeof(float);
-        });
-        publish();
-        ++stats_.records;
+        }
     }
+    constexpr Header header{Type::State, round8(sizeof(Header) + kStateBytes)};
+    auto *record = reserve(header.bytes);
+    std::memcpy(record, &header, sizeof header);
+    auto *payload = record + sizeof header;
+    std::memcpy(payload, &regs, kRegisterBytes);
+    std::memcpy(payload + kRegisterBytes, &regs.state_version, sizeof regs.state_version);
+    publish();
+    ++stats_.records;
     regs.reg_dirty = {};
     regs.matrix_dirty = 0u;
     state_sent_ = true;

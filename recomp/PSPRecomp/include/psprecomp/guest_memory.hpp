@@ -132,6 +132,32 @@ public:
             }
             owner_->aot_store32_slow(address, value);
         }
+        // P3P3DS: lv.q / sv.q (16 aligned bytes) with one bounds check
+        // instead of four; outside fast RAM, the 32-bit paths above.
+        PSPRECOMP_MEMORY_FAST_PATH void aot_loadq(std::uint32_t address, float *destination) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+            if constexpr (std::endian::native == std::endian::little) {
+                if (ram_limit32_ >= 12u && offset <= ram_limit32_ - 12u) {
+                    std::memcpy(destination, ram_data_ + offset, 16u);
+                    return;
+                }
+            }
+            for (std::uint32_t i = 0; i < 4u; ++i) destination[i] = std::bit_cast<float>(aot_load32(address + 4u * i));
+        }
+        PSPRECOMP_MEMORY_FAST_PATH void aot_storeq(std::uint32_t address, const float *source) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+            if constexpr (std::endian::native == std::endian::little) {
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+                if (ram_limit32_ >= 12u && offset <= ram_limit32_ - 12u) {
+#else
+                if (!write_watch_enabled_ && ram_limit32_ >= 12u && offset <= ram_limit32_ - 12u) {
+#endif
+                    std::memcpy(ram_data_ + offset, source, 16u);
+                    return;
+                }
+            }
+            for (std::uint32_t i = 0; i < 4u; ++i) aot_store32(address + 4u * i, std::bit_cast<std::uint32_t>(source[i]));
+        }
 
     private:
         friend class GuestMemory;
@@ -225,6 +251,13 @@ public:
             return;
         }
         aot_store32_slow(address, value);
+    }
+    // P3P3DS: lv.q / sv.q forms (AotFastView::aot_loadq / aot_storeq).
+    void aot_loadq(std::uint32_t address, float *destination) {
+        for (std::uint32_t i = 0; i < 4u; ++i) destination[i] = std::bit_cast<float>(aot_load32(address + 4u * i));
+    }
+    void aot_storeq(std::uint32_t address, const float *source) {
+        for (std::uint32_t i = 0; i < 4u; ++i) aot_store32(address + 4u * i, std::bit_cast<std::uint32_t>(source[i]));
     }
     void aot_store_word_left(std::uint32_t address, std::uint32_t value);
     void aot_store_word_right(std::uint32_t address, std::uint32_t value);

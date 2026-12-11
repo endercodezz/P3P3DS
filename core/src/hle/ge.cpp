@@ -6,10 +6,13 @@
 #include "psprecomp/runtime.hpp"
 #include "psprecomp/common.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <vector>
+
+extern "C" volatile std::uint32_t psp_host_phase; // runtime.cpp
 namespace p3p3ds::hle {
 namespace {
 constexpr std::int32_t invalid_id=static_cast<std::int32_t>(0x80000100u);
@@ -17,6 +20,17 @@ constexpr std::int32_t invalid_mode=static_cast<std::int32_t>(0x80000107u);
 constexpr std::int32_t invalid_pointer=static_cast<std::int32_t>(0x80000023u);
 constexpr std::int32_t invalid_size=static_cast<std::int32_t>(0x80000104u);
 constexpr std::int32_t already=static_cast<std::int32_t>(0x80000020u);
+}
+GeManager::~GeManager() { if (list_worker_) list_worker_->drain(); } // a posted pump uses this object
+void GeManager::set_renderer(std::unique_ptr<ge::GeRenderer> renderer) {
+    if (list_worker_ && list_worker_ != renderer.get()) {
+        list_worker_->drain();
+        list_worker_ = nullptr;
+    }
+    renderer_ = std::move(renderer);
+}
+void GeManager::enable_worker(ge::AsyncRenderer &async) {
+    if (async.threaded() && renderer_.get() == &async) run_lists_on(&async);
 }
 const GeListInfo *GeManager::find(int id) const { auto i=lists_.find(id); return i==lists_.end()?nullptr:&i->second; }
 // On the worker a stop is kept for settle(): Runtime is the game thread's.
@@ -129,8 +143,8 @@ void GeManager::deliver_finish_callback(psprecomp::Runtime &rt, const GeListInfo
     // scratch window. Reusing the interrupted user SP corrupts live frames.
     constexpr std::uint32_t callback_stack_base=0x09FFE000u;
     constexpr std::uint32_t callback_stack_size=0x1000u;
-    std::vector<std::uint8_t> saved_stack(callback_stack_size);
-    rt.memory().copy_out(callback_stack_base,saved_stack);
+    callback_stack_buf_.resize(callback_stack_size);
+    rt.memory().copy_out(callback_stack_base,callback_stack_buf_);
     psprecomp::AllegrexContext callback_ctx=rt.cpu();
     callback_ctx.gpr[29]=callback_stack_base+callback_stack_size;
     callback_ctx.gpr[30]=callback_ctx.gpr[29];
@@ -147,12 +161,13 @@ void GeManager::deliver_finish_callback(psprecomp::Runtime &rt, const GeListInfo
         const auto pc=callback_ctx.pc;
         if (!rt.invoke_isolated_aot(pc,callback_ctx)) {
             std::cout << "[GE CALLBACK MISSING] id=" << l.callback_id << " pc=" << psprecomp::hex32(pc) << "\n";
-            rt.stop("GE finish callback target is not recompiled");
-            rt.memory().copy_in(callback_stack_base,saved_stack);
+            rt.stop("GE finish callback target is not recompiled: pc=" + psprecomp::hex32(pc)
+                    + " entry=" + psprecomp::hex32(callback.finish) + " list=" + std::to_string(l.id));
+            rt.memory().copy_in(callback_stack_base,callback_stack_buf_);
             return;
         }
     }
-    rt.memory().copy_in(callback_stack_base,saved_stack);
+    rt.memory().copy_in(callback_stack_base,callback_stack_buf_);
     if (!rt.stopped() && callback_ctx.pc!=0x20) rt.stop("GE finish callback dispatch budget exceeded");
     if (!rt.stopped()) rt.event("ge_callback_complete", {{"list",l.id}, {"target",callback.finish}});
     if (!rt.stopped() && rt.frontier_diagnostics) std::cout << "[GE CALLBACK COMPLETE] id=" << l.callback_id
@@ -245,6 +260,50 @@ void GeManager::count_features(std::uint32_t prim_type) {
 
 // GE command execution. Opcodes: PSPSDK psp/pspsdk/src/ge/pspge.h and the
 // gu command list (pspgu.h); PPSSPP GPU/ge_constants.h cross-checked only.
+std::uint32_t GeManager::matrix_data_run(std::uint32_t word, const std::uint8_t *next, std::uint32_t limit) {
+    const auto op = word >> 24;
+    const auto apply = [&](auto &matrix, unsigned cursor, auto dirty_group) {
+        auto index = state_.matrix_index[cursor];
+        std::uint32_t consumed = 0;
+        std::uint32_t changed_groups = 0;
+        std::uint32_t changed_elements = 0;
+        std::uint32_t arg;
+        for (;;) {
+            arg = word & 0xFFFFFFu;
+            // Compare payload bits, including signed zero and NaNs.
+            const auto bits = arg << 8;
+            if (index < matrix.size() && std::bit_cast<std::uint32_t>(matrix[index]) != bits) {
+                matrix[index] = std::bit_cast<float>(bits);
+                changed_groups |= 1u << dirty_group(index);
+                ++changed_elements;
+            }
+            ++index;
+            ++consumed;
+            if (consumed > limit) break;
+            std::memcpy(&word, next + (consumed - 1u) * 4u, sizeof word);
+            if ((word >> 24) != op) break;
+        }
+        state_.matrix_index[cursor] = index;
+        // No draw or callback observes intermediate register values in a run.
+        if (changed_elements != 0u) {
+            regs_.matrix_dirty |= changed_groups;
+            regs_.state_version += changed_elements;
+        }
+        regs_.reg[op] = arg;
+        regs_.mark_reg(op);
+        state_.registers[op] = arg;
+        return consumed;
+    };
+    switch (op) {
+    case 0x2B: return apply(regs_.bone, 0, [](unsigned index) { return index / 12u; });
+    case 0x3B: return apply(regs_.world, 1, [](unsigned) { return 8u; });
+    case 0x3D: return apply(regs_.view, 2, [](unsigned) { return 9u; });
+    case 0x3F: return apply(regs_.proj, 3, [](unsigned) { return 10u; });
+    case 0x41: return apply(regs_.tgen, 4, [](unsigned) { return 11u; });
+    default: return 0;
+    }
+}
+
 void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t word) {
     const auto op=word>>24, arg=word&0xFFFFFF;
     auto &mem=rt.memory();
@@ -280,9 +339,17 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
             if(!skip_rasterization) renderer_->draw(mem,regs_,static_cast<ge::Prim>(type),count,state_.vertex,state_.index);
         }
         if(draw_log) log_draw(mem,type,count);
-        const auto layout=ge::vertex_layout(regs_.reg[0x12]);
-        if(layout.index_format) state_.index+=count*(layout.index_format==1?1u:2u);
-        else state_.vertex+=count*layout.size;
+        const auto vtype = regs_.reg[0x12];
+        const auto index_format = (vtype >> 11u) & 3u;
+        if (index_format != 0u) {
+            state_.index += count * (index_format == 1u ? 1u : 2u);
+        } else {
+            if (prim_vertex_type_ != vtype) {
+                prim_vertex_stride_ = ge::vertex_layout(vtype).size;
+                prim_vertex_type_ = vtype;
+            }
+            state_.vertex += count * prim_vertex_stride_;
+        }
         if(!writer_observed_) { writer_observed_=true; writer_pc_=l.pc;
             if(!on_worker_) rt.event("first_graphics_writer",{{"list",static_cast<std::uint32_t>(l.id)},{"ge_pc",l.pc},{"word",word}}); }
         break;
@@ -320,8 +387,15 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
     case 0xC4: { // LOADCLUT: arg blocks of 32 bytes from CLUTADDR (+ upper bits)
         const auto address=(regs_.reg[0xB0]&0xFFFFF0u)|((regs_.reg[0xB1]&0x0F0000u)<<8);
         const auto bytes=std::min<std::uint32_t>((arg&0x3F)*32u,1024u);
-        regs_.clut.fill(0); regs_.clut_words=bytes/4u;
-        for(std::uint32_t i=0;i<bytes;i+=4) if(mem.contains(address+i,4)) regs_.clut[i/4]=mem.load32(address+i);
+        regs_.clut_words=bytes/4u;
+        if (const auto *raw=mem.raw_pointer(address,bytes); raw!=nullptr && bytes>0u) {
+            std::memcpy(regs_.clut.data(),raw,bytes);
+            if (regs_.clut_words<regs_.clut.size())
+                std::memset(regs_.clut.data()+regs_.clut_words,0,(regs_.clut.size()-regs_.clut_words)*sizeof(std::uint32_t));
+        } else {
+            regs_.clut.fill(0);
+            for(std::uint32_t i=0;i<bytes;i+=4) if(mem.contains(address+i,4)) regs_.clut[i/4]=mem.load32(address+i);
+        }
         std::uint64_t h=0x84222325CBF29CE4ull^regs_.clut_words;
         for(std::uint32_t i=0;i<regs_.clut_words;++i) h=(h^regs_.clut[i])*0x100000001B3ull;
         regs_.clut_hash=h;
@@ -343,15 +417,30 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
 }
 
 void GeManager::pump(psprecomp::Runtime &rt) {
+    struct Phase { // the profiler's phase of the game's thread
+        bool on; std::uint32_t outer{psp_host_phase};
+        explicit Phase(bool game_thread) : on(game_thread) { if(on) psp_host_phase = 1u; }
+        ~Phase() { if(on) psp_host_phase = outer; }
+    } phase(!on_worker_);
+    const ge::WorkerPhase worker_phase(on_worker_ ? 1u : p3p_gpu_phase);
+    const std::uint64_t pump_start = (!on_worker_ && host_profile().enabled) ? profile_now(host_profile()) : 0u;
+    struct PumpTimer {
+        std::uint64_t start; bool on;
+        ~PumpTimer() {
+            if (!on) return;
+            auto &p = host_profile();
+            const std::uint64_t elapsed = profile_now(p) - start;
+            p.ge_pump_ns += elapsed > p.clock_cost ? elapsed - p.clock_cost : 0u;
+            ++p.ge_pumps;
+        }
+    } pump_timer{pump_start, !on_worker_ && host_profile().enabled};
     // Whenever execution returns to the guest, the renderer must be done with guest memory.
     struct SyncOnExit { ge::GeRenderer *r; ~SyncOnExit(){ r->sync(); } } sync_on_exit{&active_renderer()};
     std::uint64_t budget=4u<<20;
     auto &mem=rt.memory();
-    // Command fetch: a word-aligned PC in main RAM (where the game builds its
-    // lists) is read directly with one bounds compare; any other PC goes
-    // through contains(), as before. About 5,300 commands per battle list.
-    const auto view=mem.aot_fast_view();
-    const std::uint32_t ram_last_word=mem.size()-4u; // offset of the last whole word of RAM
+    constexpr std::uint32_t kWindowBytes=1024u;
+    const std::uint8_t *window=nullptr;
+    std::uint32_t window_lo=0u, window_bytes=0u;
     std::uint64_t commands=0;
     struct CountOnExit { std::uint64_t &n, &to; ~CountOnExit(){ to+=n; } } count_on_exit{commands,on_worker_?worker_commands_:host_profile().ge_commands};
     while(!queue_.empty() && !halted(rt)) {
@@ -364,10 +453,37 @@ void GeManager::pump(psprecomp::Runtime &rt) {
             if(l.pc==l.stall_address && l.stall_address) { l.status=GeStatus::Stalled; return; }
             l.status=GeStatus::Running;
             if(!budget--) {fail(rt,"GE command budget exceeded");return;}
-            const std::uint32_t ram_offset=l.pc-psprecomp::GuestMemory::kPhysicalBase;
-            const bool in_ram=(l.pc&3)==0u && ram_offset<=ram_last_word;
-            if(!in_ram && ((l.pc&3) || !mem.contains(l.pc,4))) {fail(rt,"GE invalid command fetch at "+psprecomp::hex32(l.pc));return;}
-            const auto word=in_ram?view.aot_load32(l.pc):mem.aot_load32(l.pc), op=word>>24;
+            // Command words through a raw RAM window (refreshed when pc leaves it)
+            // instead of an out-of-line bounds check and load per command.
+            std::uint32_t word;
+            if(l.pc-window_lo<window_bytes) {
+                std::memcpy(&word,window+(l.pc-window_lo),4);
+            } else {
+                if((l.pc&3) || !mem.contains(l.pc,4)) {fail(rt,"GE invalid command fetch at "+psprecomp::hex32(l.pc));return;}
+                if constexpr (std::endian::native == std::endian::little)
+                    window=mem.raw_pointer(l.pc,kWindowBytes);
+                window_lo=l.pc; window_bytes=window!=nullptr?kWindowBytes:0u;
+                word=mem.aot_load32(l.pc);
+            }
+            const auto op=word>>24;
+            if(op==0x2B || op==0x3B || op==0x3D || op==0x3F || op==0x41) {
+                const std::uint8_t *next = nullptr;
+                std::uint32_t limit = 0;
+                const auto offset = l.pc - window_lo;
+                if (offset < window_bytes) {
+                    next = window + offset + 4u;
+                    limit = static_cast<std::uint32_t>(std::min<std::uint64_t>(budget, (window_bytes - offset - 4u) / 4u));
+                    if (l.stall_address > l.pc)
+                        limit = std::min(limit, (l.stall_address - l.pc) / 4u - 1u);
+                }
+                const auto consumed = matrix_data_run(word, next, limit);
+                l.pc += consumed * 4u;
+                l.previous = op;
+                l.commands += consumed;
+                commands += consumed;
+                budget -= consumed - 1u; // The first word was already charged.
+                continue;
+            }
             ++l.commands;
             ++commands;
             if(op==0x0C) { // END (after FINISH: completion; after SIGNAL: continue)
@@ -391,6 +507,7 @@ void GeManager::pump(psprecomp::Runtime &rt) {
 }
 
 void GeManager::report() const {
+    if (list_worker_) list_worker_->drain();
     std::cout << "[GE STATE] color=" << psprecomp::hex32(state_.color_address()) << " stride=" << state_.color_stride()
               << " format=" << state_.format() << " depth=" << psprecomp::hex32(state_.depth_address())
               << " stride=" << state_.depth_stride() << "\n";

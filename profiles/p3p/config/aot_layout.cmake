@@ -13,14 +13,16 @@
 set(P3P_AOT_LOAD_BASE "0x08804000")
 set(P3P_AOT_UNIT_SPAN "16384")
 set(P3P_AOT_UNIT_COUNT 237)
+set(P3P_AOT_NATIVE_LIBC_UNIT "generated_unit_0219.cpp") # contains the native copy leaf
+set(P3P_AOT_RECORD_SCAN_UNIT "generated_unit_0210.cpp")
 
-# Units where the first battle spends its time: the New 3DS build and the P3P3DS
-# Builder compile them for speed, the rest for size.
-# [VERIFIED] PC runner --sample, first battle (vblanks 22165-32165): these 40
-# units hold 85 % of the samples in generated code (docs/3DS_PLATFORM.md 8.5).
+# Units hot in battle / exploration: union of upstream's 40 sampled units and
+# local-dev's 39 battle/animation units, four-digit zero-padded.
 # Valid only for the span and load base above.
 set(P3P_AOT_HOT_UNITS
     0000 0035 0038 0094 0096 0101 0103 0155 0156 0158
-    0160 0161 0162 0163 0164 0165 0167 0168 0169 0170
-    0171 0173 0176 0179 0181 0196 0197 0198 0199 0200
-    0201 0209 0210 0211 0212 0213 0214 0215 0216 0219)
+    0160 0161 0162 0163 0164 0165 0166 0167 0168 0169
+    0170 0171 0173 0175 0176 0177 0179 0180 0181 0183
+    0188 0189 0191 0192 0193 0196 0197 0198 0199 0200
+    0201 0207 0209 0210 0211 0212 0213 0214 0215 0216
+    0217 0218 0219)

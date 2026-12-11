@@ -215,6 +215,100 @@ int main() {
         std::cout << "  [PASS] Runtime HLE dispatch sceKernelAllocPartitionMemory + sceKernelGetBlockHeadAddr\n";
     }
 
+    // 8. Free-list coalescing, High/HighAligned, Addr overlap rejection, and error codes
+    {
+        p3p3ds::KernelState kernel;
+        auto &sm = kernel.sysmem();
+        const std::uint32_t total = p3p3ds::hle::SysMemManager::kDefaultUserHeapEnd -
+                                    p3p3ds::hle::SysMemManager::kDefaultUserHeapBase;
+        TEST_CHECK_EQ(sm.total_free_memory(), total);
+        TEST_CHECK_EQ(sm.max_free_memory(), total);
+
+        // Validation errors
+        TEST_CHECK_EQ(sm.alloc_partition_memory(2u, "bad_type", 5u, 0x1000u, 0u),
+                      p3p3ds::hle::SCE_KERNEL_ERROR_ILLEGAL_MEMBLOCKTYPE);
+        TEST_CHECK_EQ(sm.alloc_partition_memory(2u, "bad_align", 3u, 0x1000u, 300u),
+                      p3p3ds::hle::SCE_KERNEL_ERROR_ILLEGAL_ALIGNMENT_SIZE);
+
+        // High and HighAligned
+        const auto h1 = sm.alloc_partition_memory(2u, "hi1", 1u, 0x1000u, 0u);
+        TEST_CHECK(h1 > 0);
+        TEST_CHECK_EQ(sm.get_block_head_addr(h1), p3p3ds::hle::SysMemManager::kDefaultUserHeapEnd - 0x1000u);
+
+        const auto h2 = sm.alloc_partition_memory(2u, "hi_aligned", 4u, 0x1000u, 0x10000u);
+        TEST_CHECK(h2 > 0);
+        TEST_CHECK_EQ(sm.get_block_head_addr(h2) & 0xFFFFu, 0u);
+        TEST_CHECK(sm.get_block_head_addr(h2) + 0x1000u <= sm.get_block_head_addr(h1));
+
+        // Coalescing across 3 Low blocks freed out of order
+        const auto b1 = sm.alloc_partition_memory(2u, "b1", 0u, 0x4000u, 0u);
+        const auto b2 = sm.alloc_partition_memory(2u, "b2", 0u, 0x4000u, 0u);
+        const auto b3 = sm.alloc_partition_memory(2u, "b3", 0u, 0x4000u, 0u);
+        TEST_CHECK(b1 > 0 && b2 > 0 && b3 > 0);
+        const std::uint32_t addr_b2 = sm.get_block_head_addr(b2);
+
+        // Addr overlap rejection while b2 is live, then success after b2 is freed
+        TEST_CHECK_EQ(sm.alloc_partition_memory(2u, "overlap", 2u, 0x2000u, addr_b2),
+                      p3p3ds::hle::SCE_KERNEL_ERROR_MEMBLOCK_ALLOC_FAILED);
+        TEST_CHECK_EQ(sm.free_partition_memory(b2), 0);
+        const auto addr_ok = sm.alloc_partition_memory(2u, "exact", 2u, 0x2000u, addr_b2);
+        TEST_CHECK(addr_ok > 0);
+        TEST_CHECK_EQ(sm.get_block_head_addr(addr_ok), addr_b2);
+
+        TEST_CHECK_EQ(sm.free_partition_memory(h1), 0);
+        TEST_CHECK_EQ(sm.free_partition_memory(h2), 0);
+        TEST_CHECK_EQ(sm.free_partition_memory(b1), 0);
+        TEST_CHECK_EQ(sm.free_partition_memory(addr_ok), 0);
+        TEST_CHECK_EQ(sm.free_partition_memory(b3), 0);
+        TEST_CHECK_EQ(sm.total_free_memory(), total);
+        TEST_CHECK_EQ(sm.max_free_memory(), total);
+
+        std::cout << "  [PASS] SysMem free-list coalescing, High/HighAligned, and Addr overlap checks\n";
+    }
+
+    // 9. Heap vs thread stack non-overlap and stack reclamation
+    {
+        p3p3ds::KernelState kernel;
+        psprecomp::GuestMemory memory;
+        const std::uint32_t total = p3p3ds::hle::SysMemManager::kDefaultUserHeapEnd -
+                                    p3p3ds::hle::SysMemManager::kDefaultUserHeapBase;
+
+        // Fill all but 64 KiB of the user partition from the bottom.
+        const std::int32_t big = kernel.sysmem().alloc_partition_memory(2u, "big", 0u, total - 0x10000u, 0u);
+        TEST_CHECK(big > 0);
+        TEST_CHECK_EQ(kernel.sysmem().total_free_memory(), 0x10000u);
+
+        // One 64 KiB thread fits at the top without overlapping the heap; a second fails cleanly.
+        const std::int32_t t1 = kernel.threads().create_thread("fit", 0x08804000u, 0x20, 0x10000u, 0x80000000u, 0u, memory);
+        TEST_CHECK(t1 > 0);
+        const auto *tcb1 = kernel.threads().get_thread(t1);
+        TEST_CHECK(tcb1 != nullptr);
+        if (tcb1 != nullptr) {
+            TEST_CHECK_EQ(tcb1->stack_address, p3p3ds::hle::SysMemManager::kDefaultUserHeapEnd - 0x10000u);
+            TEST_CHECK_EQ(tcb1->stack_top, p3p3ds::hle::SysMemManager::kDefaultUserHeapEnd);
+        }
+        TEST_CHECK_EQ(kernel.sysmem().total_free_memory(), 0u);
+
+        const std::int32_t t2 = kernel.threads().create_thread("oom", 0x08804000u, 0x20, 0x10000u, 0x80000000u, 0u, memory);
+        TEST_CHECK_EQ(t2, p3p3ds::hle::SCE_KERNEL_ERROR_NO_MEMORY);
+
+        TEST_CHECK_EQ(kernel.threads().delete_thread(t1), 0);
+        TEST_CHECK_EQ(kernel.sysmem().total_free_memory(), 0x10000u);
+        TEST_CHECK_EQ(kernel.sysmem().free_partition_memory(big), 0);
+        TEST_CHECK_EQ(kernel.sysmem().total_free_memory(), total);
+
+        // 300 sequential 64 KiB create/delete cycles succeed (previously exhausted at 255).
+        for (int i = 0; i < 300; ++i) {
+            const std::int32_t tid = kernel.threads().create_thread("cycle", 0x08804000u, 0x20, 0x10000u, 0x80000000u, 0u, memory);
+            TEST_CHECK(tid > 0);
+            TEST_CHECK_EQ(kernel.threads().delete_thread(tid), 0);
+        }
+        TEST_CHECK_EQ(kernel.sysmem().total_free_memory(), total);
+        TEST_CHECK_EQ(kernel.sysmem().max_free_memory(), total);
+
+        std::cout << "  [PASS] Heap/stack non-overlap and 300-cycle stack reclamation\n";
+    }
+
     if (g_failure_count > 0) {
         std::cerr << "[FAIL] " << g_failure_count << " test check(s) failed.\n";
         return 1;

@@ -25,6 +25,9 @@
 
 // P3P3DS: cleared by --no-transfer-records (see main).
 bool g_record_transfers = true;
+// P3P3DS: --block-trace (diagnostic builds only): every generated block stores
+// its guest address in psp_host_block for the New 3DS sampler.
+bool g_block_trace = false;
 
 namespace {
 struct Function {
@@ -95,6 +98,56 @@ std::string reg(std::uint32_t index) {
     // AllegrexContext for every source-register use of r0.
     if (index == 0u) return "0u";
     return "ctx.gpr[" + std::to_string(index) + "]";
+}
+
+// P3P3DS: --native-leaves <file>: strict leaf functions whose generated body
+// calls a hand-written native implementation instead of the translation. One
+// per line: address size fnv1a32 function header ('#' comments). The hash of
+// the (patched) code words must match, else generation fails.
+struct NativeLeaf { std::uint32_t size{}, hash{}; std::string function, header; };
+std::map<std::uint32_t, NativeLeaf> g_native_leaves;
+
+// Optional block accelerators execute before the existing translation. Check
+// both the loop and its helper before installing any shortcut.
+struct NativeBlock {
+    NativeLeaf loop;
+    std::uint32_t helper{}, helper_size{}, helper_hash{};
+};
+std::map<std::uint32_t, NativeBlock> g_native_blocks;
+
+std::map<std::uint32_t, std::uint32_t> g_stack_ranges;
+
+void load_native_leaves(const std::filesystem::path &path) {
+    std::ifstream in(path);
+    if (!in) throw psprecomp::Error("Cannot open native leaf list " + path.string());
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream fields(line);
+        std::string address, size, hash;
+        NativeLeaf leaf;
+        if (!(fields >> address) || address[0] == '#') continue;
+        if (address == "stack-range") {
+            std::uint32_t begin, end;
+            if (!(fields >> std::setbase(0) >> begin >> end) || begin >= end || (begin | end) % 4)
+                throw psprecomp::Error("Bad stack range: " + line);
+            g_stack_ranges[begin] = end;
+            continue;
+        }
+        if (address == "block") {
+            NativeBlock block;
+            std::uint32_t pc;
+            if (!(fields >> std::setbase(0) >> pc >> block.loop.size >> block.loop.hash
+                         >> block.loop.function >> block.loop.header >> block.helper
+                         >> block.helper_size >> block.helper_hash))
+                throw psprecomp::Error("Bad native block line: " + line);
+            g_native_blocks[pc] = block;
+            continue;
+        }
+        if (!(fields >> size >> hash >> leaf.function >> leaf.header)) throw psprecomp::Error("Bad native leaf line: " + line);
+        leaf.size = static_cast<std::uint32_t>(std::stoul(size, nullptr, 0));
+        leaf.hash = static_cast<std::uint32_t>(std::stoul(hash, nullptr, 0));
+        g_native_leaves[static_cast<std::uint32_t>(std::stoul(address, nullptr, 0))] = leaf;
+    }
 }
 
 std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t pc) {
@@ -562,18 +615,9 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
         const std::uint32_t destination = d.word & 0x7Fu;
         const std::uint32_t source = (d.word >> 8u) & 0x7Fu;
         const std::uint32_t target = (d.word >> 16u) & 0x7Fu;
-        out << "    { float vfpu_s[16]{}, vfpu_t[16]{}, vfpu_d[16]{};\n"
-            << "      ctx.read_vfpu_matrix(vfpu_s, " << source << "u, " << side << "u);\n"
-            << "      ctx.read_vfpu_matrix(vfpu_t, " << target << "u, " << side << "u);\n"
-            << "      for (std::uint32_t a = 0; a < " << side << "u; ++a) {\n"
-            << "        for (std::uint32_t b = 0; b < " << side << "u; ++b) {\n"
-            << "          float sum = 0.0f;\n"
-            << "          for (std::uint32_t c = 0; c < " << side << "u; ++c) sum += vfpu_s[b * 4u + c] * vfpu_t[a * 4u + c];\n"
-            << "          vfpu_d[a * 4u + b] = sum;\n"
-            << "        }\n"
-            << "      }\n"
-            << "      ctx.write_vfpu_matrix(vfpu_d, " << destination << "u, " << side << "u);\n"
-            << "      ctx.eat_vfpu_prefixes(); }\n";
+        // P3P3DS: compile-time register mapping, unrolled (same sum order).
+        out << "    ctx.execute_vfpu_vmmul_ct<" << destination << "u, " << source << "u, "
+            << target << "u, " << side << "u>();\n";
         break;
     }
     case psprecomp::OpcodeKind::Vmscl: {
@@ -805,11 +849,8 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
         const std::int32_t offset = static_cast<std::int16_t>(d.word & 0xFFFCu);
         const std::uint32_t vector_register = ((d.word >> 16u) & 0x1Fu) | ((d.word & 1u) << 5u);
         out << "    { const std::uint32_t vfpu_address = " << reg(d.rs) << " + static_cast<std::uint32_t>(" << offset << ");\n"
-            << "      float vfpu_value[4]{\n"
-            << "        std::bit_cast<float>(rt.memory().aot_load32(vfpu_address + 0u)),\n"
-            << "        std::bit_cast<float>(rt.memory().aot_load32(vfpu_address + 4u)),\n"
-            << "        std::bit_cast<float>(rt.memory().aot_load32(vfpu_address + 8u)),\n"
-            << "        std::bit_cast<float>(rt.memory().aot_load32(vfpu_address + 12u))};\n"
+            << "      float vfpu_value[4];\n"
+            << "      rt.memory().aot_loadq(vfpu_address, vfpu_value); // P3P3DS: one bounds check\n"
             << "      ctx.write_vfpu_vector(vfpu_value, " << vector_register << "u, 4u); }\n";
         break;
     }
@@ -818,10 +859,7 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
         const std::uint32_t vector_register = ((d.word >> 16u) & 0x1Fu) | ((d.word & 1u) << 5u);
         out << "    { float vfpu_value[4]{}; ctx.read_vfpu_vector(vfpu_value, " << vector_register << "u, 4u);\n"
             << "      const std::uint32_t vfpu_address = " << reg(d.rs) << " + static_cast<std::uint32_t>(" << offset << ");\n"
-            << "      rt.memory().aot_store32(vfpu_address + 0u, std::bit_cast<std::uint32_t>(vfpu_value[0]));\n"
-            << "      rt.memory().aot_store32(vfpu_address + 4u, std::bit_cast<std::uint32_t>(vfpu_value[1]));\n"
-            << "      rt.memory().aot_store32(vfpu_address + 8u, std::bit_cast<std::uint32_t>(vfpu_value[2]));\n"
-            << "      rt.memory().aot_store32(vfpu_address + 12u, std::bit_cast<std::uint32_t>(vfpu_value[3])); }\n";
+            << "      rt.memory().aot_storeq(vfpu_address, vfpu_value); } // P3P3DS: one bounds check\n";
         break;
     }
     default:
@@ -914,14 +952,11 @@ void emit_target(std::ostringstream &body, std::uint32_t target,
                  std::uint32_t executable_base = 0u,
                  std::uint32_t unit_span_bytes = 0u,
                  const std::map<std::uint32_t, std::uint16_t> *direct_entry_ids = nullptr,
-                 const std::set<std::uint32_t> *import_stubs = nullptr) {
-    // A fixed J/JAL to a PSP import must return to the outer dispatcher.
-    // Trying the generated-unit chain first is guaranteed to fail because import
-    // registration deliberately poisons/replaces that exact PC, and these stubs
-    // are frequently hot in real titles. Emit the minimal correct handoff directly.
-    // P3P3DS: this must precede the local-label check. A stub inside the same
-    // CFG/unit (e.g. P3P's tail call `j sceKernelCpuResumeIntr` at 0x08B73E24)
-    // was otherwise a `goto` into the stub's `jr ra`, silently skipping the HLE.
+                 const std::set<std::uint32_t> *import_stubs = nullptr,
+                 bool fixed_tail_jump = false) {
+    // Import registration replaces the code at the stub. The runtime can call
+    // a marked import at the tail edge or leave its PC for outer dispatch.
+    // Check before local labels so a jump cannot bypass the HLE wrapper.
     if (import_stubs != nullptr && import_stubs->contains(target)) {
         // P3P3DS: run the import here (Runtime::invoke_chained_import); a tail
         // call `j import` then continues at $ra like a `jr $ra`.
@@ -958,6 +993,220 @@ void emit_target(std::ostringstream &body, std::uint32_t target,
 }
 
 
+// P3P3DS: collapse the counted forward byte-copy idiom. The scalar block
+// stays available for aliases that propagate bytes forward, bus/VRAM writes,
+// watches, diagnostics, short copies, and invalid spans.
+void emit_forward_byte_copy(std::ostringstream &body, const psprecomp::GuestMemory &memory,
+                            const std::set<std::uint32_t> &instructions, std::uint32_t pc) {
+    if (g_record_transfers) return;
+    const auto load = memory.load32(pc);
+    if ((load & 0xFC00FFFFu) != 0x90000000u) return; // lbu value,0(src)
+    // The branch's delay slot is emitted with the branch, not as a block PC.
+    for (unsigned i = 1; i < 5; ++i)
+        if (!instructions.contains(pc + i * 4u)) return;
+    if (!memory.contains(pc + 20u, 4u)) return;
+    const auto field = [](std::uint32_t word, unsigned shift) { return (word >> shift) & 31u; };
+    const auto src = field(load, 21), value = field(load, 16);
+    const auto dec = memory.load32(pc + 4u), store = memory.load32(pc + 12u);
+    const auto counter = field(dec, 16), dst = field(store, 21);
+    if (src == 0u || value == 0u || counter == 0u || dst == 0u ||
+        src == value || src == counter || src == dst || value == counter || value == dst || counter == dst) return;
+    const auto addiu = [](unsigned reg, std::uint32_t imm) { return 0x24000000u | (reg << 21u) | (reg << 16u) | imm; };
+    if (dec != addiu(counter, 0xFFFFu) || memory.load32(pc + 8u) != addiu(src, 1u) ||
+        store != (0xA0000000u | (dst << 21u) | (value << 16u)) ||
+        memory.load32(pc + 16u) != (0x1400FFFBu | (counter << 21u)) ||
+        memory.load32(pc + 20u) != addiu(dst, 1u)) return;
+
+    const auto reg = [](unsigned n) { return "ctx.gpr[" + std::to_string(n) + "]"; };
+    body << "#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)\n"
+         << "    if (!rt.frontier_diagnostics) {\n"
+         << "        const std::uint32_t count = " << reg(counter) << ";\n"
+         << "        const auto src = GuestMemory::canonical(" << reg(src) << ");\n"
+         << "        const auto dst = GuestMemory::canonical(" << reg(dst) << ");\n"
+         << "        constexpr std::uint32_t alias_end = GuestMemory::canonical(~0u) + 1u;\n"
+         << "        if (count >= 16u && src >= GuestMemory::kPhysicalBase && dst >= GuestMemory::kPhysicalBase &&\n"
+         << "            count <= alias_end - src && count <= alias_end - dst && (dst <= src || count <= dst - src)) {\n"
+         << "            const auto *from = rt.memory().raw_pointer(src, count);\n"
+         << "            auto *to = rt.memory().raw_pointer(dst, count);\n"
+         << "            if (from && to) {\n"
+         << "                " << reg(value) << " = from[count - 1u];\n"
+         << "                std::memmove(to, from, count);\n"
+         << "                " << reg(src) << " += count;\n"
+         << "                " << reg(dst) << " += count;\n"
+         << "                " << reg(counter) << " = 0u;\n"
+         << "                goto L_" << psprecomp::hex32(pc + 24u).substr(2) << ";\n"
+         << "            }\n"
+         << "        }\n"
+         << "    }\n"
+         << "#endif\n";
+}
+
+// P3P3DS: accelerate the four-word copy loop sampled in the model loader.
+// Leave the final iteration to the guest block to reproduce all live registers.
+void emit_word_copy_loop(std::ostringstream &body, const psprecomp::GuestMemory &memory,
+                         const std::set<std::uint32_t> &instructions, std::uint32_t pc) {
+    if (g_record_transfers) return;
+    const auto first = memory.load32(pc);
+    const auto src = (first >> 21u) & 31u;
+    if (src != 6u && src != 7u) return;
+    const auto dst = 13u - src;
+    const auto load = 0x8C000000u | (src << 21u);
+    const auto store = 0xAC000000u | (dst << 21u);
+    const std::uint32_t words[] = {
+        load | 0x20000u, load | 0x30004u, load | 0x40008u, load | 0x5000Cu,
+        store | 0x20000u, 0x24000010u | (src << 21u) | (src << 16u),
+        0x24000010u | (dst << 21u) | (dst << 16u), store | 0x3FFF4u,
+        store | 0x4FFF8u, 0x1408FFF6u | (src << 21u), store | 0x5FFFCu
+    };
+    if (first != words[0] || !memory.contains(pc, sizeof(words))) return;
+    for (unsigned i = 1; i < 11; ++i)
+        if ((i < 10 && !instructions.contains(pc + i * 4u)) ||
+            memory.load32(pc + i * 4u) != words[i]) return;
+
+    body << "#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)\n"
+         << "    if (!rt.frontier_diagnostics) {\n"
+         << "        auto &source = ctx.gpr[" << src << "], &dest = ctx.gpr[" << dst << "];\n"
+         << "        const auto count = ctx.gpr[8] - source;\n"
+         << "        const auto from = GuestMemory::canonical(source), to = GuestMemory::canonical(dest);\n"
+         << "        constexpr auto limit = GuestMemory::canonical(~0u) + 1u;\n"
+         << "        if (count >= 32u && !(count & 15u) && !((from | to) & 3u) &&\n"
+         << "            from >= GuestMemory::kPhysicalBase && to >= GuestMemory::kPhysicalBase &&\n"
+         << "            count <= limit - from && count <= limit - to && (to >= from ? to-from : from-to) >= count) {\n"
+         << "            const auto *s = rt.memory().raw_pointer(from, count);\n"
+         << "            auto *d = rt.memory().raw_pointer(to, count);\n"
+         << "            if (s && d) {\n"
+         << "                std::memcpy(d, s, count - 16u);\n"
+         << "                source += count - 16u;\n"
+         << "                dest += count - 16u;\n"
+         << "            }\n"
+         << "        }\n"
+         << "    }\n#endif\n";
+}
+
+// P3P3DS: four complete little-endian unaligned word loads followed by four
+// complete word stores. For aligned RAM each load pair reads one word twice,
+// and each store pair writes it twice. Read all four words before any stores
+// so overlapping source and destination keep their original semantics.
+constexpr std::uint32_t kWordCopyPacketInstructions = 16u;
+constexpr std::uint32_t kWordCopyPacketBytes = kWordCopyPacketInstructions * 4u;
+bool emit_aligned_word_copy_packet(std::ostringstream &body, const psprecomp::GuestMemory &memory,
+                                   const std::set<std::uint32_t> &instructions,
+                                   const std::set<std::uint32_t> &entries, std::uint32_t pc) {
+    if (g_record_transfers || pc > std::numeric_limits<std::uint32_t>::max() - kWordCopyPacketBytes)
+        return false;
+    const auto first = memory.load32(pc);
+    if ((first & 0xFC00FFFFu) != 0x88000003u) return false; // lwl reg,3(src)
+
+    for (std::uint32_t i = 1u; i < kWordCopyPacketInstructions; ++i) {
+        const auto next = pc + i * 4u;
+        if (!instructions.contains(next) || entries.contains(next)) return false;
+    }
+
+    const auto base = [](std::uint32_t word) { return (word >> 21u) & 31u; };
+    const auto target = [](std::uint32_t word) { return (word >> 16u) & 31u; };
+    const auto src = base(first);
+    const auto dst = base(memory.load32(pc + 32u));
+    if (src == 0u || dst == 0u || src == dst) return false;
+
+    std::array<std::uint32_t, 4> scratch{};
+    const auto encode = [](std::uint32_t opcode, std::uint32_t reg, std::uint32_t address, std::uint32_t offset) {
+        return (opcode << 26u) | (address << 21u) | (reg << 16u) | offset;
+    };
+    for (std::uint32_t i = 0u; i < scratch.size(); ++i) {
+        const auto offset = i * 4u;
+        const auto load_left = memory.load32(pc + offset);
+        const auto reg = target(load_left);
+        const auto preceding = scratch.begin() + i;
+        if (reg == 0u || reg == src || reg == dst ||
+            std::find(scratch.begin(), preceding, reg) != preceding ||
+            load_left != encode(0x22u, reg, src, offset + 3u) ||
+            memory.load32(pc + 16u + offset) != encode(0x26u, reg, src, offset) ||
+            memory.load32(pc + 32u + i * 8u) != encode(0x2Au, reg, dst, offset + 3u) ||
+            memory.load32(pc + 36u + i * 8u) != encode(0x2Eu, reg, dst, offset))
+            return false;
+        scratch[i] = reg;
+    }
+
+    body << "    {\n"
+         << "#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)\n"
+         << "    const auto src = GuestMemory::canonical(ctx.gpr[" << src << "]);\n"
+         << "    const auto dst = GuestMemory::canonical(ctx.gpr[" << dst << "]);\n"
+         << "    constexpr auto canonical_ram_span = GuestMemory::canonical(~0u) - GuestMemory::kPhysicalBase + 1u;\n"
+         << "    const auto memory_size = rt.memory().size();\n"
+         << "    const auto ram_size = memory_size < canonical_ram_span ? memory_size : canonical_ram_span;\n"
+         << "    if (!rt.frontier_diagnostics && ((src | dst) & 3u) == 0u && ram_size >= 16u &&\n"
+         << "        src - GuestMemory::kPhysicalBase <= ram_size - 16u &&\n"
+         << "        dst - GuestMemory::kPhysicalBase <= ram_size - 16u) {\n";
+    for (std::uint32_t i = 0u; i < scratch.size(); ++i)
+        body << "        ctx.gpr[" << scratch[i] << "] = aot_mem.aot_load32(src + " << i * 4u << "u);\n";
+    for (std::uint32_t i = 0u; i < scratch.size(); ++i)
+        body << "        aot_mem.aot_store32(dst + " << i * 4u << "u, ctx.gpr[" << scratch[i] << "]);\n";
+    body << "    } else\n"
+         << "#endif\n"
+         << "    {\n";
+    for (std::uint32_t i = 0u; i < kWordCopyPacketInstructions; ++i) {
+        const auto address = pc + i * 4u;
+        body << emit_regular(psprecomp::decode_allegrex(memory.load32(address)), address);
+    }
+    body << "    }\n"
+         << "    }\n";
+    return true;
+}
+
+// A sequence of stack saves/restores often spends more time checking the
+// same guest stack page than copying data. Keep every potential jump target
+// and the scalar path for watchpoints, VRAM and partial memory faults.
+std::uint32_t emit_stack_packet(std::ostringstream &body, const psprecomp::GuestMemory &memory,
+                                const std::set<std::uint32_t> &instructions,
+                                const std::set<std::uint32_t> &entries, std::uint32_t pc) {
+    using K = psprecomp::OpcodeKind;
+    if (g_record_transfers || g_stack_ranges.empty()) return 0;
+    const auto range = g_stack_ranges.upper_bound(pc);
+    if (range == g_stack_ranges.begin() || pc >= std::prev(range)->second) return 0;
+    const auto end = std::prev(range)->second;
+    std::vector<psprecomp::DecodedInstruction> words;
+    bool load = false;
+    int low = 32768, high = -32769;
+    for (auto at = pc; at < end && instructions.contains(at); at += 4) {
+        if (at != pc && entries.contains(at)) break;
+        const auto d = psprecomp::decode_allegrex(memory.load32(at));
+        const bool read = d.kind == K::Lw || d.kind == K::Lwc1;
+        if (d.rs != 29 || (!read && d.kind != K::Sw && d.kind != K::Swc1) ||
+            ((d.kind == K::Lw || d.kind == K::Sw) && d.rt == 0) ||
+            (d.kind == K::Lw && d.rt == 29) ||
+            (!words.empty() && read != load)) break;
+        load = read;
+        low = std::min(low, int(d.immediate));
+        high = std::max(high, int(d.immediate));
+        words.push_back(d);
+    }
+    if (words.size() < 4) return 0;
+    body << "#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)\n"
+         << "    { const auto base = GuestMemory::canonical(ctx.gpr[29] + static_cast<std::uint32_t>(" << low << "));\n"
+         << "      auto *stack = base >= GuestMemory::kPhysicalBase ? rt.memory().raw_pointer(base, "
+         << high - low + 4 << ") : nullptr;\n"
+         << "      if (!rt.frontier_diagnostics && stack && std::endian::native == std::endian::little) {\n";
+    for (std::size_t i = 0; i < words.size();) {
+        // Adjacent stack words for adjacent registers become one memcpy.
+        std::size_t j = i + 1;
+        const int step = j < words.size() && words[j].immediate < words[i].immediate ? -1 : 1;
+        while (j < words.size() && words[j].kind == words[i].kind &&
+               int(words[j].rt) == int(words[j-1].rt) + step &&
+               words[j].immediate == words[j-1].immediate + 4 * step) ++j;
+        const auto &first = words[step < 0 ? j-1 : i];
+        const std::string regs = (first.kind == K::Lw || first.kind == K::Sw ? "ctx.gpr" : "ctx.fpr")
+            + std::string(".data() + ") + std::to_string(first.rt);
+        const auto stack = "stack + " + std::to_string(first.immediate - low);
+        body << "        std::memcpy(" << (load ? regs : stack) << ", " << (load ? stack : regs)
+             << ", " << (j-i)*4 << ");\n";
+        i = j;
+    }
+    body << "      } else\n#endif\n      {\n";
+    for (std::size_t i = 0; i < words.size(); ++i) body << emit_regular(words[i], pc + 4u*i);
+    body << "      }\n#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)\n    }\n#endif\n";
+    return static_cast<std::uint32_t>(words.size() * 4);
+}
+
 struct GeneratedFunctionInput {
     std::string name;
     std::uint32_t address{};
@@ -967,6 +1216,9 @@ struct GeneratedFunctionInput {
     std::uint32_t unit_span_bytes{};
     const std::map<std::uint32_t, std::uint16_t> *direct_entry_ids{};
     const std::set<std::uint32_t> *import_stubs{};
+    // P3P3DS: guest leaf functions emitted as standalone C++ functions
+    // (leaf_XXXXXXXX, see classify_leaf); a fixed JAL to one calls it directly.
+    const std::set<std::uint32_t> *leaves{};
 };
 
 // P3P3DS: whether emit_function_source writes the kEntryIds_ table for these
@@ -1076,6 +1328,14 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
 
     for (const auto block_start : function.entry_labels) {
         body << "L_" << psprecomp::hex32(block_start).substr(2) << ":\n";
+        if (g_block_trace) body << "    psp_host_block = " << psprecomp::hex32(block_start) << "u;\n";
+        if (const auto it = g_native_blocks.find(block_start); it != g_native_blocks.end() && !g_record_transfers)
+            body << "#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)\n    " << it->second.loop.function
+                 << "(rt, ctx);\n#endif\n";
+        if (function.instructions.contains(block_start) && function.entry_labels.contains(block_start + 24u))
+            emit_forward_byte_copy(body, memory, function.instructions, block_start);
+        if (function.instructions.contains(block_start))
+            emit_word_copy_loop(body, memory, function.instructions, block_start);
         std::uint32_t pc = block_start;
         while (function.instructions.contains(pc)) {
             if (pc != block_start && function.entry_labels.contains(pc)) {
@@ -1133,7 +1393,20 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
                     if (g_record_transfers) body << "    rt.record_transfer(" << psprecomp::hex32(pc) << "u, "
                          << psprecomp::hex32(decoded.word) << "u, " << psprecomp::hex32(target) << "u);\n";
                     if (decoded.kind == psprecomp::OpcodeKind::J) {
-                        emit_target(body, target, function.entry_labels, "    ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
+                        emit_target(body, target, function.entry_labels, "    ", function.executable_base,
+                                    function.unit_span_bytes, function.direct_entry_ids, function.import_stubs, true);
+                    } else if (function.leaves != nullptr && function.leaves->contains(target)) {
+                        // P3P3DS: a leaf (no calls, returns by `jr $ra`, never writes
+                        // $ra) runs as a plain C++ call: no unit entry dispatch, no
+                        // chained-call bookkeeping, no LOCAL_DISPATCH on return.
+                        const std::uint32_t return_pc = pc + 8u;
+                        const std::string call = "leaf_" + psprecomp::hex32(target).substr(2) + "(rt, ctx, aot_mem)";
+                        if (function.entry_labels.contains(return_pc))
+                            body << "    if (" << call << ") goto L_" << psprecomp::hex32(return_pc).substr(2) << ";\n"
+                                 << "    return;\n";
+                        else
+                            body << "    if (" << call << ") ctx.pc = " << psprecomp::hex32(return_pc) << "u;\n"
+                                 << "    return;\n";
                     } else if (function.entry_labels.contains(target) &&
                                !(function.import_stubs != nullptr &&
                                  function.import_stubs->contains(target))) { // P3P3DS: stubs first
@@ -1233,8 +1506,12 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
                 break;
             }
 
-            body << emit_regular(decoded, pc);
-            const std::uint32_t next = pc + 4u;
+            const bool word_copy = decoded.kind == psprecomp::OpcodeKind::Lwl &&
+                emit_aligned_word_copy_packet(body, memory, function.instructions, function.entry_labels, pc);
+            const auto packet = word_copy ? kWordCopyPacketBytes :
+                emit_stack_packet(body, memory, function.instructions, function.entry_labels, pc);
+            if (!packet) body << emit_regular(decoded, pc);
+            const std::uint32_t next = pc + (packet ? packet : 4u);
             if (!function.instructions.contains(next)) {
                 body << "    ctx.pc = " << psprecomp::hex32(next) << "u; return;\n";
                 break;
@@ -1250,6 +1527,178 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
     body << "void " << cpp_name << "(Runtime &rt, AllegrexContext &ctx) {\n"
          << "    auto aot_mem = rt.memory().aot_fast_view();\n"
          << "    " << cpp_name << "_entry(rt, ctx, 0u, aot_mem);\n}\n\n";
+    return body.str();
+}
+
+// P3P3DS: leaf functions. A guest function qualifies when every path stays
+// inside it and ends in `jr $ra`: no calls (JAL/JALR/linking branches), no
+// syscalls or unlowered instructions, no other jumps out, no write to $ra, at
+// most 200 instructions. Callers then run it as a plain C++ call (see the JAL
+// case in emit_function_source): call overhead was a large share of the short
+// VFPU math routines P3P's battles call thousands of times per frame
+// (2026-11-28). A runtime override (Runtime::register_function) of a leaf's
+// address is not seen by these direct calls; native overrides target
+// non-leaf routines only.
+// Second tier ("pure" functions): calls (JAL) and tail jumps (J) only to
+// functions already in the direct set, built up by repeated passes, so
+// recursion never qualifies and the C++ call depth stays bounded. These may
+// save and restore $ra; their `jr $ra` checks it against the value on entry
+// and otherwise hands the jump to the dispatcher (returns false).
+bool emitted_code_is_plain(const std::string &text, bool ra_writes_allowed = false) {
+    return (ra_writes_allowed ||
+            (text.find("set_gpr(31,") == std::string::npos && text.find("gpr[31] =") == std::string::npos)) &&
+           text.find("rt.unsupported") == std::string::npos && text.find("rt.stop") == std::string::npos &&
+           text.find("return") == std::string::npos;
+}
+
+bool classify_leaf(const psprecomp::FunctionAnalysis &f, const psprecomp::GuestMemory &memory,
+                   const std::set<std::uint32_t> &import_stubs,
+                   const std::set<std::uint32_t> *callable = nullptr) {
+    using K = psprecomp::OpcodeKind;
+    const bool pure = callable != nullptr;
+    if (f.truncated || f.unsupported_instruction_count != 0u || !f.indirect_call_sites.empty() ||
+        f.labels.empty() || f.labels.size() > (pure ? 400u : 200u) || !f.labels.contains(f.entry))
+        return false;
+    if (!pure && !f.direct_calls.empty()) return false;
+    if (pure) {
+        if (f.direct_calls.empty() && !callable->contains(f.entry)) {} // a leaf found late is fine too
+        for (const auto callee : f.direct_calls) {
+            if (callee == f.entry) return false;
+            if (import_stubs.contains(callee)) continue; // run inline when inline-safe, else unwinds
+            if (!callable->contains(callee)) return false;
+        }
+    }
+    bool returns = false;
+    for (const auto pc : f.labels) {
+        if (import_stubs.contains(pc)) return false;
+        const auto d = psprecomp::decode_allegrex(memory.load32(pc));
+        if (d.kind == K::Syscall || d.kind == K::Vfpu || d.kind == K::Unsupported) return false;
+        if (!d.has_delay_slot()) {
+            if (d.is_control_flow()) return false;
+            if (!emitted_code_is_plain(emit_regular(d, pc), pure)) return false;
+            if (!f.labels.contains(pc + 4u)) return false; // would fall out of the function
+            continue;
+        }
+        const auto slot = psprecomp::decode_allegrex(memory.load32(pc + 4u));
+        if (slot.is_control_flow() || slot.kind == K::Syscall || slot.kind == K::Vfpu ||
+            slot.kind == K::Unsupported || !emitted_code_is_plain(emit_regular(slot, pc + 4u), pure))
+            return false;
+        if (is_branch(d.kind)) {
+            if (is_link_branch(d.kind)) return false;
+            const std::uint32_t target = pc + 4u + static_cast<std::uint32_t>(static_cast<std::int32_t>(d.immediate) * 4);
+            if (!f.labels.contains(target) || !f.labels.contains(pc + 8u)) return false;
+        } else if (d.kind == K::J) {
+            const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
+            if (!f.labels.contains(target) &&
+                !(pure && target != f.entry && callable->contains(target) && !import_stubs.contains(target)))
+                return false;
+        } else if (pure && d.kind == K::Jal) {
+            const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
+            if (target == f.entry || !(callable->contains(target) || import_stubs.contains(target)) ||
+                !f.labels.contains(pc + 8u))
+                return false;
+        } else if (d.kind == K::Jr && d.rs == 31u) {
+            returns = true;
+        } else {
+            return false; // JAL, JALR, JR through another register
+        }
+    }
+    return returns;
+}
+
+// Direct functions return true when they returned to their caller's return
+// address; false hands ctx.pc (already set) to the dispatcher: the caller
+// unwinds (a pure function whose restored $ra differs from the one it got).
+std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const psprecomp::GuestMemory &memory,
+                             bool pure = false, const std::set<std::uint32_t> *import_stubs = nullptr) {
+    using K = psprecomp::OpcodeKind;
+    if (const auto native = g_native_leaves.find(f.entry); native != g_native_leaves.end())
+        return "bool leaf_" + psprecomp::hex32(f.entry).substr(2) +
+               "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n    " +
+               native->second.function + "(rt, ctx, aot_mem);\n    return true;\n}\n\n";
+    std::set<std::uint32_t> starts{f.entry};
+    for (const auto pc : f.labels) {
+        const auto d = psprecomp::decode_allegrex(memory.load32(pc));
+        if (!d.has_delay_slot()) continue;
+        if (is_branch(d.kind)) {
+            starts.insert(pc + 4u + static_cast<std::uint32_t>(static_cast<std::int32_t>(d.immediate) * 4));
+            starts.insert(pc + 8u);
+        } else if (d.kind == K::J) {
+            const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
+            if (f.labels.contains(target)) starts.insert(target);
+        } else if (d.kind == K::Jal) {
+            starts.insert(pc + 8u);
+        }
+    }
+    const auto label = [](std::uint32_t a) { return "L_" + psprecomp::hex32(a).substr(2); };
+    const auto direct = [](std::uint32_t a) { return "leaf_" + psprecomp::hex32(a).substr(2) + "(rt, ctx, aot_mem)"; };
+    std::ostringstream body;
+    body << "bool leaf_" << psprecomp::hex32(f.entry).substr(2)
+         << "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n"
+         << "    (void)rt; (void)aot_mem;\n";
+    if (pure) body << "    const std::uint32_t entry_ra = ctx.gpr[31];\n";
+    body << "    goto " << label(f.entry) << ";\n";
+    for (const auto start : starts) {
+        body << label(start) << ":\n";
+        if (g_block_trace) body << "    psp_host_block = " << psprecomp::hex32(start) << "u;\n";
+        if (f.labels.contains(start) && starts.contains(start + 24u) && f.labels.contains(start + 24u))
+            emit_forward_byte_copy(body, memory, f.labels, start);
+        if (f.labels.contains(start))
+            emit_word_copy_loop(body, memory, f.labels, start);
+        for (std::uint32_t pc = start; f.labels.contains(pc);) {
+            if (pc != start && starts.contains(pc)) { body << "    goto " << label(pc) << ";\n"; break; }
+            const auto d = psprecomp::decode_allegrex(memory.load32(pc));
+            if (!d.has_delay_slot()) {
+                const bool word_copy = d.kind == K::Lwl && emit_aligned_word_copy_packet(body, memory, f.labels, starts, pc);
+                const auto packet = word_copy ? kWordCopyPacketBytes :
+                    emit_stack_packet(body, memory, f.labels, starts, pc);
+                if (!packet) body << emit_regular(d, pc);
+                pc += packet ? packet : 4u;
+                if (starts.contains(pc)) { body << "    goto " << label(pc) << ";\n"; break; }
+                continue;
+            }
+            const auto slot = psprecomp::decode_allegrex(memory.load32(pc + 4u));
+            if (is_branch(d.kind)) {
+                const std::uint32_t target = pc + 4u + static_cast<std::uint32_t>(static_cast<std::int32_t>(d.immediate) * 4);
+                const std::string condition = branch_condition(d);
+                if (is_likely_branch(d.kind)) {
+                    body << "    if (" << condition << ") {\n" << emit_regular(slot, pc + 4u)
+                         << "        goto " << label(target) << ";\n    }\n"
+                         << "    goto " << label(pc + 8u) << ";\n";
+                } else {
+                    body << "    { const bool branch_taken = " << condition << ";\n" << emit_regular(slot, pc + 4u)
+                         << "      if (branch_taken) goto " << label(target) << ";\n"
+                         << "      goto " << label(pc + 8u) << ";\n    }\n";
+                }
+            } else if (d.kind == K::J) {
+                const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
+                body << emit_regular(slot, pc + 4u);
+                if (f.labels.contains(target)) body << "    goto " << label(target) << ";\n";
+                else body << "    return " << direct(target) << "; // tail call\n";
+            } else if (d.kind == K::Jal) {
+                const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
+                body << "    ctx.set_gpr(31, " << psprecomp::hex32(pc + 8u) << "u);\n" << emit_regular(slot, pc + 4u);
+                if (import_stubs != nullptr && import_stubs->contains(target)) {
+                    // P3P3DS: run the import in place (Runtime::invoke_chained_import)
+                    // and resume locally if it returned to pc + 8 on the same thread.
+                    body << "    ctx.pc = " << psprecomp::hex32(target) << "u;\n"
+                         << "    if (!rt.invoke_chained_import(ctx) || ctx.pc != "
+                         << psprecomp::hex32(pc + 8u) << "u) return false;\n";
+                } else {
+                    body << "    if (!" << direct(target) << ") return false;\n";
+                }
+                body << "    goto " << label(pc + 8u) << ";\n";
+            } else if (pure) { // jr $ra
+                body << "    { const std::uint32_t jump_target = ctx.gpr[31];\n" << emit_regular(slot, pc + 4u)
+                     << "      if (jump_target != entry_ra) { ctx.pc = jump_target; return false; }\n"
+                     << "      return true; }\n";
+            } else { // jr $ra of a leaf (never writes $ra): back at the caller's return address
+                body << emit_regular(slot, pc + 4u) << "    return true;\n";
+            }
+            break;
+        }
+    }
+    body << "}\n\n";
     return body.str();
 }
 
@@ -1442,7 +1891,7 @@ std::string lower_aot_memory_accesses(std::string text) {
     // compile-time direct chains pass it by reference across unit boundaries.
     // Lower ordinary aligned byte/half/word accesses to that shared view.
     static const std::regex access_pattern(
-        R"(rt\.memory\(\)\.aot_(load|store)(8|16|32)\()" );
+        R"(rt\.memory\(\)\.aot_(load|store)(8|16|32|q)\()" ); // P3P3DS: q = lv.q / sv.q
     return std::regex_replace(text, access_pattern, "aot_mem.aot_$1$2(");
 }
 
@@ -1596,6 +2045,28 @@ std::string lower_constant_vfpu_accesses(std::string text) {
     text = replace_vfpu_calls(std::move(text), "ctx.execute_vfpu_vscl(",
         vscl, "ctx.execute_vfpu_vscl_ct<$1u, $2u, $3u, $4u>();");
 
+    // P3P3DS: matrix helpers with literal registers and sides.
+    const std::regex matrix_read(
+        R"(ctx\.read_vfpu_matrix\(([A-Za-z0-9_]+), ([0-9]+)u, ([1-4])u\);)" );
+    text = replace_vfpu_calls(std::move(text), "ctx.read_vfpu_matrix(",
+        matrix_read, "ctx.read_vfpu_matrix_ct<$2u, $3u>($1);");
+    const std::regex matrix_write(
+        R"(ctx\.write_vfpu_matrix\(([A-Za-z0-9_]+), ([0-9]+)u, ([1-4])u\);)" );
+    text = replace_vfpu_calls(std::move(text), "ctx.write_vfpu_matrix(",
+        matrix_write, "ctx.write_vfpu_matrix_ct<$2u, $3u>($1);");
+    const std::regex matrix_init(
+        R"(ctx\.execute_vfpu_matrix_init\(([0-9]+)u, ([1-4])u, ([367])u\);)" );
+    text = replace_vfpu_calls(std::move(text), "ctx.execute_vfpu_matrix_init(",
+        matrix_init, "ctx.execute_vfpu_matrix_init_ct<$1u, $2u, $3u>();");
+    const std::regex vmmov(
+        R"(ctx\.execute_vfpu_vmmov\(([0-9]+)u, ([0-9]+)u, ([1-4])u\);)" );
+    text = replace_vfpu_calls(std::move(text), "ctx.execute_vfpu_vmmov(",
+        vmmov, "ctx.execute_vfpu_vmmov_ct<$1u, $2u, $3u>();");
+    const std::regex vmscl(
+        R"(ctx\.execute_vfpu_vmscl\(([0-9]+)u, ([0-9]+)u, ([0-9]+)u, ([1-4])u\);)" );
+    text = replace_vfpu_calls(std::move(text), "ctx.execute_vfpu_vmscl(",
+        vmscl, "ctx.execute_vfpu_vmscl_ct<$1u, $2u, $3u, $4u>();");
+
     const std::regex scalar_read(R"(ctx\.vfpu_scalar_bits\(([0-9]+)u\))");
     text = replace_vfpu_calls(std::move(text), "ctx.vfpu_scalar_bits(",
         scalar_read, "ctx.vfpu_scalar_bits_ct<$1u>()");
@@ -1682,6 +2153,55 @@ int generate_auto(const std::filesystem::path &elf_path,
     }
     if (program.executable_ranges.empty()) throw psprecomp::Error("ELF has no executable ranges");
 
+    // P3P3DS: leaf functions run as plain C++ calls (classify_leaf).
+    std::set<std::uint32_t> leaves;
+    std::map<std::uint32_t, const psprecomp::FunctionAnalysis *> leaf_functions;
+    std::set<std::uint32_t> pure_functions; // direct functions that call others (tier >= 1)
+    for (const auto &f : program.functions) {
+        if (leaves.contains(f.entry) || !program.covered_labels.contains(f.entry)) continue;
+        if (!classify_leaf(f, memory, import_stubs)) continue;
+        leaves.insert(f.entry);
+        leaf_functions[f.entry] = &f;
+    }
+    const std::size_t strict_leaves = leaves.size();
+    for (int tier = 1; tier <= 6; ++tier) { // callers of direct functions, bounded depth
+        std::vector<const psprecomp::FunctionAnalysis *> found;
+        for (const auto &f : program.functions) {
+            if (leaves.contains(f.entry) || !program.covered_labels.contains(f.entry)) continue;
+            if (classify_leaf(f, memory, import_stubs, &leaves)) found.push_back(&f);
+        }
+        if (found.empty()) break;
+        for (const auto *f : found) {
+            leaves.insert(f->entry);
+            leaf_functions[f->entry] = f;
+            pure_functions.insert(f->entry);
+        }
+    }
+
+    for (const auto &[address, native] : g_native_leaves) { // P3P3DS
+        std::uint32_t h = 0x811C9DC5u;
+        for (std::uint32_t a = address; a < address + native.size; a += 4u) {
+            const std::uint32_t w = memory.load32(a);
+            for (int k = 0; k < 4; ++k) h = (h ^ ((w >> (8 * k)) & 0xFFu)) * 0x01000193u;
+        }
+        if (h != native.hash)
+            throw psprecomp::Error("Native leaf " + psprecomp::hex32(address) + " code hash is " + psprecomp::hex32(h));
+        if (!leaves.contains(address) || pure_functions.contains(address))
+            throw psprecomp::Error("Native leaf " + psprecomp::hex32(address) + " is not a strict leaf function");
+    }
+
+    const auto matches_code = [&](std::uint32_t address, std::uint32_t size, std::uint32_t expected) {
+        if (!size || !memory.contains(address, size)) return false;
+        std::uint32_t hash = 0x811C9DC5u;
+        for (std::uint32_t i = 0; i < size; ++i) hash = (hash ^ memory.load8(address + i)) * 0x01000193u;
+        return hash == expected;
+    };
+    std::erase_if(g_native_blocks, [&](const auto &entry) {
+        const auto &[pc, block] = entry;
+        return !matches_code(pc, block.loop.size, block.loop.hash) ||
+               !matches_code(block.helper, block.helper_size, block.helper_hash);
+    });
+
     std::filesystem::create_directories(output_dir);
     const std::uint32_t executable_base = program.executable_ranges.front().start;
 
@@ -1743,6 +2263,9 @@ int generate_auto(const std::filesystem::path &elf_path,
         units_header << "void " << generated_unit_cpp_entry_name(unit.bucket)
                      << "(Runtime &, AllegrexContext &, std::uint16_t, GuestMemory::AotFastView &);\n";
     }
+    for (const auto leaf : leaves)
+        units_header << "bool leaf_" << psprecomp::hex32(leaf).substr(2)
+                     << "(Runtime &, AllegrexContext &, const GuestMemory::AotFastView &);\n";
     units_header << "} // namespace psprecomp\n";
     (void)write_text_if_changed(units_header_path, units_header.str());
 
@@ -1765,10 +2288,26 @@ int generate_auto(const std::filesystem::path &elf_path,
             unit_span_bytes,
             &direct_entry_ids,
             &import_stubs,
+            &leaves,
         };
+        std::string leaf_text;
+        for (auto it = leaf_functions.lower_bound(generated_unit.address);
+             it != leaf_functions.end() && it->first < generated_unit.address + unit_span_bytes; ++it)
+            leaf_text += emit_leaf_source(*it->second, memory, pure_functions.contains(it->first), &import_stubs);
 
         std::ostringstream out;
-        out << "#include \"psprecomp/runtime.hpp\"\n#include \"generated_units.hpp\"\n#include <bit>\n#include <cmath>\n#include <cstdint>\n#include <limits>\n\nnamespace psprecomp {\n";
+        out << "#include \"psprecomp/runtime.hpp\"\n#include \"generated_units.hpp\"\n#include <bit>\n#include <cmath>\n#include <cstdint>\n#include <limits>\n";
+        {   // P3P3DS: headers of the native leaves emitted into this unit
+            std::set<std::string> headers;
+            for (const auto &[address, native] : g_native_leaves)
+                if (address >= generated_unit.address && address < generated_unit.address + unit_span_bytes)
+                    headers.insert(native.header);
+            for (const auto &[pc, block] : g_native_blocks)
+                if (unit.entries.contains(pc)) headers.insert(block.loop.header);
+            for (const auto &h : headers) out << "#include \"" << h << "\"\n";
+        }
+        if (g_block_trace) out << "extern \"C\" { extern volatile std::uint32_t psp_host_block; }\n";
+        out << "\nnamespace psprecomp {\n";
         // The register-cache lowering passes (per-basic-block GPR/FPR caches and
         // the cross-unit hot-register cache) are deliberately absent.  They kept
         // large numbers of guest registers live in C++ locals and in a second
@@ -1781,7 +2320,7 @@ int generate_auto(const std::filesystem::path &elf_path,
         out << lower_constant_vfpu_accesses(
                 lower_aot_memory_accesses(
                     lower_constant_fpr_accesses(
-                        lower_constant_gpr_writes(emit_function_source(generated_unit, memory, generated_unit.name)))));
+                        lower_constant_gpr_writes(emit_function_source(generated_unit, memory, generated_unit.name) + leaf_text))));
         out << "void register_generated_unit_" << unit.bucket << "(Runtime &runtime) {\n";
         out << "    runtime.register_generated_unit(" << unit.bucket << "u, "
             << psprecomp::hex32(generated_unit.address) << "u, " << unit_span_bytes
@@ -1852,6 +2391,7 @@ int generate_auto(const std::filesystem::path &elf_path,
               << "  registered blocks: " << registered_entries << "\n"
               << "  source units:      " << units.size() << "\n"
               << "  rewritten units:   " << rewritten_units << "\n"
+              << "  direct functions:  " << leaves.size() << " (" << strict_leaves << " leaves)\n" // P3P3DS
               << "  import wrappers:   " << imports.size() << "\n"
               << "  output:            " << output_dir.string() << "\n";
     return 0;
@@ -1867,6 +2407,8 @@ int main(int argc, char **argv) {
             int out = 1;
             for (int i = 1; i < argc; ++i) {
                 if (std::string_view(argv[i]) == "--no-transfer-records") g_record_transfers = false;
+                else if (std::string_view(argv[i]) == "--native-leaves" && i + 1 < argc) load_native_leaves(argv[++i]);
+                else if (std::string_view(argv[i]) == "--block-trace") g_block_trace = true;
                 else argv[out++] = argv[i];
             }
             argc = out;

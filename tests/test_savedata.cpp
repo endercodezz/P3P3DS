@@ -8,10 +8,14 @@
 #include "p3p3ds/kernel_state.hpp"
 #include "psprecomp/runtime.hpp"
 
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -83,6 +87,33 @@ std::uint32_t run_params(Env &e, int choice) {
     CHECK(e.call(0x9790B33Cu) == 0u);                            // ShutdownStart
     CHECK(e.call(0x8874DBE0u) == 4u);                            // FINISHED
     CHECK(e.call(0x8874DBE0u) == 0u);                            // NONE
+    return e.rt.memory().load32(kParam + 0x1C);
+}
+
+// The same session with the file work on a host worker thread: Update keeps
+// returning with the utility VISIBLE until the job is done.
+std::mutex g_lock;
+std::condition_variable g_cv;
+bool g_wake = false;
+std::thread g_thread;
+void w_signal() { { std::lock_guard l(g_lock); g_wake = true; } g_cv.notify_one(); }
+void w_idle() { std::unique_lock l(g_lock); g_cv.wait_for(l, std::chrono::milliseconds(5), [] { return g_wake; }); g_wake = false; }
+void w_retry() { std::this_thread::sleep_for(std::chrono::microseconds(100)); }
+std::uint32_t run_threaded(Env &e, int choice, int &updates) {
+    CHECK(e.call(0x50C4CD57u, {kParam}) == 0u);
+    CHECK(e.call(0x8874DBE0u) == 1u);
+    CHECK(e.call(0x8874DBE0u) == 2u);
+    updates = 0;
+    for (int i = 0; i < 20000 && e.call(0x8874DBE0u) == 2u; ++i) {
+        CHECK(e.call(0xD4B95FFBu, {1u}) == 0u);
+        ++updates;
+        if (e.k.savedata().pending_dialog()) e.k.savedata().resolve(choice);
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    CHECK(e.call(0x8874DBE0u) == 3u);
+    CHECK(e.call(0x9790B33Cu) == 0u);
+    CHECK(e.call(0x8874DBE0u) == 4u);
+    CHECK(e.call(0x8874DBE0u) == 0u);
     return e.rt.memory().load32(kParam + 0x1C);
 }
 
@@ -178,6 +209,10 @@ int main() {
 
     // LISTLOAD: the dialog lists it with its PARAM.SFO texts; loading restores the bytes.
     make_param(m, 4);
+    std::filesystem::create_directories(root / "ULUS10512DATA02"); // directory without save data
+    for (std::uint32_t i = 3; i < 20u; ++i)
+        put_string(m, kList + i * 20u, "DATA" + std::to_string(i), 20);
+    put_string(m, kList + 20u * 20u, "", 20);
     m.zero(kData, kDataSize);
     CHECK(env.call(0x50C4CD57u, {kParam}) == 0u);
     env.call(0x8874DBE0u);
@@ -186,7 +221,10 @@ int main() {
     const auto *dialog = env.k.savedata().pending_dialog();
     CHECK(dialog != nullptr);
     if (dialog) {
+        CHECK(dialog->slots.size() == 20u);
         CHECK(!dialog->slots[0].exists && dialog->slots[1].exists && !dialog->slots[2].exists);
+        for (std::size_t i = 3; i < dialog->slots.size(); ++i)
+            CHECK(!dialog->slots[i].exists && dialog->slots[i].name == "DATA" + std::to_string(i));
         CHECK(dialog->slots[1].savedata_title == "Test save" && dialog->slots[1].detail == "Dorm, 4/7");
         env.k.savedata().resolve(1);
     }
@@ -260,6 +298,35 @@ int main() {
     put_string(m, kParam + 0x4C, "DATA01", 20);
     CHECK(run_params(env, 0) == 0u);
     CHECK(!std::filesystem::exists(root / "ULUS10512DATA01"));
+
+    // File work on a host worker thread (New 3DS): same files and bytes.
+    {
+        Env tenv;
+        auto &tm = tenv.rt.memory();
+        tenv.k.savedata().root = root;
+        p3p3ds::HostWorkerHooks hooks;
+        hooks.start = [](void (*entry)(void *), void *arg) { g_thread = std::thread(entry, arg); return true; };
+        hooks.join = [] { g_thread.join(); };
+        hooks.signal = w_signal;
+        hooks.idle_wait = w_idle;
+        hooks.retry_wait = w_retry;
+        CHECK(tenv.k.io().worker().start(std::move(hooks)));
+        int updates = 0;
+        make_param(tm, 5);
+        for (std::uint32_t i = 0; i < kDataSize; ++i) tm.store8(kData + i, static_cast<std::uint8_t>(i * 11u + 5u));
+        CHECK(run_threaded(tenv, 2, updates) == 0u);
+        CHECK(std::filesystem::file_size(root / "ULUS10512DATA02" / "P3PSAVE.BIN") == kDataSize);
+        CHECK(std::filesystem::exists(root / "ULUS10512DATA02" / "PARAM.SFO"));
+        make_param(tm, 4);
+        tm.zero(kData, kDataSize);
+        CHECK(run_threaded(tenv, 2, updates) == 0u);
+        CHECK(tm.load32(kParam + 0x7C) == kDataSize);
+        bool tsame = true;
+        for (std::uint32_t i = 0; i < kDataSize; ++i) tsame &= tm.load8(kData + i) == static_cast<std::uint8_t>(i * 11u + 5u);
+        CHECK(tsame);
+        CHECK(tenv.k.io().worker().stats().jobs >= 4u && tenv.k.io().worker().stats().inline_jobs == 0u);
+        tenv.k.io().worker().stop();
+    }
 
     old_save_survives(root);
 
