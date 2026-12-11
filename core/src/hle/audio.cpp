@@ -4,6 +4,7 @@
 #include "psprecomp/runtime.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 namespace p3p3ds::hle {
 namespace {
@@ -90,29 +91,76 @@ std::uint32_t AudioState::output(std::uint32_t index, std::int32_t left, std::in
     auto &ch = channels_[index];
     if (!ch.reserved || ch.sample_count == 0u) return kNotInitialized;
     if (now < ch.slot_free_at) return kOutputBusy;
-    const std::uint64_t start = std::max(now, ch.play_end);
+    std::uint64_t start = std::max(now, ch.play_end);
+    if (ch.play_end != 0u && now > ch.play_end && now - ch.play_end <= 500000u) {
+        const std::uint64_t gap = now - ch.play_end;
+        if (gap <= catch_up_us_) { // continue the stream: no silence between the buffers
+            start = ch.play_end;
+            ++gap_stats_.joined;
+            gap_stats_.joined_us += gap;
+        } else {
+            ++gap_stats_.gaps;
+            gap_stats_.gap_us += gap;
+            gap_stats_.max_gap_us = std::max(gap_stats_.max_gap_us, gap);
+        }
+    }
     ch.slot_free_at = start;
     ch.play_end = start + duration_us(ch.sample_count);
     if (left >= 0) ch.left_volume = static_cast<std::uint32_t>(left);
     if (right >= 0) ch.right_volume = static_cast<std::uint32_t>(right);
     ++ch.buffers;
     if (sink_) {
-        std::vector<std::int16_t> stereo(static_cast<std::size_t>(ch.sample_count) * 2u, 0);
+        const std::size_t out_samples = static_cast<std::size_t>(ch.sample_count) * 2u;
+        scratch_stereo_.resize(out_samples);
         const bool mono = ch.format == 0x10u;
         const std::uint32_t bytes = ch.sample_count * (mono ? 2u : 4u);
-        if (buffer != 0u && memory != nullptr && memory->contains(buffer, bytes)) {
-            const auto scale = [](std::int32_t sample, std::uint32_t volume) {
-                const auto v = (static_cast<std::int64_t>(sample) * volume) / 0x8000;
-                return static_cast<std::int16_t>(std::clamp<std::int64_t>(v, -32768, 32767));
+        const std::uint8_t *src = (buffer != 0u && memory != nullptr) ? memory->raw_pointer(buffer, bytes) : nullptr;
+        if (ch.left_volume == 0u && ch.right_volume == 0u) {
+            std::memset(scratch_stereo_.data(), 0, out_samples * sizeof(std::int16_t));
+        } else if (src != nullptr) {
+            if (!mono && ch.left_volume == 0x8000u && ch.right_volume == 0x8000u) {
+                std::memcpy(scratch_stereo_.data(), src, bytes);
+            } else {
+                const auto scale = [](std::int32_t sample, std::int32_t volume) noexcept -> std::int16_t {
+                    const std::int32_t v = (sample * volume) / 0x8000;
+                    return static_cast<std::int16_t>(std::clamp<std::int32_t>(v, -32768, 32767));
+                };
+                const auto lvol = static_cast<std::int32_t>(ch.left_volume);
+                const auto rvol = static_cast<std::int32_t>(ch.right_volume);
+                if (mono) {
+                    for (std::uint32_t i = 0; i < ch.sample_count; ++i) {
+                        std::int16_t s_raw{};
+                        std::memcpy(&s_raw, src + i * 2u, 2u);
+                        scratch_stereo_[i * 2u] = scale(s_raw, lvol);
+                        scratch_stereo_[i * 2u + 1u] = scale(s_raw, rvol);
+                    }
+                } else {
+                    for (std::uint32_t i = 0; i < ch.sample_count; ++i) {
+                        std::int16_t l_raw{}, r_raw{};
+                        std::memcpy(&l_raw, src + i * 4u, 2u);
+                        std::memcpy(&r_raw, src + i * 4u + 2u, 2u);
+                        scratch_stereo_[i * 2u] = scale(l_raw, lvol);
+                        scratch_stereo_[i * 2u + 1u] = scale(r_raw, rvol);
+                    }
+                }
+            }
+        } else if (buffer != 0u && memory != nullptr && memory->contains(buffer, bytes)) {
+            const auto scale = [](std::int32_t sample, std::int32_t volume) noexcept -> std::int16_t {
+                const std::int32_t v = (sample * volume) / 0x8000;
+                return static_cast<std::int16_t>(std::clamp<std::int32_t>(v, -32768, 32767));
             };
+            const auto lvol = static_cast<std::int32_t>(ch.left_volume);
+            const auto rvol = static_cast<std::int32_t>(ch.right_volume);
             for (std::uint32_t i = 0; i < ch.sample_count; ++i) {
                 const auto l = static_cast<std::int16_t>(memory->load16(buffer + i * (mono ? 2u : 4u)));
                 const auto r = mono ? l : static_cast<std::int16_t>(memory->load16(buffer + i * 4u + 2u));
-                stereo[i * 2u] = scale(l, ch.left_volume);
-                stereo[i * 2u + 1u] = scale(r, ch.right_volume);
+                scratch_stereo_[i * 2u] = scale(l, lvol);
+                scratch_stereo_[i * 2u + 1u] = scale(r, rvol);
             }
+        } else {
+            std::memset(scratch_stereo_.data(), 0, out_samples * sizeof(std::int16_t));
         }
-        sink_(index, start, stereo);
+        sink_(index, start, scratch_stereo_);
     }
     return ch.sample_count;
 }
