@@ -1,6 +1,6 @@
 # P3P3DS — Next Steps
 
-Updated 2026-12-08. What is done and measured lives in [`CURRENT_STATE.md`](CURRENT_STATE.md); this file only lists what comes next, in the maintainer's priority order. Every step names how it will be verified (AGENTS.md section 3: measure first). Each step is tracked as a [GitHub issue](https://github.com/endercodezz/P3P3DS/issues) and lands through a pull request that closes it (AGENTS.md section 16).
+Updated 2026-12-11. What is done and measured lives in [`CURRENT_STATE.md`](CURRENT_STATE.md); this file only lists what comes next, in the maintainer's priority order. Every step names how it will be verified (AGENTS.md section 3: measure first). Each step is tracked as a [GitHub issue](https://github.com/endercodezz/P3P3DS/issues) and lands through a pull request that closes it (AGENTS.md section 16).
 
 ## Where the project stands (0.3.4)
 
@@ -25,7 +25,7 @@ Dorm 28-30 fps on hardware (0.3.0). Test first whether the UMD-speed read latenc
 
 ## 3. Sound — [#14](https://github.com/endercodezz/P3P3DS/issues/14)
 
-The PC mixer already produces correct game audio (`sceAudio`, `sceSasCore`, maintainer-verified WAV). Missing: an `ndsp` output on the 3DS fed from the virtual-clock mixer, on a separate thread/core. Verify: audio on hardware without drops; the bottom-screen report counts late/dropped buffers. First decide what the output does when the game runs below 100 % speed (the virtual clock then runs slower than the DSP; [#15](https://github.com/endercodezz/P3P3DS/issues/15)).
+Implemented in [#162](https://github.com/endercodezz/P3P3DS/pull/162): NDSP output fed from the virtual-clock mixer, on core 2 when available; the virtual-time policy it relies on is in [`3DS_PLATFORM.md`](3DS_PLATFORM.md) section 3.1 ([#15](https://github.com/endercodezz/P3P3DS/issues/15)). Left to close #14: listen on hardware, with the Debug report's underrun and drop counters near zero.
 
 ## Correctness defects (code review of 2026-10-08)
 

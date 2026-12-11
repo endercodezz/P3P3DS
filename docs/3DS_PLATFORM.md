@@ -82,16 +82,17 @@ Core availability, from `3ds/libctru/libctru/include/3ds/thread.h` (`threadCreat
 - **Core 2 (New 3DS only):** needs exheader kernel flag `0x2000` or the BASE memory region. `APT_SetAppCpuTimeLimit` does **not** unlock it ([WRONG]: earlier versions of this document and `VERIFICATION.md` said it did).
 - **Core 3:** not available to applications.
 
-Current state [VERIFIED, `platform/3ds`, `core/src`]: everything runs on Core 0. There is no `threadCreate`; GE lists run synchronously inside `sceGeListEnQueue` / `sceGeListUpdateStallAddr` (`core/src/hle/ge.cpp`, `pump`), including vertex unpack and citro3d calls.
+Current state [VERIFIED, `platform/3ds/main.cpp`]: the game's code, the HLE kernel and the bottom screen run on core 0. When the start-up check finds core 2 (`cores :` line of the report), it runs the GE renderer and the display lists (`gpu_thread`, `ge_async`, #150, #160), the NDSP feeder thread (#162) and the host worker for large file reads, saves and Layla decompression (#163). Without core 2 each falls back to core 0 or runs inline.
 
-Design target (not implemented, [UNVERIFIED]):
-1. **Audio mixing to NDSP** first: low risk, and it shows whether Core 2 can be used at all. DaedalusX64-3DS creates a Core 2 thread from a `.3dsx` (`references/DaedalusX64-3DS/Source/SysCTR/HLEAudio/AudioPluginCTR.cpp`); whether this works for our `.3dsx` under the Homebrew Launcher is [UNVERIFIED]. `threadCreate` returns NULL on failure, so a Core 0 fallback is required.
-2. **GE back end:** list parsing, registers, `sceGeGetCmd`/`GetMtx` and callbacks stay on the main thread; draws (pointers plus a state snapshot) are queued to a Core 2 worker that does vertex copy, texture decode and citro3d calls. The main thread blocks at sync points, callback delivery and CPU writes into render targets. Measure first on the PC how much guest time passes between enqueue and sync.
+### 3.1. Time: virtual clock, pacing and the floor (#15)
 
-```c
-Thread worker = threadCreate(worker_entry, NULL, 0x8000, 0x30, 2 /* Core 2 */, false);
-if (worker == NULL) { /* Core 2 not available: run the work on Core 0 */ }
-```
+The PSP kernel's clock (`ThreadManager::now()`, microseconds) is virtual. Every timed thing the game sees derives from it: `sceKernelGetSystemTime*`, thread delays and timeouts, the vblank count (`now / 16,683 us`, `threadman.hpp` `kVblankPeriodUs`) and the audio mixer, which releases sound only up to `now`.
+
+- [VERIFIED] **Guest code costs nothing.** The clock moves only in HLE calls: waits and delays move it to the next deadline when no thread can run, and file reads add a modelled device time (`IoManager::transfer_us`, #17). So a run is a pure function of its inputs, and the PC runner is bit-for-bit repeatable (CURRENT_STATE, every replay). This is the policy on the PC and stays so: the PC runner sets no floor.
+- [VERIFIED] **3DS pacing** (`platform/3ds/main.cpp`, once per presented vblank): when the virtual clock is more than 1 ms ahead of real time, the main thread sleeps the difference, so the game never runs faster than a PSP. When it falls more than 50 ms behind, the reference moves instead of catching up in a burst.
+- [VERIFIED] **3DS floor** (#163, `ThreadManager::set_time_floor`, `guest_time_floor` in `main.cpp`): every 64 HLE returns the clock is raised to real time minus the pacing offset and a slack (33 ms; `time_floor.txt` holds another value in ms). While guest code runs long between vblanks, deadlines then still expire as time passes, so the game's audio thread is scheduled and the NDSP stays fed (section 5). It only moves the clock forward, and never ahead of the paced real time.
+- [INFERRED] With the floor, a long frame lets more vblanks pass than the game waited for, as on a PSP that falls behind; whether P3P then shortens its animations or only drops frames is not measured.
+- Open (#15): a thread that spins on memory without HLE calls still never sees the clock move, because the floor is polled only on HLE returns; on a PSP the timer interrupt would preempt it. No such loop has been seen in P3P so far.
 
 ---
 
@@ -154,7 +155,7 @@ Since #162 (contributed by jaidynemma) the game's sound plays through NDSP. The 
 - `core/include/p3p3ds/realtime_audio_mixer.hpp`: every `sceAudio` channel is mixed into one 44.1 kHz stereo S16 ring at its virtual time. Frames before `ThreadManager::now()` are final and released; a soft limiter instead of clipping, a backlog cap.
 - `platform/3ds/ndsp_audio.hpp`: a feeder thread (core 2 when the start-up check finds it, else core 0) copies final 512-frame chunks into linear-RAM wave buffers on NDSP channel 0, with a short fade on an underrun and when sound resumes. It needs the console's or the emulator's `sdmc:/3ds/dspfirm.cdc`.
 - The output lags the game clock by 80 ms (`audio_lag_ms.txt` overrides it), and `AudioState::output` lets a late buffer continue its stream up to 80 ms, so long frames leave no silence gaps. `[INFERRED]` from the contributor's hardware gaps of up to about 73 ms; not measured by the maintainer yet.
-- On the 3DS the virtual clock also has a lower bound, real time minus the pacing offset (`ThreadManager::set_time_floor`, polled every 64 HLE returns), so the game's audio thread keeps running through long stretches of guest code. The PC runner does not set it and stays purely virtual.
+- On the 3DS the virtual clock also has a lower bound, real time minus the pacing offset and 33 ms (`ThreadManager::set_time_floor`, polled every 64 HLE returns; section 3.1), so the game's audio thread keeps running through long stretches of guest code. The PC runner does not set it and stays purely virtual.
 - `audio = 0` in `config.ini` (or an empty `no_audio.txt`) turns it off; the Debug report shows `audio  :` with buffers, underruns and drops.
 - [VERIFIED] `test_hle_audio`: virtual-clock release, soft limiting, late frames, ring wrap-around and the 80 ms catch-up.
 - [UNVERIFIED] how it sounds on a New 3DS; the ATRAC3plus movie sound is still silent (no decoder, #19).
