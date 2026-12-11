@@ -17,7 +17,7 @@
 // time from the local build; it must match the generated AOT code).
 //
 // GE rendering runs on the PICA200 (gpu_renderer.cpp); audio outputs via
-// NDSP (ndsp_audio.hpp, 44.1 kHz stereo; an empty sdmc:/p3p3ds/no_audio.txt disables it).
+// NDSP (ndsp_audio.hpp, 44.1 kHz stereo; config.ini audio = 0 or an empty no_audio.txt disables it).
 // Frame dumps for comparison with the PC runner: dump_every = N (or the number
 // N in sdmc:/p3p3ds/dump_every.txt) saves the top screen every N vblanks to
 // sdmc:/p3p3ds/frames/ ("N FROM TO": only within that vblank window).
@@ -117,6 +117,13 @@ void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 #define P3P3DS_BUILD_ID "unknown"
 #endif
 
+// Settings read by the input layer and the game hooks (kSettings, set at start
+// and when changed on the bottom screen; the same thread reads them).
+bool g_nintendo_buttons = true; // nintendo_buttons: A = Cross, B = Circle
+bool g_stick_assist = true;     // stick_assist (read at start)
+bool g_fast_battle = false;     // fast_battle: p3p_attack_motion.hpp, p3p_battle_state.hpp
+bool g_fast_walk = false;       // fast_walk: p3p_field_walk.hpp
+
 extern "C" volatile std::uint32_t psp_host_phase; // runtime.cpp (diagnostic sampler)
 extern "C" volatile std::uint32_t psp_host_block; // set only by block-trace builds
 namespace psprecomp {
@@ -130,7 +137,7 @@ float field_stride_factor(Runtime &rt) {
     last_map = map;
     const auto elapsed = now - last_tick;
     last_tick = now;
-    if (!consecutive || rt.memory().load32(p3p3ds::profile::battle::kBattleWork)) return 1.0f;
+    if (!g_fast_walk || !consecutive || rt.memory().load32(p3p3ds::profile::battle::kBattleWork)) return 1.0f;
     ++field_stride_updates;
     return field_walk_scale(static_cast<double>(elapsed) / SYSCLOCK_ARM11);
 }
@@ -355,11 +362,14 @@ public:
         static constexpr std::pair<u32, std::uint32_t> kMap[] = {
             {KEY_DUP, Up}, {KEY_DDOWN, Down}, {KEY_DLEFT, Left}, {KEY_DRIGHT, Right},
             {KEY_START, Start}, {KEY_SELECT, Select}, {KEY_L, LTrigger}, {KEY_R, RTrigger},
-            {KEY_A, Cross}, {KEY_B, Circle}, {KEY_Y, Square}, {KEY_X, Triangle},
+            {KEY_Y, Square}, {KEY_X, Triangle},
         };
         p3p3ds::input::PadState p;
         for (const auto &[from, to] : kMap)
             if (held & from) p.buttons |= to;
+        // nintendo_buttons: A = Cross (confirm), B = Circle; off: by position, B = Cross.
+        if (held & KEY_A) p.buttons |= g_nintendo_buttons ? Cross : Circle;
+        if (held & KEY_B) p.buttons |= g_nintendo_buttons ? Circle : Cross;
         circlePosition c;
         hidCircleRead(&c); // about -156..156
         raw = c;
@@ -373,7 +383,9 @@ public:
         cpad_dir = 0u;
         in_battle = memory && memory->load32(p3p3ds::profile::battle::kBattleWork) != 0u;
         const bool in_tartarus_walk = !in_battle && memory && psprecomp::tartarus_walk_active(*memory);
-        if (in_tartarus_walk) {
+        if (!g_stick_assist) {
+            // stick_assist off: the analog stick as it is, as on the PSP.
+        } else if (in_tartarus_walk) {
             // Preserve heading for gentle walks. The tuned movement gate
             // opens at 13, below the original field dead zone of 48.
             const int x = int(p.analog_x) - 128;
@@ -534,6 +546,17 @@ struct RunnerSetting {
 constexpr RunnerSetting kSettings[] = {
     {{"play_movies", "0", "play_movies.txt"}, "Play the opening movie", false, false},
     {{"report_live", "0", "report_live.txt"}, "Save the report every 5 s", false, false},
+    {{"audio", "1", "no_audio.txt", true}, "Sound", true, false},
+    // Controls (#163), on by default: A confirms and B goes back (off: by
+    // position, B = Cross); the stick option is the Circle Pad as a D-pad in
+    // menus, the C-stick camera and the lighter Tartarus dead zone.
+    {{"nintendo_buttons", "1", "no_nintendo_buttons.txt", true}, "A confirms, B goes back", false, false},
+    {{"stick_assist", "1", "no_stick_assist.txt", true}, "Circle Pad in menus, C-stick camera", true, false},
+    // Faster than the PSP (#163), off by default.
+    {{"fast_battle", "0", "fast_battle.txt"}, "Faster battle animations", false, false},
+    {{"fast_walk", "0", "fast_walk.txt"}, "Faster Tartarus walking", false, false},
+    {{"native_code", "1", "no_native.txt", true}, "Native game routines", true, true},
+    {{"native_check", "0", "native_check.txt"}, "Check native routines", true, true},
     {{"ge_async", "1", "no_ge_async.txt", true}, "GE display lists on core 2", true, true},
     {{"gpu_thread", "1", "no_gpu_thread.txt", true}, "GPU renderer on core 2", true, true},
     {{"vertex_cache", "1", "no_vertex_cache.txt", true}, "Vertex cache", true, true},
@@ -701,12 +724,13 @@ bool update_save_menu(p3p3ds::hle::SavedataUtility &sd, SaveMenu &menu) {
     const u32 repeat = hidKeysDownRepeat(), pressed = hidKeysDown();
     if (!menu.confirm && (repeat & KEY_UP)) { menu.cursor = (menu.cursor + n - 1) % n; menu.dirty = true; }
     if (!menu.confirm && (repeat & KEY_DOWN)) { menu.cursor = (menu.cursor + 1) % n; menu.dirty = true; }
-    if (pressed & KEY_A) {
+    const u32 confirm = g_nintendo_buttons ? KEY_A : KEY_B, back = g_nintendo_buttons ? KEY_B : KEY_A;
+    if (pressed & confirm) {
         const bool overwrite = d->kind != p3p3ds::hle::SavedataDialog::Kind::Load && d->slots[static_cast<std::size_t>(menu.cursor)].exists;
         if (overwrite && !menu.confirm) { menu.confirm = true; menu.dirty = true; }
         else { sd.resolve(menu.cursor); menu.active = false; g_bottom.ui->hide_save_list(); return true; }
     }
-    if (pressed & KEY_B) {
+    if (pressed & back) {
         if (menu.confirm) { menu.confirm = false; menu.dirty = true; }
         else { sd.resolve(-1); menu.active = false; g_bottom.ui->hide_save_list(); return true; }
     }
@@ -1563,6 +1587,10 @@ int main(int argc, char **argv) {
     romfsInit();
     std::cout.rdbuf(nullptr); // runtime diagnostics on std::cout are discarded on 3DS
     g_config = p3p3ds::settings::IniText::parse(file_contents(std::string(kBase) + "/config.ini").value_or(""));
+    g_nintendo_buttons = setting_on("nintendo_buttons");
+    g_stick_assist = setting_on("stick_assist");
+    g_fast_battle = setting_on("fast_battle");
+    g_fast_walk = setting_on("fast_walk");
     bottom_settings();
     bottom_credits();
 
@@ -1624,7 +1652,7 @@ int main(int argc, char **argv) {
             entry = elf.runtime_entry();
             (void)elf.load_and_relocate(rt.memory());
             psprecomp::apply_generated_patches(rt.memory());
-            stats.field_pad_tuned = psprecomp::tune_field_pad(rt.memory());
+            stats.field_pad_tuned = g_stick_assist && psprecomp::tune_field_pad(rt.memory());
             const auto module = elf.find_module_info(rt.memory());
             if (!module) throw std::runtime_error("missing module info");
             const auto sp = p3p3ds::profile::stack_top - 0x100;
@@ -1661,7 +1689,12 @@ int main(int argc, char **argv) {
         kernel.display().double_wait_count = [&rt, &stats, phase = 0u, attack_phase = 0u, attack_start = u64{},
             playback = p3p3ds::profile::battle::AttackPlayback{}](std::uint32_t caller) mutable {
             using namespace p3p3ds::profile::battle;
-            if (caller != kFrameWaitReturn) return 2u;
+            // fast_battle off: every wait as the game asks (two vblanks).
+            if (caller != kFrameWaitReturn || !g_fast_battle) {
+                psprecomp::attack_motion_work = 0;
+                attack_phase = phase = 0;
+                return 2u;
+            }
             const auto work = rt.memory().load32(kBattleWork);
             psprecomp::attack_motion_work = playback.active(rt.memory(), work) ? work : 0;
             if (psprecomp::attack_motion_work) {
@@ -1681,12 +1714,9 @@ int main(int argc, char **argv) {
             return shorten_frame_wait(phase, caller, work != 0) ? 1u : 2u;
         };
         // Native versions of hot game routines (profiles/p3p/config/native_overrides.hpp);
-        // sdmc:/p3p3ds/no_native.txt: off (A/B), native_check.txt: compare with the AOT code on every call.
-        if (FILE *f = std::fopen("sdmc:/p3p3ds/no_native.txt", "r")) {
-            std::fclose(f);
-        } else {
-            bool check = false;
-            if (FILE *c = std::fopen("sdmc:/p3p3ds/native_check.txt", "r")) { check = true; std::fclose(c); }
+        // native_code = 0 (or no_native.txt): off, for A/B; native_check: compare with the AOT code on every call.
+        if (setting_on("native_code")) {
+            const bool check = setting_on("native_check");
             psprecomp::matrix_check_enabled = check;
             p3p3ds::hle::register_native_overrides(rt, check, &kernel);
         }
@@ -1859,9 +1889,8 @@ int main(int argc, char **argv) {
         g_audio = audio_out.get();
         g_audio_state = &kernel.audio();
         g_audio_disabled_by_file = false;
-        if (FILE *f = std::fopen("sdmc:/p3p3ds/no_audio.txt", "r")) {
+        if (!setting_on("audio")) { // audio = 0 (or no_audio.txt)
             g_audio_disabled_by_file = true;
-            std::fclose(f);
         } else if (audio_out->init(stats.cores.rfind("core2 ok", 0) == 0)) {
             // Late sound buffers continue their stream (no silence holes when the game thread
             // runs long); the output lags the game clock by the same amount so they still arrive
@@ -2092,6 +2121,9 @@ int main(int argc, char **argv) {
                     post_config(g_config.text());
                     // Applied now; the others at the next start.
                     if (item.key == "play_movies") stats.skip_movies = !item.value;
+                    else if (item.key == "nintendo_buttons") g_nintendo_buttons = item.value;
+                    else if (item.key == "fast_battle") g_fast_battle = item.value;
+                    else if (item.key == "fast_walk") g_fast_walk = item.value;
                     else if (item.key == "report_live") stats.report_live = item.value;
                 }
                 stats.ui_ticks += svcGetSystemTick() - ui_start;

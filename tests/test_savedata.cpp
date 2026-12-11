@@ -104,7 +104,10 @@ std::uint32_t run_threaded(Env &e, int choice, int &updates) {
     CHECK(e.call(0x8874DBE0u) == 1u);
     CHECK(e.call(0x8874DBE0u) == 2u);
     updates = 0;
-    for (int i = 0; i < 20000 && e.call(0x8874DBE0u) == 2u; ++i) {
+    // A wall-clock limit, not an iteration count: sleep_for(50 us) may return
+    // at once (MinGW), which left the worker about 1 ms for the file work.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline && e.call(0x8874DBE0u) == 2u) {
         CHECK(e.call(0xD4B95FFBu, {1u}) == 0u);
         ++updates;
         if (e.k.savedata().pending_dialog()) e.k.savedata().resolve(choice);

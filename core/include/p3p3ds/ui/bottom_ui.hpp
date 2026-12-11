@@ -79,6 +79,11 @@ public:
 
     // Layout, public for tests: the settings row under y, or -1.
     [[nodiscard]] int setting_at(int y) const;
+    // Settings pages: 10 rows on one page, else 9 per page above a page bar
+    // (tap it for the next page).
+    [[nodiscard]] int settings_per_page() const;
+    [[nodiscard]] int settings_pages() const;
+    [[nodiscard]] int settings_page() const noexcept { return settings_page_; }
 
 private:
     void draw_tabs(Canvas &c);
@@ -102,6 +107,7 @@ private:
     bool save_active_{};
     Tab tab_{Tab::Settings};
     int debug_page_{};
+    int settings_page_{};
     bool dirty_{true};
 };
 

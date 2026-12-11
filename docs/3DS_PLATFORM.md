@@ -149,18 +149,15 @@ Measured in Azahar (New 3DS mode, emulator speed, not hardware): logos/title/mai
 
 ## 5. Audio Subsystem: NDSP Integration
 
-### 5.1. Hardware DSP (Digital Signal Processor)
-Nintendo 3DS features a dedicated Teak DSP capable of mixing up to 24 independent hardware channels with volume, panning, and surround filtering.
-- Initialized via `ndspInit()`.
-- Supports 16-bit PCM and DSP-ADPCM.
+Since #162 (contributed by jaidynemma) the game's sound plays through NDSP. The game mixes its own sound (`sceSasCore`, `sceAudio`) as on the PSP; the 3DS only outputs the result, so one NDSP channel is enough.
 
-### 5.2. Audio Mapping
-1. **BGM Music (`sceAtrac3plus`):**
-   - Decoded via a lightweight ATRAC3+ decoder into a stereo 16-bit PCM circular buffer.
-   - Streamed to NDSP channel 0 with double-buffering (`ndspChnWaveBufAdd`).
-2. **Sound Effects (`sceSasCore` / `sceAudio`):**
-   - Mapped to NDSP channels 1 through 16.
-   - P3P's voice clips and battle sounds play natively with hardware mixing.
+- `core/include/p3p3ds/realtime_audio_mixer.hpp`: every `sceAudio` channel is mixed into one 44.1 kHz stereo S16 ring at its virtual time. Frames before `ThreadManager::now()` are final and released; a soft limiter instead of clipping, a backlog cap.
+- `platform/3ds/ndsp_audio.hpp`: a feeder thread (core 2 when the start-up check finds it, else core 0) copies final 512-frame chunks into linear-RAM wave buffers on NDSP channel 0, with a short fade on an underrun and when sound resumes. It needs the console's or the emulator's `sdmc:/3ds/dspfirm.cdc`.
+- The output lags the game clock by 80 ms (`audio_lag_ms.txt` overrides it), and `AudioState::output` lets a late buffer continue its stream up to 80 ms, so long frames leave no silence gaps. `[INFERRED]` from the contributor's hardware gaps of up to about 73 ms; not measured by the maintainer yet.
+- On the 3DS the virtual clock also has a lower bound, real time minus the pacing offset (`ThreadManager::set_time_floor`, polled every 64 HLE returns), so the game's audio thread keeps running through long stretches of guest code. The PC runner does not set it and stays purely virtual.
+- `audio = 0` in `config.ini` (or an empty `no_audio.txt`) turns it off; the Debug report shows `audio  :` with buffers, underruns and drops.
+- [VERIFIED] `test_hle_audio`: virtual-clock release, soft limiting, late frames, ring wrap-around and the 80 ms catch-up.
+- [UNVERIFIED] how it sounds on a New 3DS; the ATRAC3plus movie sound is still silent (no decoder, #19).
 
 ---
 
@@ -185,21 +182,19 @@ Nintendo 3DS features a dedicated Teak DSP capable of mixing up to 24 independen
 
 ## 7. Controls & Button Mapping
 
-The New 3DS controls map naturally to the PSP gamepad layout, with bonus inputs for enhanced gameplay:
+`HidSource` in `platform/3ds/main.cpp` turns the 3DS buttons into the PSP pad the game samples with `sceCtrl`.
 
-| 3DS Input | PSP Button | In-Game Action |
+| 3DS | PSP | Setting |
 | :--- | :--- | :--- |
-| **Circle Pad** | Analog Stick | Character movement |
-| **C-Stick (New 3DS)** | D-Pad Left/Right | Free 3D Camera Rotation |
-| **D-Pad** | D-Pad | Menu navigation / Persona selection |
-| **A** | Circle (East) | Confirm / Interact (US/JP selectable) |
-| **B** | Cross (South) | Cancel / Back / Run |
-| **X** | Square (West) | Shortcut Menu / Open Mod Menu |
-| **Y** | Triangle (North) | Main Menu / Status / Persona |
-| **L** | L-Trigger | Camera reset / Turn left |
-| **R** | R-Trigger | Rush mode in battle / Turn right |
-| **ZL / ZR (New 3DS)** | Mapped to Shortcuts | Fast-forward dialogue / Auto-advance |
-| **Touch Screen** | Virtual buttons | Direct tap on dialogue choices & menu options |
+| A / B | Cross (confirm) / Circle (back) | `nintendo_buttons` (on). Off: by position, B = Cross, A = Circle |
+| Y / X | Square / Triangle | |
+| D-Pad, L / R, START, SELECT | the same | |
+| Circle Pad | analog stick | |
+| Circle Pad outside Tartarus | also the D-pad direction of its main axis (on at 50 % tilt, off below 30 %) | `stick_assist` (on) |
+| C-stick left / right in Tartarus | L / R (camera) | `stick_assist` (on) |
+| START + SELECT | quit P3P3DS | |
+
+With `stick_assist` the Tartarus walk also gets a lighter dead zone: at start the game's movement thresholds at `0x08BAC5BC`/`0x08BAC5C0` (±48) and the run threshold at `0x08BAC5D4` (125) become ±12 and 100, only if all three still hold the original values (`p3p_field_walk.hpp` `tune_field_pad`), and a gentle tilt keeps its heading. The bottom-screen save list follows `nintendo_buttons` (confirm and back). Contributed in #163.
 
 ---
 
@@ -278,10 +273,16 @@ Assessment:
 
 ## 10. Settings and debug switches on the SD card
 
-Since #156 the options are keys of `sdmc:/p3p3ds/config.ini` (`key = value`, `#` comments; `1/0`, `on/off`, `true/false`), set from the bottom screen's Settings tab or by hand. A key missing from the file falls back to the empty switch file used before (in brackets; present = on, or off for the `no_` files), so older setups and the Azahar autotest keep working. All but the first two are read at start ("after restart" in the menu).
+Since #156 the options are keys of `sdmc:/p3p3ds/config.ini` (`key = value`, `#` comments; `1/0`, `on/off`, `true/false`), set from the bottom screen's Settings tab or by hand. A key missing from the file falls back to the empty switch file used before (in brackets; present = on, or off for the `no_` files), so older setups and the Azahar autotest keep working. `play_movies`, `report_live`, `nintendo_buttons`, `fast_battle` and `fast_walk` apply at once; the others are read at start ("after restart" in the menu). More than 10 rows make the Settings tab two pages: tap the bar at the bottom for the next one.
 
 - `play_movies` (`play_movies.txt`): do not skip the opening movie.
 - `report_live` (`report_live.txt`): rewrite `report.txt` every 5 s, for runs that crash before quitting.
+- `audio` (default on; `no_audio.txt` turns it off): sound through NDSP (section 5).
+- `nintendo_buttons` (default on; `no_nintendo_buttons.txt`): A confirms, B goes back; off: by position (section 7).
+- `stick_assist` (default on; `no_stick_assist.txt`): Circle Pad as D-pad in menus, C-stick camera, lighter Tartarus dead zone (section 7).
+- `fast_battle` (`fast_battle.txt`): faster than the PSP. During Attack, Skill, Summon, Pursuit and All-Out Attack animations the elapsed time handed to the keyframe evaluator is doubled (`p3p_attack_motion.hpp`) and 20 updates wait 9 vblanks instead of 40; the rest of the battle waits 9 vblanks per 5 updates instead of 10 (`p3p_battle_state.hpp`).
+- `fast_walk` (`fast_walk.txt`): the Tartarus stride follows real frame time, 1.15x the 30 fps stride per real second, clamped to 0.65-1.75x per update (`p3p_field_walk.hpp`), so slow frames do not slow the walk.
+- Developer: `native_code` (default on; `no_native.txt` turns it off): the runtime native overrides of hot game routines (`native_overrides.hpp`); `native_check` (`native_check.txt`): run the AOT code as well on every call and compare.
 - `ge_async` (default on since #160; `no_ge_async.txt` turns it off): GE display lists run on core 2 as well (#150). Needs `gpu_thread`.
 - `gpu_thread` (default on; `no_gpu_thread.txt` turns it off): the GE renderer on core 2 when the start-up check finds it (`cores :` line).
 - `vertex_cache` (default on; `no_vertex_cache.txt`): model vertex cache, for speed comparisons (Debug line `vtx: fill ... cache hit ...%`).
