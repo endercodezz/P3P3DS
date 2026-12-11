@@ -13,7 +13,9 @@
 #include <cstring>
 #include <type_traits>
 
-extern "C" volatile std::uint32_t p3p_gpu_phase = 0;
+extern "C" {
+volatile std::uint32_t p3p_gpu_phase = 0; // declared in async_renderer.hpp
+}
 
 namespace p3p3ds::ge {
 namespace {
