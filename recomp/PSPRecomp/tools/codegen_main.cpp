@@ -2189,6 +2189,18 @@ int generate_auto(const std::filesystem::path &elf_path,
         if (!leaves.contains(address) || pure_functions.contains(address))
             throw psprecomp::Error("Native leaf " + psprecomp::hex32(address) + " is not a strict leaf function");
     }
+    // P3P3DS (#167): direct functions and native leaves record no control
+    // transfers. A build that records them (diagnostics, the default) keeps
+    // every function behind the dispatcher with its instruction-exact
+    // translation, as native blocks and stack ranges below already do; only
+    // --no-transfer-records builds (3DS, PC production) call them directly.
+    // The checks above still run, so a wrong native leaf list fails here too.
+    const std::size_t classified_direct = leaves.size();
+    if (g_record_transfers) {
+        leaves.clear();
+        leaf_functions.clear();
+        pure_functions.clear();
+    }
 
     const auto matches_code = [&](std::uint32_t address, std::uint32_t size, std::uint32_t expected) {
         if (!size || !memory.contains(address, size)) return false;
@@ -2391,7 +2403,8 @@ int generate_auto(const std::filesystem::path &elf_path,
               << "  registered blocks: " << registered_entries << "\n"
               << "  source units:      " << units.size() << "\n"
               << "  rewritten units:   " << rewritten_units << "\n"
-              << "  direct functions:  " << leaves.size() << " (" << strict_leaves << " leaves)\n" // P3P3DS
+              << "  direct functions:  " << leaves.size() << " of " << classified_direct << " classified ("
+              << strict_leaves << " leaves)" << (g_record_transfers ? ", off: transfers recorded" : "") << "\n" // P3P3DS
               << "  import wrappers:   " << imports.size() << "\n"
               << "  output:            " << output_dir.string() << "\n";
     return 0;
