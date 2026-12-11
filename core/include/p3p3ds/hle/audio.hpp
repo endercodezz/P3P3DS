@@ -50,6 +50,17 @@ public:
 
     const Channel &channel(unsigned index) const noexcept { return channels_[index]; }
     Channel &channel_state(unsigned index) noexcept { return channels_[index]; }
+    // Gaps: a buffer accepted after the channel's previous one had ended (now > play_end),
+    // so the stream has that much silence in between. Up to 500 ms counts (longer is a pause).
+    struct GapStats {
+        std::uint64_t gaps{}, gap_us{}, max_gap_us{};
+        std::uint64_t joined{}, joined_us{}; // late buffers played right after the previous one (set_catch_up)
+    };
+    // A buffer that arrives up to `us` after the channel's previous one ended starts where
+    // that one ended (no silence in between) instead of at the current time; the output
+    // must lag the game clock by at least as much (RealTimeAudioMixer::set_lag_frames).
+    void set_catch_up(std::uint64_t us) noexcept { catch_up_us_ = us; }
+    [[nodiscard]] const GapStats &gap_stats() const noexcept { return gap_stats_; }
     bool record_telemetry() noexcept {
         if (telemetry_count_ == 16) return false;
         ++telemetry_count_;
@@ -58,7 +69,10 @@ public:
 
 private:
     std::array<Channel, 9> channels_{};
+    std::vector<std::int16_t> scratch_stereo_;
     unsigned telemetry_count_{0};
+    GapStats gap_stats_{};
+    std::uint64_t catch_up_us_{0};
     PcmSink sink_;
 };
 

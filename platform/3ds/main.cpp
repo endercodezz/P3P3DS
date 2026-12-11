@@ -16,7 +16,7 @@
 // The decrypted executable is read from romfs:/eboot.elf (embedded at build
 // time from the local build; it must match the generated AOT code).
 //
-// GE rendering runs on the PICA200 (gpu_renderer.cpp); no audio output yet.
+// GE rendering runs on the PICA200 (gpu_renderer.cpp); audio outputs via NDSP (ndsp_audio.hpp, 44.1 kHz stereo).
 // Frame dumps for comparison with the PC runner: dump_every = N (or the number
 // N in sdmc:/p3p3ds/dump_every.txt) saves the top screen every N vblanks to
 // sdmc:/p3p3ds/frames/.
@@ -42,6 +42,7 @@
 #include "bootstrap_expectations.hpp"
 #include "mod_paths.hpp"
 #include "gpu_renderer.hpp"
+#include "ndsp_audio.hpp"
 #include "p3p3ds/ge/async_renderer.hpp"
 #include "psprecomp/elf32.hpp"
 #include "psprecomp/runtime.hpp"
@@ -262,6 +263,11 @@ std::string g_texture_pack;
 // Everything that touches citro3d goes through it: posted in order, or called
 // once the worker is idle.
 p3p3ds::ge::AsyncRenderer *g_async = nullptr;
+p3p3ds::n3ds::NdspAudioOutput *g_audio = nullptr;
+bool g_audio_disabled = false;
+// Late audio buffers up to 80 ms continue the stream seamlessly with matching
+// output lag so long frames do not produce silence gaps.
+constexpr std::uint32_t kAudioLagMs = 80;
 Thread g_gpu_thread = nullptr;
 bool start_gpu_thread(void (*entry)(void *), void *arg) {
     s32 priority = 0x30;
@@ -323,6 +329,7 @@ struct RunnerSetting {
 constexpr RunnerSetting kSettings[] = {
     {{"play_movies", "0", "play_movies.txt"}, "Play the opening movie", false, false},
     {{"report_live", "0", "report_live.txt"}, "Save the report every 5 s", false, false},
+    {{"audio", "1", "no_audio.txt", true}, "Audio output (NDSP)", true, false},
     {{"ge_async", "1", "no_ge_async.txt", true}, "GE display lists on core 2", true, true},
     {{"gpu_thread", "1", "no_gpu_thread.txt", true}, "GPU renderer on core 2", true, true},
     {{"vertex_cache", "1", "no_vertex_cache.txt", true}, "Vertex cache", true, true},
@@ -744,6 +751,24 @@ std::string profile_text(const Stats &s) {
     return text + buf + gpu_text();
 }
 
+std::string audio_summary_line() {
+    if (g_audio_disabled) return "audio  : off (disabled)\n";
+    if (g_audio == nullptr) return "audio  : off\n";
+    const auto a = g_audio->stats();
+    char buf[160];
+    if (!a.enabled) {
+        std::snprintf(buf, sizeof buf, "audio  : off (0x%08lx)\n", static_cast<unsigned long>(a.init_result));
+        return buf;
+    }
+    std::snprintf(buf, sizeof buf, "audio  : on c%d buf %llu nz %llu und %llu aud %llu drop %llu\n", a.core,
+                  static_cast<unsigned long long>(a.submitted_buffers),
+                  static_cast<unsigned long long>(a.nonzero_buffers),
+                  static_cast<unsigned long long>(a.underruns),
+                  static_cast<unsigned long long>(a.audible_underruns),
+                  static_cast<unsigned long long>(a.dropped_frames));
+    return buf;
+}
+
 std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::KernelState &k) {
     const u64 now = osGetTime();
     const double wall = static_cast<double>(now - s.start_ms) / 1000.0;
@@ -768,6 +793,7 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         "iso    : %s\n"
         "stop   : %s\n"
         "%s"
+        "%s"
         "\nSTART+SELECT: quit\n",
         kAuthor, P3P3DS_BUILD_ID, static_cast<unsigned long>(g_report_writes.load(std::memory_order_relaxed)), s.status.c_str(), s.fps, s.vblank_rate, wall > 0 ? 100.0 * guest / wall : 0.0, guest, wall,
         static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(k.threads().vblank_count()),
@@ -778,7 +804,7 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         static_cast<unsigned long>(s.linear_now / 1024u),
         static_cast<unsigned long>((s.linear_lowest == 0xFFFFFFFFu ? s.linear_now : s.linear_lowest) / 1024u),
         static_cast<unsigned long>(g_report_write_max_ms.load(std::memory_order_relaxed)), s.cores.c_str(), s.iso.c_str(),
-        rt.stopped() ? rt.stop_reason().c_str() : "-", profile_text(s).c_str());
+        rt.stopped() ? rt.stop_reason().c_str() : "-", audio_summary_line().c_str(), profile_text(s).c_str());
     return buf;
 }
 
@@ -940,6 +966,7 @@ int main() {
     // Guest RAM (32 MiB) and kernel state are the largest heap allocations.
     std::unique_ptr<psprecomp::Runtime> rt_owner;
     std::unique_ptr<p3p3ds::KernelState> kernel_owner;
+    std::unique_ptr<p3p3ds::n3ds::NdspAudioOutput> audio_out;
     try {
         rt_owner = std::make_unique<psprecomp::Runtime>();
         kernel_owner = std::make_unique<p3p3ds::KernelState>();
@@ -1038,6 +1065,19 @@ int main() {
         }
         stats.cores += g_async == nullptr ? ", GE on core0" : kernel.ge().lists_on_worker() ? ", GE+lists on core2" : ", GE on core2";
         rt.memory().vram_write_observer = [](std::uint32_t address, std::size_t bytes) { gpu_note_cpu_write(address, bytes); };
+        stage = "init audio";
+        audio_out = std::make_unique<p3p3ds::n3ds::NdspAudioOutput>();
+        g_audio = audio_out.get();
+        g_audio_disabled = false;
+        if (!setting_on("audio")) {
+            g_audio_disabled = true;
+        } else if (audio_out->init(stats.cores.rfind("core2 ok", 0) == 0)) {
+            kernel.audio().set_catch_up(static_cast<std::uint64_t>(kAudioLagMs) * 1000u);
+            audio_out->set_lag_frames(static_cast<std::uint64_t>(kAudioLagMs) * p3p3ds::RealTimeAudioMixer::kSampleRate / 1000u);
+            kernel.audio().set_sink([&audio_out, &kernel](unsigned, std::uint64_t start_us, const std::vector<std::int16_t> &stereo) {
+                audio_out->push(start_us, stereo, kernel.threads().now());
+            });
+        }
         stats.skip_movies = !setting_on("play_movies");
         // Unattended runs keep their own dump_every.txt (autotest folder).
         stats.dump_every = std::strtoull(
@@ -1145,6 +1185,7 @@ int main() {
                 bottom_draw();
                 stats.ui_ticks += svcGetSystemTick() - ui_start;
             }
+            if (audio_out) audio_out->advance(kernel.threads().now());
             {
                 const double guest_us = static_cast<double>(kernel.threads().now());
                 const double wall_us = static_cast<double>(svcGetSystemTick() - stats.run_start_ticks) / ticks_per_us;
@@ -1216,6 +1257,8 @@ int main() {
         if (!rt.stopped()) rt.stop(std::string("Exception: ") + fatal);
     }
     if (!rt.stopped()) rt.stop("Runtime returned");
+    kernel.audio().set_sink(nullptr);
+    if (audio_out) audio_out->stop();
     if (g_async != nullptr) g_async->drain(); // the exit screen runs aptMainLoop: citro3d idle
     stats.status = "stopped";
     if (g_seconds_log) { std::fclose(g_seconds_log); g_seconds_log = nullptr; }
@@ -1228,6 +1271,8 @@ int main() {
     else { g_bottom.ui->set_message(stopped); bottom_draw(); }
     g_gpu = nullptr;
     g_async = nullptr;
+    g_audio = nullptr;
+    audio_out.reset();
     kernel_owner.reset(); // the GE worker stops, then the GPU renderer (citro3d) shuts down before gfx
     romfsExit();
     gfxExit();
