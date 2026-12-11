@@ -193,6 +193,7 @@ Local ULUS-10512 ISO, Windows, Zig 0.17.1 `-Doptimize=safe`, oracle `experiments
 | 3DS DSP (`ndsp`) supports 24 hardware-mixed audio channels | `[VERIFIED]` | `3ds/libctru/include/3ds/ndsp/ndsp.h:18` | Hardware mixing for music and sound effects. |
 | Recompiled P3P code will fit in New 3DS memory | `[VERIFIED]` | Hardware run, `CURRENT_STATE.md` (2026-10-02) | `.3dsx` on a New 3DS: APPLICATION region 126,976 KiB, heap 71,220 KiB with 60,284 KiB in use (about 10.7 MiB free). |
 | Recompiled P3P will run at 90-100% native speed on New 3DS | `[WRONG]` | Hardware and Azahar reports, `CURRENT_STATE.md` | Measured: about 90 % of real time in the field, 18-25 % (hardware, 0.2.7) and 33 % (Azahar, 0.2.8) in the first battle. |
+| P3P keeps its 30 fps with sound in the field and the first battle on a New 3DS | `[VERIFIED]` | New 2DS XL, build beaf186 (2026-12-11): 30.0 game frames/s, 99-100 % of real time, main CPU busy 53-73 %; `CURRENT_STATE.md` | One drop to 29 fps in battle; later dungeons and large battles not measured. |
 | PICA200 can maintain 30 FPS for Tartarus 3D dungeons | `[UNVERIFIED]` | Needs citro3d benchmark | Working hypothesis based on geometry complexity vs DaedalusX64-3DS. |
 
 Run logs (`logs/`, written by `tools/run_p3p_trace.sh`) and generated AOT code (`build/generated/`) are not tracked: the logs and evidence cited above are local artifacts of those runs, and generated code is rebuilt from the user's EBOOT.

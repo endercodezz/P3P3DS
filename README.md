@@ -4,7 +4,7 @@
 
 ## Status: playable, early
 
-- **New 3DS** (maintainer's New 2DS XL, 0.3.0): about 28-30 fps in the dorm, 30 fps most of the time in dialogue, 16-25 fps in battle (the game targets 30). Played through the first days and the first battle; later parts are mostly untested. Saving and loading work. **No sound** and **no opening movie** yet.
+- **New 3DS** (maintainer's New 2DS XL, 0.4.0): **30 fps with sound** in the field, during a Persona summon and in the first battle (the game's own target), 99-100 % of real time; one drop to 29 fps was seen in battle. Played through the first days and the first battle; later parts are mostly untested. Saving and loading work. No opening movie yet.
 - **PC development runner**: boots through the logos, the opening movie (black frames), the title screen with audio and, with scripted input, New Game, name entry, the first night in the dorm and the walk to school. Runs are bit-for-bit deterministic.
 
 ### Known issues
@@ -14,8 +14,7 @@ All issues are tracked on [GitHub Issues](https://github.com/endercodezz/P3P3DS/
 | Issue | State |
 |---|---|
 | Opening movie skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)) | no H.264 / ATRAC3plus decoder |
-| Battles 16-25 fps ([#16](https://github.com/endercodezz/P3P3DS/issues/16)), dorm 28-30 fps ([#17](https://github.com/endercodezz/P3P3DS/issues/17)) | the game's own code is the largest share of the time |
-| Light fringe around changed expressions in portraits ([#4](https://github.com/endercodezz/P3P3DS/issues/4)) | not reproduced on current builds |
+| Speed in later dungeons and large battles ([#16](https://github.com/endercodezz/P3P3DS/issues/16), [#17](https://github.com/endercodezz/P3P3DS/issues/17)) | 30 fps measured in the first battle and the field; later parts not measured yet |
 | Saves are stored without the PSP's encryption ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | PSP and PPSSPP saves can be [imported](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves |
 | Old 3DS / 2DS: "Out of memory" at start ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | not supported: needs about 100 MB and the New 3DS CPU; the Old 3DS has at most 96 MB and 268 MHz without L2 cache |
 | GE finish callbacks run too early, SIGNAL handlers are never called ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) | timing differs from the PSP |

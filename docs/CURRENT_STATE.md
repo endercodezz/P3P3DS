@@ -2,6 +2,22 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## 0.4.0 on hardware: 30 fps with sound (#175, 2026-12-11)
+
+- [VERIFIED] Maintainer's New 2DS XL, build `beaf186` (master after #172; `.3dsx` SHA-256 `70ca4de2e6638189...`), values from the bottom-screen Debug page:
+
+  | Scene | Game frames/s | Speed (run / last 10 s) | Main CPU busy (last 10 s) | Idle | Lowest free linear |
+  |---|---|---|---|---|---|
+  | Field (Yukari, Evoker), vblank 12,601 | 30.0 | 99 % / 100 % | 59 % | 40 % | 2,240 KiB |
+  | Persona summon, vblank 14,702 | 30.0 | 99 % / 100 % | 73 % | 27 % | 2,240 KiB |
+  | First battle, command menu, vblank 18,907 | 30.0 | 99 % / 100 % | 53 % | 46 % | 2,240 KiB |
+
+  The maintainer saw one drop to 29 fps in battle. Audio runs on core 2 and its buffer counters keep rising. Application memory: 126,976 KiB region, heap 46-47 MiB in use.
+- [VERIFIED] By the maintainer, on the same build: sound without crackle or desync (#14 closed), dialogue portraits without a fringe (#4 closed), and the new settings (A/B swap, stick assist off, faster battle and walking, kept in `config.ini` after a restart).
+- Before (0.3.0, same console): battle 16-25 fps, 63-86 % of real time, no sound.
+- [UNVERIFIED] Later dungeons and large battles; the lowest free linear memory, 2.2 MiB, is the first limit to watch there.
+- Next: release 0.4.0 (bump in #175, tag on the maintainer's word), then speed in later parts of the game (#16, #17).
+
 ## Diagnostic builds keep every function behind the dispatcher (#167, 2026-12-11)
 
 - #163 made the code generator call classified leaf functions directly (`leaf_XXXXXXXX`, 5,975 of them) and replace seven of them with native code (`native_leaves.txt`). Neither records control transfers, so in the default PC build (transfers recorded) the frontier diagnostics, the transfer budget and `p3p_interpreter_differential` no longer saw guest execution instruction by instruction. #163 already kept native blocks and stack ranges out of such builds; now direct functions and native leaves follow the same rule (`recomp/PSPRecomp/tools/codegen_main.cpp`). The native leaf hash and strict-leaf checks still run in both. `--no-transfer-records` builds (3DS, PC production) are unchanged; `psp_recomp` prints `direct functions: 0 of 5975 classified (2826 leaves), off: transfers recorded` for the default build.
