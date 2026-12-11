@@ -469,6 +469,13 @@ add_test(NAME p3p_builder_mod_tools
                  --cpk "${CMAKE_CURRENT_SOURCE_DIR}/build/cpk/bin/p3p-cpk${_tool_exe}"
                  --scratch "${CMAKE_CURRENT_BINARY_DIR}/builder_mod_tools")
 set_tests_properties(p3p_builder_mod_tools PROPERTIES SKIP_RETURN_CODE 77)
+# Linux console update notice (#171): --check-update through curl against
+# file:// fixtures; skipped on other hosts and without curl.
+add_test(NAME p3p_builder_update_notice
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_update_notice.py"
+                 --builder $<TARGET_FILE:p3p3ds_builder> --version "${P3P3DS_BUILDER_VERSION}"
+                 --scratch "${CMAKE_CURRENT_BINARY_DIR}/builder_update_notice")
+set_tests_properties(p3p_builder_update_notice PROPERTIES SKIP_RETURN_CODE 77)
 if(P3P_CARGO)
     set_tests_properties(p3p_builder_mod_tools PROPERTIES FIXTURES_REQUIRED texpack_roundtrip_packs)
 endif()
