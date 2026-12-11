@@ -70,6 +70,13 @@ void canvas_tests() {
     c.fill(0, 0, 4, 3, ui::Rgb{0, 0, 0});
     c.fill(1, 0, 1, 1, ui::Rgb{255, 255, 255});
     c.fill(3, 2, 5, 5, ui::Rgb{255, 0, 0}); // clipped
+    // Fully clipped: right of, below, left of the canvas, and empty sizes.
+    c.fill(4, 0, 2, 3, ui::Rgb{0, 255, 0});
+    c.fill(0, 3, 4, 2, ui::Rgb{0, 255, 0});
+    c.fill(-3, 0, 2, 3, ui::Rgb{0, 255, 0});
+    c.fill(2, 1, -1, 1, ui::Rgb{0, 255, 0});
+    c.fill(2, 1, 1, 0, ui::Rgb{0, 255, 0});
+    for (const auto p : c.pixels()) CHECK(p != ui::rgb565({0, 255, 0}));
     std::vector<std::uint16_t> fb(12, 0x1234);
     c.copy_rotated(fb.data());
     // Column x holds rows bottom to top: (1, 0) is the last pixel of column 1.

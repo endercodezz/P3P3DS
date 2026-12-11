@@ -7,8 +7,14 @@ namespace p3p3ds::ui {
 
 void Canvas::fill(int x, int y, int w, int h, Rgb color) {
     const int x0 = std::max(x, 0), y0 = std::max(y, 0), x1 = std::min(x + w, width_), y1 = std::min(y + h, height_);
+    if (x0 >= x1 || y0 >= y1) return; // fully clipped
     const std::uint16_t p = rgb565(color);
-    for (int yy = y0; yy < y1; ++yy) std::fill(&pixels_[static_cast<std::size_t>(yy) * width_ + x0], &pixels_[static_cast<std::size_t>(yy) * width_ + x1], p);
+    // Pointer arithmetic, not operator[]: the row end of the last row is one past the buffer (#164).
+    std::uint16_t *const base = pixels_.data();
+    for (int yy = y0; yy < y1; ++yy) {
+        std::uint16_t *const row = base + static_cast<std::size_t>(yy) * width_;
+        std::fill(row + x0, row + x1, p);
+    }
 }
 
 void Canvas::vgradient(int x, int y, int w, int h, Rgb top, Rgb bottom) {
