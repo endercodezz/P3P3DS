@@ -2,18 +2,19 @@
 
 Updated 2026-12-11. What is done and measured lives in [`CURRENT_STATE.md`](CURRENT_STATE.md); this file only lists what comes next, in the maintainer's priority order. Every step names how it will be verified (AGENTS.md section 3: measure first). Each step is tracked as a [GitHub issue](https://github.com/endercodezz/P3P3DS/issues) and lands through a pull request that closes it (AGENTS.md section 16).
 
-## Where the project stands (0.3.4)
+## Where the project stands (0.4.0)
 
 - Whole `.text` statically recompiled, HLE kernel, VFS with the mod chain, GE executor, deterministic PC runner with scripted input; the PC route plays through the first battle (maintainer's save, local route).
 - New 3DS (0.3.0/0.3.1, New 2DS XL): PICA200 renderer with a vertex shader (transform, skinning, lighting), GE back end on core 2, real-time pacing, save/load menu on the bottom screen. Dorm 28-30 fps, dialogue mostly 30, battle 16-25 fps; a user's 0.3.1 run at 97-99 % speed; no sound, no opening movie.
 - 0.3.2 includes the startup logo fix (4d198db, verified in Azahar and reported working by the maintainer on console in [#5](https://github.com/endercodezz/P3P3DS/issues/5)).
 - 0.3.3: texture packs made for PPSSPP convert with `tools/texpack` and replace textures on the PC ([#62](https://github.com/endercodezz/P3P3DS/pull/62)); the New 3DS path (`sdmc:/p3p3ds/textures`) is in the build but not yet tested on Azahar or hardware ([#23](https://github.com/endercodezz/P3P3DS/issues/23)). The Builder shows when a newer release exists ([#67](https://github.com/endercodezz/P3P3DS/issues/67)).
 - 0.3.4: `report.txt` is no longer written during play ([#71](https://github.com/endercodezz/P3P3DS/issues/71)), a failed or interrupted save keeps the old one ([#101](https://github.com/endercodezz/P3P3DS/issues/101)), the Builder imports PSP and PPSSPP saves ([#111](https://github.com/endercodezz/P3P3DS/issues/111)), 11.2 MiB more heap on the 3DS in Azahar ([#107](https://github.com/endercodezz/P3P3DS/issues/107)), and fixes in memory and thread services. The maintainer reports that it works on a console; slow SD cards and an imported save are not confirmed there yet ([#66](https://github.com/endercodezz/P3P3DS/issues/66)).
+- 0.4.0: sound through NDSP ([#162](https://github.com/endercodezz/P3P3DS/pull/162), closes [#14](https://github.com/endercodezz/P3P3DS/issues/14)), the PICA200 and pacing work of [#163](https://github.com/endercodezz/P3P3DS/pull/163), GE display lists on core 2 by default ([#161](https://github.com/endercodezz/P3P3DS/pull/161)), the bottom-screen Settings / Debug / Credits menu ([#157](https://github.com/endercodezz/P3P3DS/pull/157), [#168](https://github.com/endercodezz/P3P3DS/pull/168)), the Builder's Mods tab ([#126](https://github.com/endercodezz/P3P3DS/pull/126)) and a Linux update notice ([#172](https://github.com/endercodezz/P3P3DS/pull/172)). On the maintainer's New 2DS XL (build beaf186): 30 fps with sound in the field, a Persona summon and the first battle, 99-100 % of real time.
 - P3P3DS Builder for Windows and Linux; releases built by GitHub Actions.
 
 ## 1. Battle speed (priority) — [#16](https://github.com/endercodezz/P3P3DS/issues/16)
 
-16-25 fps / 63-86 % of real time on hardware (0.3.0); 0.2.7 measured 5-7.5 fps. Goal: the game's full 30 (in battle the game shows 30 frames per game second). With the GE on core 2 the game's thread rarely waits for the worker (`wait` 0.0-4.3 %) and `aot` is 63-70 %: the battle is bound by the game's own code [VERIFIED, `CURRENT_STATE.md` 2026-10-11].
+2026-12-11, build beaf186 (0.4.0): 30 fps and 99-100 % of real time in the first battle on the maintainer's New 2DS XL, one drop to 29; CPU core 1 busy 53 % of the last 10 s. Next: measure later dungeons and large battles before more work here. Earlier: 16-25 fps / 63-86 % of real time on hardware (0.3.0); 0.2.7 measured 5-7.5 fps. Goal: the game's full 30 (in battle the game shows 30 frames per game second). With the GE on core 2 the game's thread rarely waits for the worker (`wait` 0.0-4.3 %) and `aot` is 63-70 %: the battle is bound by the game's own code [VERIFIED, `CURRENT_STATE.md` 2026-10-11].
 
 1. Profile a battle window on the PC production build (`--sample`, `tools/profile_symbols.py`) and on hardware (`sdmc:/p3p3ds/profile_seconds.txt`).
 2. Done in [#144](https://github.com/endercodezz/P3P3DS/issues/144): imports run inside generated code, one-instruction `MUL.S`/`TRUNC.W.S` and no address mask on ARM (Azahar battle 17.9 -> 19.2 fps); [#146](https://github.com/endercodezz/P3P3DS/issues/146): sampled HLE clock, GE state deltas to core 2 (19.9 fps; the interrupt pairs were ~3 %, mostly the report's clock). Candidates, each measured before it is kept: a function-level code generator with guest registers in host registers ([#148](https://github.com/endercodezz/P3P3DS/issues/148); S0 measured: 98 % of functions follow o32, 286 guest functions in the battle, the hottest 200 make 85 % of guest code); GE display lists on core 2 ([#150](https://github.com/endercodezz/P3P3DS/issues/150), opt-in `sdmc:/p3p3ds/ge_async.txt`: as fast as the default in Azahar, 19.9 vs 19.8 fps, because core 2 then limits the frame: busy 74 %; worth making the default only together with a cheaper core-2 draw path, `prep` 25.7 % of the time); hot guest units with `-O2` (40 units since 2026-12-09, -21 % time in battle on the PC; hardware not measured yet); larger code can use the 6.5 MiB of heap freed in [#18](https://github.com/endercodezz/P3P3DS/issues/18).
@@ -25,13 +26,13 @@ Dorm 28-30 fps on hardware (0.3.0). Test first whether the UMD-speed read latenc
 
 ## 3. Sound — [#14](https://github.com/endercodezz/P3P3DS/issues/14)
 
-Implemented in [#162](https://github.com/endercodezz/P3P3DS/pull/162): NDSP output fed from the virtual-clock mixer, on core 2 when available; the virtual-time policy it relies on is in [`3DS_PLATFORM.md`](3DS_PLATFORM.md) section 3.1 ([#15](https://github.com/endercodezz/P3P3DS/issues/15)). Left to close #14: listen on hardware, with the Debug report's underrun and drop counters near zero.
+Implemented in [#162](https://github.com/endercodezz/P3P3DS/pull/162): NDSP output fed from the virtual-clock mixer, on core 2 when available; the virtual-time policy it relies on is in [`3DS_PLATFORM.md`](3DS_PLATFORM.md) section 3.1 ([#15](https://github.com/endercodezz/P3P3DS/issues/15)). Checked on hardware on 2026-12-11 (build beaf186, maintainer's New 2DS XL): no crackle or desync heard in the field, a Persona summon and the first battle; #14 closed.
 
 ## Correctness defects (code review of 2026-10-08)
 
 Reproduced in unit tests or confirmed in code, not yet seen to change P3P's behaviour; fix one per pull request, each with a regression test and an unchanged replay:
 
-- GE: callback and signal timing ([#11](https://github.com/endercodezz/P3P3DS/issues/11)); portrait fringe ([#4](https://github.com/endercodezz/P3P3DS/issues/4)).
+- GE: callback and signal timing ([#11](https://github.com/endercodezz/P3P3DS/issues/11)). The portrait fringe ([#4](https://github.com/endercodezz/P3P3DS/issues/4)) was not seen on hardware with build beaf186 and is closed.
 - Recompiler: FPU/VFPU edge cases ([#12](https://github.com/endercodezz/P3P3DS/issues/12)).
 
 ## Code and memory audit (2026-12-09)
