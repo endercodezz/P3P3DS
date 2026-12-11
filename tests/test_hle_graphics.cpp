@@ -1,16 +1,316 @@
 #include "p3p3ds/kernel_state.hpp"
 #include "p3p3ds/hle/hle_modules.hpp"
+#include "p3p3ds/ge/async_renderer.hpp"
+#include "p3p3ds/profile.hpp"
 #include "psprecomp/runtime.hpp"
 #include "psprecomp/elf32.hpp"
-#include "p3p3ds/ge/async_renderer.hpp"
+#include <array>
+#include <bit>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <span>
+#include <string>
 #include <thread>
 #include <vector>
 #include <cmath>
 static int failures;
 #define CHECK(x) do { if(!(x)) {std::cerr << __LINE__ << ": " << #x << "\n"; ++failures;} } while(0)
 using namespace p3p3ds::hle;
+
+static void write_ge_list(psprecomp::GuestMemory &memory, std::uint32_t address,
+                          std::span<const std::uint32_t> words) {
+    for (const auto word : words) {
+        memory.store32(address, word);
+        address += 4;
+    }
+}
+
+static void check_ge_matrix_registers() {
+    psprecomp::Runtime runtime;
+    GeManager ge;
+    const auto &regs = ge.registers();
+    struct Matrix {
+        std::uint32_t index_op, data_op, dirty_bit;
+        std::span<const float> values;
+    };
+    const Matrix matrices[] = {
+        {0x2Au, 0x2Bu, 7u, regs.bone},
+        {0x3Au, 0x3Bu, 8u, regs.world},
+        {0x3Cu, 0x3Du, 9u, regs.view},
+        {0x3Eu, 0x3Fu, 10u, regs.proj},
+        {0x40u, 0x41u, 11u, regs.tgen},
+    };
+    constexpr std::uint32_t start = 0x08800000u;
+    constexpr std::uint32_t negative_zero = 0x800000u, nan_payload = 0x7F8123u;
+    constexpr std::uint32_t out_of_range = 0x400000u;
+    for (unsigned i = 0; i < std::size(matrices); ++i) {
+        const auto &matrix = matrices[i];
+        const auto first = static_cast<std::uint32_t>(matrix.values.size() - 3);
+        const auto data = matrix.data_op << 24;
+        const std::array words{
+            (matrix.index_op << 24) | first,
+            data | negative_zero, data | nan_payload, data | nan_payload,
+            data | out_of_range,
+            0x0F001234u, 0x0C000000u,
+        };
+        regs.reg_dirty = {};
+        regs.matrix_dirty = 0u;
+        const auto version_before = regs.state_version;
+        write_ge_list(runtime.memory(), start, words);
+        const auto id = ge.enqueue_list(runtime, start, 0, -1, 0);
+        const auto *list = ge.find(id);
+        CHECK(list != nullptr);
+        if (list == nullptr) return;
+        CHECK(list->status == GeStatus::Completed);
+        CHECK(list->commands == words.size());
+        CHECK(list->completions == 1u);
+        CHECK(list->finish_token == 0x1234u);
+        CHECK(ge.state().matrix_index[i] == matrix.values.size() + 1);
+        CHECK(ge.state().registers[matrix.data_op] == out_of_range);
+        CHECK(regs.reg[matrix.data_op] == out_of_range);
+        CHECK(regs.state_version == version_before + 4u); // index and three changed elements
+        CHECK(regs.matrix_dirty == (1u << matrix.dirty_bit));
+        CHECK((regs.reg_dirty[matrix.data_op >> 5] & (1u << (matrix.data_op & 31u))) != 0u);
+        CHECK(std::bit_cast<std::uint32_t>(matrix.values[first - 1]) == 0u);
+        CHECK(std::bit_cast<std::uint32_t>(matrix.values[first]) == (negative_zero << 8));
+        CHECK(std::bit_cast<std::uint32_t>(matrix.values[first + 1]) == (nan_payload << 8));
+        CHECK(std::bit_cast<std::uint32_t>(matrix.values[first + 2]) == (nan_payload << 8));
+
+        const auto version_after = regs.state_version;
+        regs.reg_dirty = {};
+        regs.matrix_dirty = 0u;
+        ge.enqueue_list(runtime, start, 0, -1, 0);
+        CHECK(regs.state_version == version_after);
+        CHECK(regs.matrix_dirty == 0u);
+    }
+    CHECK(!runtime.stopped());
+}
+
+static void check_ge_matrix_stall_and_window() {
+    psprecomp::Runtime runtime;
+    GeManager ge;
+    constexpr std::uint32_t start = 0x08800000u;
+    constexpr std::uint32_t stall = start + 12u;
+    constexpr std::uint32_t matrix_words = 264u;
+    std::array<std::uint32_t, 1 + matrix_words + 4> words{};
+    words[0] = 0x3E000000u; // projection index
+    for (std::uint32_t i = 0; i < matrix_words; ++i) words[i + 1] = 0x3F3F8000u + i;
+    words[1 + matrix_words] = 0x40000000u; // texture generator index
+    words[2 + matrix_words] = 0x41400000u;
+    words[3 + matrix_words] = 0x0F005678u;
+    words[4 + matrix_words] = 0x0C000000u;
+    write_ge_list(runtime.memory(), start, words);
+
+    const auto previous_commands = p3p3ds::host_profile().ge_commands;
+    const auto id = ge.enqueue_list(runtime, start, stall, -1, 0);
+    const auto *list = ge.find(id);
+    CHECK(list != nullptr);
+    if (list == nullptr) return;
+    CHECK(list->status == GeStatus::Stalled);
+    CHECK(list->commands == 3u);
+    CHECK(list->pc == stall);
+    CHECK(list->previous == 0x3Fu);
+    CHECK(ge.state().matrix_index[3] == 2u);
+    CHECK(std::bit_cast<std::uint32_t>(ge.registers().proj[2]) == 0u);
+
+    // Modify the first pending matrix word while the list is stalled. The
+    // resumed run crosses a 1 KiB read window before FINISH and END.
+    runtime.memory().store32(stall, 0x3F404000u);
+    CHECK(ge.update_stall(runtime, id, 0) == 0);
+    CHECK(!runtime.stopped());
+    CHECK(list->status == GeStatus::Completed);
+    CHECK(list->commands == words.size());
+    CHECK(p3p3ds::host_profile().ge_commands - previous_commands == words.size());
+    CHECK(list->pc == start + words.size() * 4u);
+    CHECK(list->previous == 0x0Fu);
+    CHECK(list->finish_token == 0x5678u);
+    CHECK(list->completions == 1u);
+    CHECK(ge.state().matrix_index[3] == matrix_words);
+    CHECK(ge.registers().reg[0x3F] == (words[matrix_words] & 0xFFFFFFu));
+    CHECK(std::bit_cast<std::uint32_t>(ge.registers().proj[2]) == 0x40400000u);
+    CHECK(ge.registers().tgen[0] == 2.0f);
+}
+
+static void check_ge_matrix_mirror_boundary() {
+    psprecomp::Runtime runtime;
+    GeManager ge;
+    // An aligned command straddles no backing store, but a window that
+    // starts here cannot span the EDRAM mirror boundary.
+    constexpr std::uint32_t start = GeManager::kEdramBase + GeManager::kEdramSize - 8u;
+    constexpr std::array words{
+        0x3A000000u, 0x3B3F8000u, 0x3B400000u, 0x3B404000u,
+        0x0F00ABCDu, 0x0C000000u,
+    };
+    write_ge_list(runtime.memory(), start, words);
+    const auto id = ge.enqueue_list(runtime, start, 0, -1, 0);
+    const auto *list = ge.find(id);
+    CHECK(list != nullptr);
+    if (list == nullptr) return;
+    CHECK(!runtime.stopped());
+    CHECK(list->status == GeStatus::Completed);
+    CHECK(list->commands == words.size());
+    CHECK(list->finish_token == 0xABCDu);
+    CHECK(ge.state().matrix_index[1] == 3u);
+    CHECK(ge.registers().world[0] == 1.0f);
+    CHECK(ge.registers().world[1] == 2.0f);
+    CHECK(ge.registers().world[2] == 3.0f);
+}
+
+static void check_ge_matrix_command_budget() {
+    psprecomp::Runtime runtime;
+    GeManager ge;
+    constexpr std::uint32_t start = 0x08800000u;
+    constexpr std::array words{
+        0x10080000u, // BASE: 0x08000000
+        0x3E000000u, 0x3F3F8000u, 0x3F400000u, 0x3F404000u, 0x3F408000u,
+        0x08800004u, // JUMP: the projection index command
+    };
+    write_ge_list(runtime.memory(), start, words);
+    const auto previous_commands = p3p3ds::host_profile().ge_commands;
+    const auto id = ge.enqueue_list(runtime, start, 0, -1, 0);
+    const auto *list = ge.find(id);
+    CHECK(list != nullptr);
+    if (list == nullptr) return;
+    constexpr std::uint64_t budget = 4u << 20;
+    CHECK(runtime.stopped());
+    CHECK(runtime.stop_reason() == "GE command budget exceeded");
+    CHECK(list->commands == budget);
+    CHECK(p3p3ds::host_profile().ge_commands - previous_commands == budget);
+    // One BASE followed by six-command loops leaves the third matrix data
+    // word unprocessed when the budget expires.
+    CHECK(list->pc == start + 16u);
+    CHECK(list->previous == 0x3Fu);
+    CHECK(list->completions == 0u);
+    CHECK(ge.state().matrix_index[3] == 2u);
+    CHECK(ge.registers().reg[0x3F] == 0x400000u);
+}
+
+static void check_ge_transfer_stop() {
+    namespace ge = p3p3ds::ge;
+    struct StopOnTransfer final : ge::GeRenderer {
+        explicit StopOnTransfer(psprecomp::Runtime &runtime) : runtime(runtime) {}
+        void draw(psprecomp::GuestMemory &, const ge::GeRegisters &, ge::Prim,
+                  std::uint32_t, std::uint32_t, std::uint32_t) override {}
+        void transfer(psprecomp::GuestMemory &, const ge::GeRegisters &) override {
+            runtime.stop("transfer interrupted");
+        }
+        const ge::DrawStats &stats() const override { return draw_stats; }
+        psprecomp::Runtime &runtime;
+        ge::DrawStats draw_stats;
+    };
+    psprecomp::Runtime runtime;
+    GeManager manager;
+    manager.set_renderer(std::make_unique<StopOnTransfer>(runtime));
+    constexpr std::uint32_t start = 0x08800000u;
+    constexpr std::array words{0xEA000000u, 0x3F400000u, 0x0F000000u, 0x0C000000u};
+    write_ge_list(runtime.memory(), start, words);
+    const auto id = manager.enqueue_list(runtime, start, 0, -1, 0);
+    CHECK(runtime.stop_reason() == "transfer interrupted");
+    CHECK(manager.find(id)->pc == start + 4u);
+    CHECK(manager.find(id)->commands == 1u);
+    CHECK(manager.state().matrix_index[3] == 0u);
+}
+
+namespace {
+// Records what list processing asks the renderer to do.
+struct DrawLog final : p3p3ds::ge::GeRenderer {
+    std::vector<std::uint32_t> log;
+    p3p3ds::ge::DrawStats empty{};
+    void draw(psprecomp::GuestMemory &, const p3p3ds::ge::GeRegisters &regs, p3p3ds::ge::Prim prim, std::uint32_t count,
+              std::uint32_t vertex, std::uint32_t index) override {
+        for (const std::uint32_t v : {static_cast<std::uint32_t>(prim), count, vertex, index, regs.reg[0x21],
+                                      std::bit_cast<std::uint32_t>(regs.world[0])})
+            log.push_back(v);
+    }
+    void transfer(psprecomp::GuestMemory &, const p3p3ds::ge::GeRegisters &) override { log.push_back(0xEAu); }
+    const p3p3ds::ge::DrawStats &stats() const override { return empty; }
+};
+} // namespace
+
+// P3P3DS: lists processed on the renderer's thread (enable_worker) give the
+// same draws, states and statuses; the finish callback runs on the game's
+// thread when it next enters the GE, not inside sceGeListEnQueue.
+static void check_ge_worker() {
+    constexpr std::uint32_t first = 0x08800000u, second = 0x08800200u, callback = 0x08800300u;
+    const std::array words{
+        0x01000000u | 0x880100u, 0x21000001u, 0x3A000000u, 0x3B3F8000u, 0x04030003u,
+        0x21000000u, 0x04030006u, 0xEA000001u, 0x0F000007u, 0x0C000000u,
+    };
+    std::vector<std::uint32_t> expected;
+    for (const bool threaded : {false, true}) {
+        std::thread worker; // outlives ge, whose renderer joins it
+        psprecomp::Runtime runtime;
+        GeManager ge;
+        auto recorder = std::make_unique<DrawLog>();
+        DrawLog *log = recorder.get();
+        p3p3ds::ge::WorkerHooks hooks;
+        if (threaded) {
+            hooks.start = [&worker](void (*entry)(void *), void *arg) { worker = std::thread(entry, arg); return true; };
+            hooks.join = [&worker] { worker.join(); };
+            hooks.pause = [] { std::this_thread::yield(); };
+        }
+        auto async = std::make_unique<p3p3ds::ge::AsyncRenderer>(std::move(recorder), 0, std::move(hooks));
+        auto *renderer = async.get();
+        ge.set_renderer(std::move(async));
+        ge.enable_worker(*renderer);
+        write_ge_list(runtime.memory(), first, words);
+        write_ge_list(runtime.memory(), second, words);
+        write_ge_list(runtime.memory(), callback, std::array<std::uint32_t, 4>{0, 0, 0, 0});
+        const auto a = ge.enqueue_list(runtime, first, 0, -1, 0);
+        const auto b = ge.enqueue_list(runtime, second, second, -1, 0); // stalled at its start
+        CHECK(ge.sync(runtime, b, 1) == static_cast<std::int32_t>(GeStatus::Stalled));
+        CHECK(ge.update_stall(runtime, b, 0) == 0);
+        CHECK(ge.sync(runtime, a, 0) == 0);
+        CHECK(ge.sync(runtime, 0, 0, true) == 0);
+        CHECK(!runtime.stopped());
+        CHECK(ge.find(a)->completions == 1u);
+        CHECK(ge.find(b)->completions == 1u);
+        CHECK(ge.find(b)->commands == words.size());
+        if (!threaded) expected = log->log;
+        CHECK(log->log == expected);
+        CHECK(!expected.empty());
+        // A callback whose code is not recompiled stops the run when delivered.
+        runtime.memory().store32(callback + 8u, 0x08800400u);
+        const auto cb = ge.set_callback(runtime.memory(), callback);
+        ge.enqueue_list(runtime, first, 0, cb, 0);
+        CHECK(runtime.stopped() == !threaded);
+        if (threaded) ge.sync(runtime, 0, 0, true);
+        CHECK(runtime.stop_reason().find("pc=0x08800400 entry=0x08800400 list=") != std::string::npos);
+    }
+}
+
+static void check_ge_primitive_advances() {
+    psprecomp::Runtime runtime;
+    GeManager ge;
+    ge.skip_rasterization = true;
+    constexpr std::uint32_t list = 0x08800000u;
+    constexpr std::array words{
+        0x01001000u, 0x02002000u,
+        0x12000080u, 0x04030002u, 0x04030003u, // 8-bit XYZ, repeated VTYPE
+        0x12000180u, 0x04030002u,              // float XYZ
+        0x12000800u, 0x04030003u,              // 8-bit indices
+        0x12001000u, 0x04030003u,              // 16-bit indices
+        0x12001800u, 0x04030002u,              // existing index-format 3 behavior
+        0x12000080u, 0x04030001u,
+        0x0F000000u, 0x0C000000u,
+    };
+    write_ge_list(runtime.memory(), list, words);
+    CHECK(ge.enqueue_list(runtime, list, 0, -1, 0) > 0);
+    CHECK(ge.state().vertex == 0x102Au);
+    CHECK(ge.state().index == 0x200Du);
+
+    constexpr auto next = list + 0x100u;
+    constexpr std::array continued{0x04030004u, 0x04030002u, 0x0F000000u, 0x0C000000u};
+    write_ge_list(runtime.memory(), next, continued);
+    const auto id = ge.enqueue_list(runtime, next, next + 4u, -1, 0);
+    CHECK(id > 0);
+    CHECK(ge.state().vertex == 0x1036u);
+    CHECK(ge.update_stall(runtime, id, 0) == 0);
+    CHECK(ge.state().vertex == 0x103Cu);
+    CHECK(ge.state().index == 0x200Du);
+    CHECK(!runtime.stopped());
+}
 
 // #150: display lists on the GE worker. The same lists, run in the GE call or
 // on a worker thread, give the same draws (with the registers, matrices and
@@ -107,6 +407,13 @@ ListRun run_lists(bool on_worker) {
 }
 } // namespace
 int main() {
+    check_ge_primitive_advances();
+    check_ge_worker();
+    check_ge_matrix_registers();
+    check_ge_matrix_stall_and_window();
+    check_ge_matrix_mirror_boundary();
+    check_ge_matrix_command_budget();
+    check_ge_transfer_stop();
     {
         psprecomp::Runtime r; p3p3ds::KernelState k; register_all_hle_modules(r,k); auto &c=r.cpu(); auto &m=r.memory();
         m.store32(0x08800000,0x12345678); c.gpr[4]=0x08800010; c.gpr[5]=0x08800000; c.gpr[6]=4;
@@ -130,6 +437,12 @@ int main() {
         c.gpr[4]=3;r.invoke_import("sceDisplay",0x77ED8B3A,c);CHECK(c.gpr[2]==0);
         r.invoke_import("sceDisplay",0x9C6EAAD7,c);CHECK(c.gpr[2]==7);
         CHECK(k.threads().vblank_count()==7u); CHECK(c.pc==0x08804100u); // plus 1us per syscall
+        k.display().double_wait_count = [](std::uint32_t) { return 0u; };
+        c.gpr[4]=2; r.invoke_import("sceDisplay",0x77ED8B3A,c);
+        CHECK(c.gpr[2]==0 && k.threads().vblank_count()==7u);
+        k.display().double_wait_count = [](std::uint32_t) { return 1u; };
+        c.gpr[4]=2; r.invoke_import("sceDisplay",0x77ED8B3A,c);
+        CHECK(c.gpr[2]==0 && k.threads().vblank_count()==8u);
         r.invoke_import("sceDisplay",0xDBA6C4C4,c); CHECK(std::abs(c.fpr[0]-59.94006f)<0.001f);
         r.invoke_import("sceDisplay",0x7ED59BC4,c); CHECK(c.gpr[2]==0);
     }

@@ -1,5 +1,6 @@
 #pragma once
 // IoFileMgrForUser over the VFS (references/uofw/src/kd/iofilemgr/iofilemgr.c).
+#include "p3p3ds/host_worker.hpp"
 #include "p3p3ds/vfs.hpp"
 
 #include <cstdint>
@@ -39,6 +40,20 @@ public:
     // ~2 MB/s. Only virtual time is affected.
     static constexpr std::uint64_t kCommandLatencyUs = 200u;
     [[nodiscard]] static std::uint64_t transfer_us(std::uint64_t bytes) noexcept { return kCommandLatencyUs + bytes / 2u; }
+    void set_fast_io(bool enabled) noexcept { fast_io_ = enabled; }
+    [[nodiscard]] bool fast_io() const noexcept { return fast_io_; }
+    [[nodiscard]] std::uint64_t read_latency_us(std::string_view path, std::uint64_t bytes) const noexcept;
+    // Reads of at least this size into RAM go to the host worker when it has
+    // a thread (New 3DS: an SD read of 400 KiB takes 70-90 ms, longer than the
+    // sound buffer). Smaller reads stay synchronous. [VERIFIED] 2026-11-28,
+    // Azahar battle: 26-28 KiB reads cost about 12 ms of a slow frame.
+    static constexpr std::uint32_t kHostReadMin = 16u * 1024u;
+    // Worker reads below 64 KiB (streaming); the autotest's idle detection
+    // leaves them out.
+    std::uint64_t small_host_reads{};
+    // Virtual time between retries of a PSP thread waiting for the worker.
+    static constexpr std::uint64_t kHostRetryUs = 1000u;
+    [[nodiscard]] HostWorker &worker() noexcept { return worker_; }
 
     // Mounts a backend under a device name such as "disc0:" (lower-case, with colon).
     void mount(std::string device, std::shared_ptr<vfs::FileSystem> fs, bool writable = false);
@@ -52,6 +67,14 @@ public:
         std::uint64_t complete_at{};
         std::int64_t result{};
         bool close_after{};
+        std::uint64_t host_ticket{}; // nonzero: the data is still being read by the host worker
+    };
+    // A synchronous read handed to the host worker: the reading PSP thread
+    // waits (retried) until the ticket is done; other PSP threads run meanwhile.
+    struct HostRead {
+        std::uint64_t ticket{};
+        std::int32_t thread{};
+        std::uint32_t buffer{}, size{};
     };
     struct Fd {
         std::string path;                       // device-qualified, as opened
@@ -63,6 +86,7 @@ public:
         std::uint32_t flags{};
         std::int32_t async_priority{-1};
         Async async;
+        std::optional<HostRead> host_read;
     };
 
     struct Resolved {
@@ -93,6 +117,8 @@ private:
     std::map<std::string, Device> devices_;
     std::map<std::string, Device> aliases_; // lower-case "device:normalized/prefix"
     std::map<std::int32_t, Fd> fds_;
+    bool fast_io_{false};
+    HostWorker worker_;
 };
 
 void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel);

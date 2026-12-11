@@ -58,7 +58,7 @@ public:
     bool writer_observed() const { return writer_observed_; }
     std::uint32_t writer_pc() const { return writer_pc_; }
     void report() const;
-    void set_renderer(std::unique_ptr<ge::GeRenderer> renderer) { renderer_ = std::move(renderer); }
+    void set_renderer(std::unique_ptr<ge::GeRenderer> renderer);
     // Display lists on the GE worker (#150): sceGeListEnQueue only registers
     // the list and posts its execution to `worker` (the threaded AsyncRenderer
     // set as renderer), which decodes the commands and drives its inner
@@ -70,7 +70,9 @@ public:
     // call itself, deterministically (PC replay).
     void run_lists_on(ge::AsyncRenderer *worker) { list_worker_ = worker; }
     [[nodiscard]] bool lists_on_worker() const noexcept { return list_worker_ != nullptr; }
+    void enable_worker(ge::AsyncRenderer &async);
     void settle(psprecomp::Runtime &);
+    ~GeManager();
     // Debug fast-forward (PC runner --render-from): display lists still run
     // (state, vertex pointers, callbacks), but no pixels are produced.
     bool skip_rasterization{};
@@ -89,9 +91,24 @@ public:
     ge::GeRenderer &renderer() { return *renderer_; }
     const ge::GeRegisters &registers() const { return regs_; }
 private:
-    ge::GeRegisters regs_;
+    ge::GeRegisters regs_{};
+    std::uint32_t prim_vertex_type_{~0u};
+    std::uint32_t prim_vertex_stride_{};
     std::unique_ptr<ge::GeRenderer> renderer_{std::make_unique<ge::SoftwareRenderer>()};
     void execute(psprecomp::Runtime &, GeListInfo &, std::uint32_t word);
+    // Apply one matrix word and as many matching words as the caller permits.
+    std::uint32_t matrix_data_run(std::uint32_t word, const std::uint8_t *next, std::uint32_t limit);
+    // Lists on the worker (run_lists_on): what the worker leaves for settle().
+    ge::AsyncRenderer *list_worker_{};
+    ge::GeRenderer *worker_inner_{};       // the worker's renderer while on_worker_
+    bool on_worker_{};                     // pump() runs on the worker thread
+    std::string worker_error_;             // first stop reason of a worker run
+    std::vector<std::pair<int,std::uint32_t>> pending_finish_; // (list id, end pc) with a finish callback due
+    std::uint64_t worker_commands_{};
+    void post_lists(psprecomp::Runtime &);
+    void fail(psprecomp::Runtime &, std::string reason);
+    [[nodiscard]] bool halted(const psprecomp::Runtime &) const;
+    [[nodiscard]] ge::GeRenderer &active_renderer() { return on_worker_ ? *worker_inner_ : *renderer_; }
     GeState state_;
     std::map<int,GeListInfo> lists_;
     std::map<std::string, std::uint64_t> features_;
@@ -104,18 +121,8 @@ private:
     bool writer_observed_{};
     std::uint64_t enqueue_end_{}; // profile clock when the last enqueue returned (0: none pending)
     std::uint32_t writer_pc_{};
+    std::vector<std::uint8_t> callback_stack_buf_;
     void deliver_finish_callback(psprecomp::Runtime &, const GeListInfo &, std::uint32_t end_pc);
-    // Lists on the worker (run_lists_on): what the worker leaves for settle().
-    ge::AsyncRenderer *list_worker_{};
-    ge::GeRenderer *worker_inner_{};       // the worker's renderer while on_worker_
-    bool on_worker_{};                     // pump() runs on the worker thread
-    std::string worker_error_;             // first stop reason of a worker run
-    std::vector<std::pair<int,std::uint32_t>> pending_finish_; // (list id, end pc) with a finish callback due
-    std::uint64_t worker_commands_{};
-    void post_lists(psprecomp::Runtime &);
-    void fail(psprecomp::Runtime &, std::string reason);
-    [[nodiscard]] bool halted(const psprecomp::Runtime &) const;
-    [[nodiscard]] ge::GeRenderer &active_renderer() { return on_worker_ ? *worker_inner_ : *renderer_; }
 };
 void register_ge_module(psprecomp::Runtime &, KernelState &);
 } // namespace p3p3ds::hle

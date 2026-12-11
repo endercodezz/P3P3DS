@@ -26,8 +26,9 @@ struct GeRegisters {
     // Hash of the loaded CLUT words, updated with them (LOADCLUT): texture
     // cache keys use it instead of rehashing the palette on every draw.
     std::uint64_t clut_hash{};
-    // Incremented by every command that can change render state (anything but
-    // vertex/index address, PRIM and list control): a renderer may reuse what
+    // Incremented by every command that changes render state (anything but
+    // vertex/index address, PRIM and list control; a register or matrix element
+    // rewritten with its own value changes nothing): a renderer may reuse what
     // it derived for the previous draw while this is unchanged.
     std::uint64_t state_version{};
     // Registers and matrices written since a GE worker (AsyncRenderer) last

@@ -1,0 +1,36 @@
+# ULUS-10512 leaf routines replaced by native code (psp_recomp --native-leaves).
+# address size fnv1a32(relocated, patched code words) function header
+0x08B57284 64 0x58FF3AB9 p3p_native_matrix_mul p3p_native_matrix.hpp
+0x08B4F824 108 0x2DCD7C4E p3p_native_record_count p3p_native_record_scan.hpp
+0x08B4F890 124 0x8E9C7E04 p3p_native_record_find p3p_native_record_scan.hpp
+0x08B67DE4 40 0xECFDA47F p3p_native_trig<true> p3p_native_trig.hpp
+0x08B67FAC 40 0xB5C89D36 p3p_native_trig<false> p3p_native_trig.hpp
+0x08B73910 292 0x5A728E8B p3p_native_memcpy p3p_native_libc.hpp
+0x08B73CF0 216 0x733B2766 p3p_native_memset p3p_native_libc.hpp
+
+# Optional model-name loops: pc size hash function header strcpy-pc size hash.
+# The count and find callees are checked above. Unrecognized loops stay scalar.
+block 0x08ABC950 168 0x661CF0DA scan_model_names<5> p3p_model_names.hpp 0x08B755BC 136 0xA18AE8B1
+block 0x08ABCA54 140 0x923F39D0 scan_model_names<4> p3p_model_names.hpp 0x08B755BC 136 0xA18AE8B1
+
+# Particle vertex body and its closing branch/delay slot.
+block 0x08ADB9F4 120 0x0424F2F5 pack_particle_vertices p3p_particle_vertices.hpp 0x08ADBA6C 8 0x59C3569F
+
+# Combine stack word copies in the most active Tartarus units.
+stack-range 0x08894000 0x08898000
+stack-range 0x088FC000 0x08900000
+stack-range 0x08A70000 0x08A74000
+stack-range 0x08A84000 0x08A8C000
+stack-range 0x08A94000 0x08A9C000
+stack-range 0x08AA8000 0x08AAC000
+stack-range 0x08B14000 0x08B18000
+stack-range 0x08B50000 0x08B68000
+
+# Unpack constant keyframe channels and validate the called conversion.
+block 0x08B57CB4 28 0x1AB32789 decode_keyframe_channels p3p_keyframe_channels.hpp 0x08B58020 56 0x8122CAB7
+
+# Player-pad movement distance and the callee that applies it.
+block 0x088D60F8 8 0x60F21648 adjust_field_stride p3p_field_walk.hpp 0x088BD7E4 8 0x93EC1931
+
+# Model timeline delta and the keyframe evaluator that accumulates it.
+block 0x08B50738 32 0x02C13B32 advance_attack_motion p3p_attack_motion.hpp 0x08B56BFC 24 0xC494A6F2

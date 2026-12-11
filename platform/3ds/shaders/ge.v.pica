@@ -39,6 +39,10 @@
 .bool l1
 .bool l2
 .bool l3
+.bool lf0                ; light i is directional, diffuse only: one_light_dir (same result, fewer steps)
+.bool lf1
+.bool lf2
+.bool lf3
 
 .constf consts(0.00392156862745, 0.0, 1.0, 0.0000001)
 .alias  inv255 consts.xxxx
@@ -165,22 +169,74 @@
 
 	ifu l0
 		mova a0.x, idx.xxxx
-		call one_light
+		ifu lf0
+			call one_light_dir
+		.else
+			call one_light
+		.end
 	.end
 	ifu l1
 		mova a0.x, idx.yyyy
-		call one_light
+		ifu lf1
+			call one_light_dir
+		.else
+			call one_light
+		.end
 	.end
 	ifu l2
 		mova a0.x, idx.zzzz
-		call one_light
+		ifu lf2
+			call one_light_dir
+		.else
+			call one_light
+		.end
 	.end
 	ifu l3
 		mova a0.x, idx.wwww
-		call one_light
+		ifu lf3
+			call one_light_dir
+		.else
+			call one_light
+		.end
 	.end
 
 	add r3, r8, r9
+.end
+
+; one_light for a directional, diffuse-only light (lspot = (0, -2, 0, 1), latt = (1, 0, 0),
+; lspe = 0). Its attenuation is rcp(max(tiny, 1)) and is computed the same way (the GPU's
+; rcp is approximate); the spot factor keeps its full computation; the specular term,
+; which adds exactly 0 to r9, is left out. Same r8 bits, about 20 fewer instructions.
+.proc one_light_dir
+	mov r10, lpos[a0.x]
+	mov r10.w, zeros
+	dp3 r11, r10, r10
+	max r11, tiny, r11
+	rsq r12, r11
+	mul r10, r10, r12
+	mov r14, ones
+	max r14, tiny, r14
+	rcp r14, r14
+	min r14, ones, r14
+	dp3 r15, ldir[a0.x], r10
+	mov r13, lspot[a0.x]
+	sge r11, r15, r13.yyyy
+	max r15, tiny, r15
+	lg2 r15, r15
+	mul r15, r13.xxxx, r15
+	ex2 r15, r15
+	mul r15, r11, r15
+	mul r14, r14, r15
+	mul r11, lamb[a0.x], r14
+	mad r8, r11, r5, r8
+	dp3 r12, r4, r10
+	max r15, tiny, r12
+	lg2 r15, r15
+	mul r15, r13.wwww, r15
+	ex2 r15, r15
+	mul r15, r15, r14
+	mul r11, ldif[a0.x], r15
+	mad r8, r11, r6, r8
 .end
 
 ; Light a0.x: adds to r8 (ambient + diffuse) and r9 (specular).

@@ -497,6 +497,71 @@ void new_thread_vfpu_prefixes() {
     CHECK(env.rt.cpu().vfpu_ctrl[0] == 0xE4u && env.rt.cpu().vfpu_ctrl[1] == 0xE4u);
 }
 
+void fast_leaf_stubs_and_preempt_flag() {
+    constexpr std::uint32_t kStubSuspend = 0x08A00200u;
+    constexpr std::uint32_t kStubResume = 0x08A00204u;
+    constexpr std::uint32_t kStubTimeLow = 0x08A00208u;
+    constexpr std::uint32_t kStubTimeWide = 0x08A0020Cu;
+    constexpr std::uint32_t kStubThreadId = 0x08A00210u;
+    constexpr std::uint32_t kStubDcache = 0x08A00214u;
+    constexpr std::uint32_t kStubVcount = 0x08A00218u;
+    psprecomp::Runtime rt;
+    p3p3ds::KernelState k;
+    k.modules().set_host_imports({
+        {"Kernel_Library", 0x092968F4u, kStubSuspend},
+        {"Kernel_Library", 0x5F10D406u, kStubResume},
+        {"ThreadManForUser", 0x369ED59Du, kStubTimeLow},
+        {"ThreadManForUser", 0x82BC5777u, kStubTimeWide},
+        {"Kernel_Library", 0x293B45B8u, kStubThreadId},
+        {"UtilsForUser", 0x79D1C3FAu, kStubDcache},
+        {"sceDisplay", 0x9C6EAAD7u, kStubVcount},
+    });
+    register_all_hle_modules(rt, k);
+    k.threads().set_import_stubs({kStub, kStubSuspend, kStubResume, kStubTimeLow, kStubTimeWide, kStubThreadId, kStubDcache, kStubVcount});
+    rt.memory().store32(kName, 0x74736574u);
+    rt.memory().store32(kName + 4u, 0u);
+    const auto a = k.threads().init_root_thread("A", 0x08804000u, 0x09FFFF00u, 0u);
+    const auto b = k.threads().create_thread("B", 0x08810000u, 20, 0x1000u, 0u, 0u, rt.memory());
+    const auto c = k.threads().create_thread("C", 0x08812000u, 40, 0x1000u, 0u, 0u, rt.memory());
+
+    auto run_stub = [&](std::uint32_t stub, std::uint32_t a0 = 0u) {
+        auto &ctx = rt.cpu();
+        ctx.gpr[4] = a0;
+        ctx.gpr[31] = kRet;
+        ctx.pc = stub;
+        rt.run(stub, 1u);
+        return ctx.gpr[2];
+    };
+
+    // Start low-priority C ready so ready_queue_ is non-empty, then exercise fast leaf stubs on A.
+    CHECK(k.threads().start_thread(c, 0u, 0u, rt.memory(), rt.cpu(), false) == 0);
+    const auto t0 = k.threads().now();
+    CHECK(run_stub(kStubSuspend) == 1u);
+    CHECK(!k.interrupts_enabled());
+    CHECK(rt.cpu().pc == kRet);
+    CHECK(run_stub(kStubResume, 1u) == 0u);
+    CHECK(k.interrupts_enabled());
+    CHECK(run_stub(kStubThreadId) == static_cast<std::uint32_t>(a));
+    CHECK(run_stub(kStubDcache) == 0u);
+    CHECK(run_stub(kStubVcount) == static_cast<std::uint32_t>(k.threads().vblank_count()));
+    const auto t_low = run_stub(kStubTimeLow);
+    CHECK(t_low + ThreadManager::kSyscallCostUs == static_cast<std::uint32_t>(k.threads().now()));
+    CHECK(run_stub(kStubTimeWide) == static_cast<std::uint32_t>(t_low + ThreadManager::kSyscallCostUs));
+    CHECK(k.threads().now() == t0 + 7u * ThreadManager::kSyscallCostUs);
+    CHECK(k.threads().current_thread_id() == a);
+
+    // Priority raise + deadline expiration during a fast leaf syscall must still preempt immediately.
+    CHECK(k.threads().start_thread(b, 0u, 0u, rt.memory(), rt.cpu(), false) == 0);
+    k.threads().suspend_thread(b);
+    rt.cpu().pc = kRet;
+    k.threads().resume_thread(rt, rt.cpu(), b); // higher prio B -> preempt_check_needed_ triggers switch
+    CHECK(k.threads().current_thread_id() == b);
+    CHECK(k.threads().delay_current(rt, rt.cpu(), ThreadManager::kSyscallCostUs, false) == std::nullopt);
+    CHECK(k.threads().current_thread_id() == a);
+    run_stub(kStubTimeLow); // advances 1 us -> B's delay expires inside fast stub and preempts A!
+    CHECK(k.threads().current_thread_id() == b);
+}
+
 // pspautotests threads/create.expected: 0xffffffff and 0xffff0000 bytes fail
 // with NO_MEMORY; rounding such a size up must not wrap to an empty stack.
 void huge_stack_sizes() {
@@ -694,6 +759,7 @@ int main() {
     audio_blocking();
     retry_survives_preemption();
     new_thread_vfpu_prefixes();
+    fast_leaf_stubs_and_preempt_flag();
     huge_stack_sizes();
     lw_mutex_rejects_bad_count_when_contended();
     event_flag_attributes();

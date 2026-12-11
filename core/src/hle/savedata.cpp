@@ -12,7 +12,9 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string_view>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -66,11 +68,23 @@ void put_guest_string(psprecomp::GuestMemory &m, std::uint32_t at, const std::st
     for (std::uint32_t i = 0; i < max; ++i) m.store8(at + i, i < s.size() ? static_cast<std::uint8_t>(s[i]) : 0u);
 }
 
+// One sized read: an istreambuf_iterator pulled the file in small buffered
+// pieces, each an SD request on the New 3DS (two ~110 ms frames when a save
+// was loaded, longer than the sound buffer).
+std::optional<std::vector<std::uint8_t>> read_whole_file(const fs::path &path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return std::nullopt;
+    const std::streamoff size = in.tellg();
+    if (size < 0) return std::nullopt;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    in.seekg(0);
+    if (size > 0 && !in.read(reinterpret_cast<char *>(bytes.data()), size)) bytes.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+    return bytes;
+}
+
 // PARAM.SFO of a save folder (p3p3ds/sfo.hpp): its string entries, nothing when unreadable.
 std::map<std::string, std::string> read_sfo_strings(const fs::path &path) {
-    std::ifstream in(path, std::ios::binary);
-    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-    return sfo::strings(bytes);
+    return sfo::strings(read_whole_file(path).value_or(std::vector<std::uint8_t>{}));
 }
 
 fs::path with_suffix(fs::path path, const char *suffix) { return path += suffix; }
@@ -109,11 +123,25 @@ bool replace_file(const fs::path &path, const std::vector<std::uint8_t> &bytes) 
     return true;
 }
 
-bool write_file(const fs::path &path, psprecomp::GuestMemory &m, std::uint32_t address, std::uint32_t size) {
-    if (size == 0 || !m.contains(address, size)) return false;
-    std::vector<std::uint8_t> bytes(size);
-    m.copy_out(address, bytes);
-    return replace_file(path, bytes);
+void fold_ascii(std::string &name) {
+    for (auto &c : name)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+}
+
+std::optional<std::unordered_set<std::string>> savedata_entries(const fs::path &root) {
+    std::unordered_set<std::string> entries;
+    std::error_code ec;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto native = it->path().filename().native();
+        if (native.empty() || native.back() == '.' || native.back() == ' ' ||
+            std::any_of(native.begin(), native.end(), [](auto c) { return static_cast<unsigned int>(c) > 127u; }))
+            return std::nullopt; // use normal filesystem lookup for unusual names
+        std::string name(native.begin(), native.end());
+        fold_ascii(name);
+        entries.insert(std::move(name));
+    }
+    if (ec) return std::nullopt; // an incomplete listing cannot prove absence
+    return entries;
 }
 
 SavedataSlot describe(const fs::path &root, const std::string &game, const std::string &name, const std::string &file) {
@@ -149,6 +177,10 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
         sd.waiting_ = false;
         sd.choice_ = -2;
         sd.dialog_.reset();
+        sd.job_ticket_ = 0;
+        sd.job_dialog_.reset();
+        sd.job_load_.reset();
+        sd.job_save_ = false;
         rt.event("savedata_init", {{"mode", sd.mode_}, {"param", p}});
         ctx.set_gpr(2, 0u);
     });
@@ -168,6 +200,13 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
     runtime.register_hle("sceUtility", 0xD4B95FFBu, [&sd, &kernel](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // Update
         ctx.set_gpr(2, 0u);
         if (sd.status_ != 2) return;
+        auto &worker = kernel.io().worker();
+        // A request's file work in flight: nothing changes until it is done.
+        if (sd.job_ticket_ != 0u) {
+            if (!worker.done(sd.job_ticket_)) return;
+            sd.job_result_ = worker.take_result(sd.job_ticket_);
+            sd.job_ticket_ = 0u;
+        }
         auto &m = rt.memory();
         const auto p = sd.param_;
         const std::string game = guest_string(m, p + kGameName, 13);
@@ -176,6 +215,9 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
         const bool list = sd.mode_ == ListLoad || sd.mode_ == ListSave || sd.mode_ == ListDelete;
         const bool deleting = sd.mode_ == ListDelete || sd.mode_ == AutoDelete || sd.mode_ == Delete;
         auto finish = [&](std::uint32_t result) {
+            sd.job_dialog_.reset();
+            sd.job_load_.reset();
+            sd.job_save_ = false;
             m.store32(p + kResult, result);
             ++sd.operations_;
             rt.event("savedata_done", {{"mode", sd.mode_}, {"result", result}}, game + save);
@@ -193,6 +235,7 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
             dialog.kind = sd.mode_ == ListLoad ? SavedataDialog::Kind::Load
                         : sd.mode_ == ListSave ? SavedataDialog::Kind::Save : SavedataDialog::Kind::Delete;
             dialog.game = game;
+            std::vector<std::string> slot_names;
             const auto names = m.load32(p + kSaveNameList);
             for (std::uint32_t i = 0; names && i < 100 && m.contains(names + i * 20u, 20); ++i) {
                 const auto name = guest_string(m, names + i * 20u, 20);
@@ -201,15 +244,48 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
                     finish(bad_name_result(sd.mode_));
                     return;
                 }
-                dialog.slots.push_back(describe(sd.root, game, name, file));
+                slot_names.push_back(name);
             }
-            if (dialog.slots.empty()) {
+            if (slot_names.empty()) {
                 if (!valid_path_component(save) || (deleting && save.empty())) {
                     finish(bad_name_result(sd.mode_));
                     return;
                 }
-                dialog.slots.push_back(describe(sd.root, game, save, file));
+                slot_names.push_back(save);
             }
+            // Describing the slots reads the memory stick (a directory listing,
+            // PARAM.SFO and the timestamps of each save): about 110 ms on the
+            // New 3DS, so it runs on the host worker (inline without a thread).
+            if (!sd.job_dialog_) {
+                auto out = std::make_shared<SavedataDialog>(std::move(dialog));
+                sd.job_ticket_ = worker.submit([out, slot_names, root = sd.root, game, file]() -> std::int64_t {
+                    // The SD backend batches readdir. Use one listing for sparse
+                    // slot lists and probe files only for possible matches. Long
+                    // alphanumeric names cannot be filesystem 8.3 aliases.
+                    const auto entries = slot_names.size() >= 3u ? savedata_entries(root) : std::nullopt;
+                    out->slots.reserve(slot_names.size());
+                    for (const auto &name : slot_names) {
+                        std::string directory = game + name;
+                        fold_ascii(directory);
+                        if (entries && directory.size() > 12u &&
+                            directory.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == std::string::npos &&
+                            !entries->contains(directory)) {
+                            SavedataSlot empty;
+                            empty.name = name;
+                            out->slots.push_back(std::move(empty));
+                        } else {
+                            out->slots.push_back(describe(root, game, name, file));
+                        }
+                    }
+                    return 0;
+                });
+                sd.job_dialog_ = std::move(out);
+                if (!worker.done(sd.job_ticket_)) return;
+                (void)worker.take_result(sd.job_ticket_);
+                sd.job_ticket_ = 0u;
+            }
+            dialog = std::move(*sd.job_dialog_);
+            sd.job_dialog_.reset();
             dialog.focus = 0;
             sd.dialog_ = std::move(dialog);
             const bool nothing_to_load = sd.dialog_->kind != SavedataDialog::Kind::Save &&
@@ -232,9 +308,21 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
         if (result == 0) {
             switch (sd.mode_) {
             case AutoLoad: case Load: case ListLoad: {
-                std::ifstream in(restore_interrupted(dir / file), std::ios::binary);
-                if (!in) { result = kErrorLoadNoData; break; }
-                const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+                if (!sd.job_load_) { // the file is read on the host worker
+                    auto out = std::make_shared<std::optional<std::vector<std::uint8_t>>>();
+                    sd.job_ticket_ = worker.submit([out, path = dir / file]() -> std::int64_t {
+                        *out = read_whole_file(restore_interrupted(path));
+                        return 0;
+                    });
+                    sd.job_load_ = out;
+                    if (!worker.done(sd.job_ticket_)) return;
+                    (void)worker.take_result(sd.job_ticket_);
+                    sd.job_ticket_ = 0u;
+                }
+                const auto loaded = std::move(*sd.job_load_);
+                sd.job_load_.reset();
+                if (!loaded) { result = kErrorLoadNoData; break; }
+                const std::vector<std::uint8_t> &bytes = *loaded;
                 const auto cap = m.load32(p + kDataBufSize), buf = m.load32(p + kDataBuf);
                 const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(bytes.size(), cap));
                 if (n && m.contains(buf, n)) m.copy_in(buf, std::span<const std::uint8_t>(bytes.data(), n));
@@ -242,17 +330,47 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
                 break;
             }
             case AutoSave: case Save: case ListSave: {
-                fs::create_directories(dir, ec);
-                if (!write_file(dir / file, m, m.load32(p + kDataBuf), m.load32(p + kDataSize))) { result = 0x80110385u; break; } // [INFERRED] write failure
-                const struct { std::uint32_t at; const char *name; } extras[] = {
-                    {kIcon0, "ICON0.PNG"}, {kIcon1, "ICON1.PMF"}, {kPic1, "PIC1.PNG"}, {kSnd0, "SND0.AT3"}};
-                for (const auto &x : extras) write_file(dir / x.name, m, m.load32(p + x.at), m.load32(p + x.at + 8));
-                const auto param = sfo::write({{"CATEGORY", "MS"}, {"SAVEDATA_DIRECTORY", game + save},
-                                              {"TITLE", guest_string(m, p + kSfoTitle, 0x80)},
-                                              {"SAVEDATA_TITLE", guest_string(m, p + kSfoSavedataTitle, 0x80)},
-                                              {"SAVEDATA_DETAIL", guest_string(m, p + kSfoDetail, 0x400)}},
-                                             {{"PARENTAL_LEVEL", m.load8(p + kSfoParental)}});
-                replace_file(dir / "PARAM.SFO", param); // only the texts of the list: the save itself is complete
+                if (!sd.job_save_) {
+                    // Guest data is copied here; the files are written on the
+                    // host worker (about 250 KiB of save, icon and picture).
+                    struct Out { fs::path path; std::vector<std::uint8_t> bytes; bool required; };
+                    std::vector<Out> files;
+                    auto grab = [&](const fs::path &path, std::uint32_t address, std::uint32_t size, bool required) {
+                        if (size == 0 || !m.contains(address, size)) {
+                            if (required) files.push_back({path, {}, true}); // reported as a write failure
+                            return;
+                        }
+                        std::vector<std::uint8_t> bytes(size);
+                        m.copy_out(address, bytes);
+                        files.push_back({path, std::move(bytes), required});
+                    };
+                    grab(dir / file, m.load32(p + kDataBuf), m.load32(p + kDataSize), true);
+                    const struct { std::uint32_t at; const char *name; } extras[] = {
+                        {kIcon0, "ICON0.PNG"}, {kIcon1, "ICON1.PMF"}, {kPic1, "PIC1.PNG"}, {kSnd0, "SND0.AT3"}};
+                    for (const auto &x : extras) grab(dir / x.name, m.load32(p + x.at), m.load32(p + x.at + 8), false);
+                    const auto param = sfo::write({{"CATEGORY", "MS"}, {"SAVEDATA_DIRECTORY", game + save},
+                                                   {"TITLE", guest_string(m, p + kSfoTitle, 0x80)},
+                                                   {"SAVEDATA_TITLE", guest_string(m, p + kSfoSavedataTitle, 0x80)},
+                                                   {"SAVEDATA_DETAIL", guest_string(m, p + kSfoDetail, 0x400)}},
+                                                  {{"PARENTAL_LEVEL", m.load8(p + kSfoParental)}});
+                    files.push_back({dir / "PARAM.SFO", param, false});
+                    sd.job_ticket_ = worker.submit([dir, files = std::move(files)]() -> std::int64_t {
+                        std::error_code ec;
+                        fs::create_directories(dir, ec);
+                        for (const auto &f : files) {
+                            if (f.required && f.bytes.empty()) return 0x80110385; // [INFERRED] write failure
+                            if (!replace_file(f.path, f.bytes) && f.required) return 0x80110385;
+                        }
+                        return 0;
+                    });
+                    sd.job_save_ = true;
+                    if (!worker.done(sd.job_ticket_)) return;
+                    result = static_cast<std::uint32_t>(worker.take_result(sd.job_ticket_));
+                    sd.job_ticket_ = 0u;
+                    break;
+                }
+                // Finished in an earlier Update: the ticket was taken above.
+                result = static_cast<std::uint32_t>(sd.job_result_);
                 break;
             }
             case Sizes: {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "p3p3ds/hle/sysmem.hpp"
 #include "psprecomp/allegrex_context.hpp"
 #include "psprecomp/guest_memory.hpp"
 #include "psprecomp/runtime.hpp"
@@ -241,12 +242,41 @@ public:
     void invalidate_thread_entry() noexcept { active_entry_.reset(); }
 
     bool switch_to(std::int32_t target_thid, psprecomp::AllegrexContext &ctx);
+
+    // A PSP thread whose CPU-bound guest routine runs on the host worker
+    // (native_layla) stays "running" for the scheduler: until the job is done
+    // only threads of strictly higher priority run, as they would preempt it
+    // on the PSP; threads of equal or lower priority would not have run during
+    // that computation and must not observe it half done. 0: no such thread.
+    void set_host_job_owner(std::int32_t uid) noexcept { host_job_owner_ = uid; }
+    [[nodiscard]] std::int32_t host_job_owner() const noexcept { return host_job_owner_; }
+    // Threads that best_ready() would skip for the owner (diagnostics).
+    [[nodiscard]] std::uint32_t threads_below(std::int32_t uid) const noexcept;
+    // True when another PSP thread could run now (a waiting thread's retry
+    // then needs no host sleep: that thread's guest code fills the time).
+    [[nodiscard]] bool other_thread_ready() noexcept {
+        const auto *best = best_ready();
+        return best != nullptr && best->uid != current_thread_id_;
+    }
     std::int32_t change_current_thread_attr(std::uint32_t clear_attr, std::uint32_t set_attr) noexcept;
 
     // ---- Virtual clock ----------------------------------------------------
     [[nodiscard]] std::uint64_t now() const noexcept { return now_us_; }
     [[nodiscard]] std::uint64_t vblank_count() const noexcept { return now_us_ / kVblankPeriodUs; }
     [[nodiscard]] std::uint64_t next_vblank_time() const noexcept { return (vblank_count() + 1u) * kVblankPeriodUs; }
+    // Optional lower bound for the virtual clock (the 3DS frontend: real time
+    // minus its pacing offset and a slack). Polled every kTimeFloorSyscalls HLE
+    // returns, so a long stretch of guest code still lets virtual time, and the
+    // threads waiting on it (audio output), advance as on the PSP. Unset (the
+    // default, and in the PC runner) the clock stays purely virtual.
+    using TimeFloorFn = std::uint64_t (*)(void *user);
+    static constexpr std::uint32_t kTimeFloorSyscalls = 64u;
+    void set_time_floor(TimeFloorFn fn, void *user) noexcept {
+        time_floor_fn_ = fn;
+        time_floor_user_ = user;
+        time_floor_countdown_ = kTimeFloorSyscalls;
+    }
+    [[nodiscard]] std::uint64_t time_floor_advances() const noexcept { return time_floor_advances_; }
 
     // PCs of PSP import stubs; ctx.pc equal to one of them means "inside an HLE
     // call", whose resume PC is $ra.
@@ -370,12 +400,19 @@ private:
     SysMemManager &sysmem_;
     std::int32_t next_uid_{1};
     std::int32_t current_thread_id_{0};
+    ThreadControlBlock *current_tcb_{nullptr};
+    bool preempt_check_needed_{false};
+    std::uint32_t lw_mutex_waiter_count_{0};
     std::uint64_t now_us_{0};
     // No waiting thread has a deadline before this time, so the per-syscall
     // deadline scan can be skipped. Lowered whenever a thread starts waiting;
     // recomputed by each scan.
     std::uint64_t earliest_deadline_{0};
     std::uint64_t idle_advances_{0};
+    TimeFloorFn time_floor_fn_{nullptr};
+    void *time_floor_user_{nullptr};
+    std::uint32_t time_floor_countdown_{0};
+    std::uint64_t time_floor_advances_{0};
     std::map<std::int32_t, ThreadControlBlock> threads_;
     std::map<std::int32_t, CallbackObject> callbacks_;
     std::map<std::int32_t, SemaphoreObject> semas_;
@@ -383,6 +420,7 @@ private:
     std::map<std::int32_t, MutexObject> mutexes_;
     std::map<std::int32_t, LwMutexObject> lw_mutexes_;
     std::vector<std::int32_t> ready_queue_;
+    std::int32_t host_job_owner_{0};
     std::set<std::uint32_t> import_stubs_;
     std::optional<ThreadEntryProvenance> active_entry_;
     psprecomp::GuestMemory *memory_{};
@@ -393,6 +431,8 @@ void register_threadman_for_user(psprecomp::Runtime &runtime, KernelState &kerne
 // Installs ThreadManager::on_syscall_return as the Runtime post-import hook
 // for the kernel most recently passed to register_thread_trampolines().
 void install_threadman_post_import_hook();
+// Kernel most recently bound by register_thread_trampolines().
+KernelState *active_kernel_state() noexcept;
 // Registers the thread-return and callback-return sentinel PCs.
 void register_thread_trampolines(psprecomp::Runtime &runtime, KernelState &kernel);
 

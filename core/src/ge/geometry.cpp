@@ -195,6 +195,90 @@ bool decode_model_vertices(psprecomp::GuestMemory &memory, const GeRegisters &re
     return true;
 }
 
+namespace {
+// One component of format 1 (8 bit), 2 (16 bit) or 3 (float), as read_component.
+template <std::uint32_t Format, bool Signed> inline float component(const std::uint8_t *p) {
+    if constexpr (Format == 1u) {
+        if constexpr (Signed) return static_cast<float>(static_cast<std::int8_t>(p[0])) * (1.0f / 128.0f);
+        else return static_cast<float>(p[0]) * (1.0f / 128.0f);
+    } else if constexpr (Format == 2u) {
+        std::uint16_t raw;
+        std::memcpy(&raw, p, sizeof raw);
+        if constexpr (Signed) return static_cast<float>(static_cast<std::int16_t>(raw)) * (1.0f / 32768.0f);
+        else return static_cast<float>(raw) * (1.0f / 32768.0f);
+    } else {
+        float f;
+        std::memcpy(&f, p, sizeof f);
+        return f;
+    }
+}
+template <std::uint32_t Format, bool Signed, std::uint32_t N>
+void column(const std::uint8_t *src, std::uint32_t src_stride, std::uint8_t *dst, std::uint32_t dst_stride, std::uint32_t count) {
+    constexpr std::uint32_t size = Format == 1u ? 1u : Format == 2u ? 2u : 4u;
+    for (; count != 0u; --count, src += src_stride, dst += dst_stride) {
+        float v[N];
+        for (std::uint32_t k = 0; k < N; ++k) v[k] = component<Format, Signed>(src + k * size);
+        std::memcpy(dst, v, sizeof v);
+    }
+}
+// N components of one attribute for every vertex (zeros when it is absent).
+template <bool Signed, std::uint32_t N>
+void convert_column(std::uint32_t format, const std::uint8_t *src, std::uint32_t src_stride, std::uint8_t *dst,
+                    std::uint32_t dst_stride, std::uint32_t count) {
+    switch (format) {
+    case 1u: column<1u, Signed, N>(src, src_stride, dst, dst_stride, count); break;
+    case 2u: column<2u, Signed, N>(src, src_stride, dst, dst_stride, count); break;
+    case 3u: column<3u, Signed, N>(src, src_stride, dst, dst_stride, count); break;
+    default:
+        for (; count != 0u; --count, dst += dst_stride) std::memset(dst, 0, N * 4u);
+        break;
+    }
+}
+} // namespace
+
+bool decode_packed_vertices(psprecomp::GuestMemory &memory, const GeRegisters &regs, const VertexLayout &layout,
+                            std::uint32_t vertex_address, std::uint32_t first, std::uint32_t count, std::uint8_t *out,
+                            std::uint32_t stride) {
+    if (layout.through || layout.morphs > 1u || count == 0u) return false;
+    const std::uint32_t size = layout.size;
+    const std::uint8_t *base = memory.raw_pointer(vertex_address + first * size, std::max<std::uint32_t>(count * size, 1u));
+    if (base == nullptr) return false;
+    convert_column<true, 3u>(layout.pos_format, base + layout.pos_offset, size, out, stride, count);
+    convert_column<true, 3u>(layout.normal_format, base + layout.normal_offset, size, out + 12, stride, count);
+    convert_column<false, 2u>(layout.uv_format, base + layout.uv_offset, size, out + 24, stride, count);
+    std::uint8_t *color = out + kPackedColorOffset;
+    const std::uint8_t *src = base + layout.color_offset;
+    if (layout.color_format == 7u) { // guest bytes are already R, G, B, A
+        for (std::uint32_t i = 0; i < count; ++i, src += size, color += stride) std::memcpy(color, src, 4);
+    } else if (layout.color_format >= 4u) {
+        for (std::uint32_t i = 0; i < count; ++i, src += size, color += stride) {
+            const Rgba c = read_color(src, layout.color_format);
+            std::memcpy(color, c.data(), 4);
+        }
+    } else {
+        const Rgba c = unpack32((r24(regs, 0x55) & 0xFFFFFFu) | ((r24(regs, 0x58) & 0xFFu) << 24));
+        for (std::uint32_t i = 0; i < count; ++i, color += stride) std::memcpy(color, c.data(), 4);
+    }
+    if (stride <= kPackedWeightOffset) return true;
+    std::uint8_t *weights = out + kPackedWeightOffset;
+    const std::uint8_t *from = base + layout.weight_offset;
+    const std::uint32_t n = std::min<std::uint32_t>(layout.weights, 8u), format = layout.weight_format;
+    switch (n) {
+    case 1u: convert_column<false, 1u>(format, from, size, weights, stride, count); break;
+    case 2u: convert_column<false, 2u>(format, from, size, weights, stride, count); break;
+    case 3u: convert_column<false, 3u>(format, from, size, weights, stride, count); break;
+    case 4u: convert_column<false, 4u>(format, from, size, weights, stride, count); break;
+    case 5u: convert_column<false, 5u>(format, from, size, weights, stride, count); break;
+    case 6u: convert_column<false, 6u>(format, from, size, weights, stride, count); break;
+    case 7u: convert_column<false, 7u>(format, from, size, weights, stride, count); break;
+    case 8u: convert_column<false, 8u>(format, from, size, weights, stride, count); break;
+    default: break;
+    }
+    if (n < 8u)
+        for (std::uint32_t i = 0; i < count; ++i) std::memset(weights + i * stride + n * 4u, 0, (8u - n) * 4u);
+    return true;
+}
+
 std::uint32_t vertex_index(psprecomp::GuestMemory &memory, const VertexLayout &layout, std::uint32_t index_address, std::uint32_t i) {
     if (layout.index_format == 1u) { const auto *p = memory.raw_pointer(index_address + i, 1u); return p ? p[0] : 0u; }
     if (layout.index_format == 2u) { const auto *p = memory.raw_pointer(index_address + 2u * i, 2u); return p ? static_cast<std::uint32_t>(p[0] | (p[1] << 8)) : 0u; }
@@ -331,22 +415,43 @@ void decode_screen_vertices(psprecomp::GuestMemory &memory, const GeRegisters &r
                             std::uint32_t vertex_address, std::uint32_t index_address, std::vector<ScreenVertex> &out) {
     const auto layout = vertex_layout(r24(regs, 0x12));
     out.resize(count);
-    ModelVertex m;
     if (layout.through) {
+        const auto pos_bytes = component_size(layout.pos_format, 1, 2, 4);
+        const auto uv_bytes = component_size(layout.uv_format, 1, 2, 4);
+        const auto material = unpack32(r24(regs, 0x55) | ((r24(regs, 0x58) & 0xFFu) << 24));
+        const auto vertex_bytes = std::max<std::uint32_t>(layout.size, 1u);
+        const std::uint64_t span = static_cast<std::uint64_t>(count) * layout.size;
+        const std::uint8_t *base = nullptr;
+        // A span crossing an EDRAM mirror may fail even though individual vertices are readable.
+        if (layout.index_format == 0u && span <= UINT32_MAX - vertex_address)
+            base = memory.raw_pointer(vertex_address, std::max<std::size_t>(static_cast<std::size_t>(span), 1u));
+
         for (std::uint32_t i = 0; i < count; ++i) {
+            const auto *p = base != nullptr ? base + i * layout.size : memory.raw_pointer(
+                vertex_address + vertex_index(memory, layout, index_address, i) * layout.size, vertex_bytes);
             ScreenVertex &v = out[i];
-            v = ScreenVertex{};
-            if (!decode_model_vertex(memory, regs, layout, vertex_address, vertex_index(memory, layout, index_address, i), m)) {
+            if (p == nullptr) {
+                v = ScreenVertex{};
                 v.clipped = true;
                 continue;
             }
-            v.x = m.pos[0]; v.y = m.pos[1]; v.z = m.pos[2];
-            v.u = m.uv[0]; v.v = m.uv[1];
-            v.color = m.color;
+            const auto *pos = p + layout.pos_offset;
+            const auto *uv = p + layout.uv_offset;
+            v = ScreenVertex{
+                read_component(pos, layout.pos_format, true, 1.0f, 1.0f),
+                read_component(pos + pos_bytes, layout.pos_format, true, 1.0f, 1.0f),
+                read_component(pos + 2u * pos_bytes, layout.pos_format, false, 1.0f, 1.0f),
+                1.0f,
+                read_component(uv, layout.uv_format, false, 1.0f, 1.0f),
+                read_component(uv + uv_bytes, layout.uv_format, false, 1.0f, 1.0f),
+                layout.color_format >= 4u ? read_color(p + layout.color_offset, layout.color_format) : material,
+                false,
+            };
         }
         return;
     }
 
+    ModelVertex m;
     const bool textured = draw_is_textured(regs, layout);
     const auto tex = textured ? texture_info(regs) : TextureInfo{};
     const LightingSetup lighting = lighting_setup(regs, layout);
@@ -437,23 +542,109 @@ void decode_texture(psprecomp::GuestMemory &memory, const GeRegisters &regs, con
     }
 }
 
+bool convert_clut_to_pica(psprecomp::GuestMemory &memory, const GeRegisters &regs, const TextureInfo &t, PicaTexel f, void *dst) {
+    if ((t.format != 4u && t.format != 5u) || t.width < 8u || t.height < 8u || (t.width & 7u) != 0u || (t.height & 7u) != 0u)
+        return false;
+    const std::uint32_t bpp = t.format == 4u ? 4u : 8u, w = t.width, h = t.height;
+    const std::uint32_t span = texel_offset(t, bpp, w - 1u, h - 1u) + 1u; // as decode_texture
+    const std::uint8_t *base = memory.raw_pointer(t.address, span);
+    if (base == nullptr) return false;
+
+    // Palette already in the stored texel format: one conversion per entry, not per texel.
+    const std::uint32_t entries = bpp == 8u ? 256u : 16u;
+    std::uint32_t pal32[256];
+    std::uint16_t pal16[256];
+    for (std::uint32_t i = 0; i < entries; ++i) {
+        const std::uint32_t c = pack_rgba(convert_entry(clut_lookup(regs, i), t.clut_format));
+        if (f == PicaTexel::Rgba8) pal32[i] = pica_rgba8(c);
+        else pal16[i] = pica_16(c, f);
+    }
+
+    // Morton offsets inside a tile: x bits (texel 0..7 of a run) and y bits for
+    // source row j of an 8-row band (surface row 7 - j: rows are stored flipped).
+    static constexpr std::uint8_t kMx[8] = {0, 1, 4, 5, 16, 17, 20, 21};
+    static constexpr std::uint8_t kMyFlipped[8] = {42, 40, 34, 32, 10, 8, 2, 0};
+    const std::uint32_t row_bytes = t.stride * bpp / 8u, tiles_x = w >> 3, bands = h >> 3;
+    auto *d32 = static_cast<std::uint32_t *>(dst);
+    auto *d16 = static_cast<std::uint16_t *>(dst);
+    std::uint8_t idx[8];
+    for (std::uint32_t by = 0; by < bands; ++by) {
+        // Source rows by*8 .. by*8+7 are surface rows h-1-by*8 .. h-8-by*8: one tile row.
+        const std::uint32_t tile_row = bands - 1u - by;
+        for (std::uint32_t tx = 0; tx < tiles_x; ++tx) {
+            const std::uint32_t xbyte = tx * bpp; // 8 texels of bpp bits = bpp bytes, inside one 16-byte block row
+            const std::uint32_t tile = (tile_row * tiles_x + tx) * 64u;
+            for (std::uint32_t j = 0; j < 8u; ++j) {
+                const std::uint32_t y = by * 8u + j;
+                const std::uint8_t *p = base + (t.swizzled ? (by * (row_bytes >> 4) + (xbyte >> 4)) * 128u + j * 16u + (xbyte & 15u)
+                                                           : y * row_bytes + xbyte);
+                if (bpp == 8u) {
+                    for (std::uint32_t i = 0; i < 8u; ++i) idx[i] = p[i];
+                } else {
+                    for (std::uint32_t i = 0; i < 4u; ++i) {
+                        idx[2u * i] = p[i] & 0xFu;
+                        idx[2u * i + 1u] = p[i] >> 4;
+                    }
+                }
+                const std::uint32_t o = tile + kMyFlipped[j];
+                if (f == PicaTexel::Rgba8) {
+                    for (std::uint32_t i = 0; i < 8u; ++i) d32[o + kMx[i]] = pal32[idx[i]];
+                } else {
+                    for (std::uint32_t i = 0; i < 8u; ++i) d16[o + kMx[i]] = pal16[idx[i]];
+                }
+            }
+        }
+    }
+    return true;
+}
+
 std::uint64_t texture_hash(psprecomp::GuestMemory &memory, const GeRegisters &regs, const TextureInfo &t) {
     const auto bpp = texel_bits(t.format);
     const std::uint32_t span = texel_offset(t, bpp, t.width - 1u, t.height - 1u) + (bpp >= 8u ? bpp / 8u : 1u);
-    std::uint64_t h = 0x9E3779B97F4A7C15ull ^ (static_cast<std::uint64_t>(span) << 32);
-    auto mix = [&h](std::uint64_t v) { h = (h ^ v) * 0x100000001B3ull; h ^= h >> 29; };
+    std::uint32_t h1 = 0x811C9DC5u ^ span;
+    std::uint32_t h2 = 0x9E3779B9u ^ (span * 0x01000193u);
+    auto mix32 = [&h1, &h2](std::uint32_t a, std::uint32_t b) noexcept {
+        h1 = (h1 ^ a) * 0x01000193u;
+        h2 = (h2 ^ b) * 0x85EBCA6Bu;
+        h1 ^= h1 >> 13;
+        h2 ^= h2 >> 15;
+    };
     if (const std::uint8_t *p = memory.raw_pointer(t.address, span)) {
         std::size_t i = 0;
-        for (; i + 8 <= span; i += 8) { std::uint64_t v; std::memcpy(&v, p + i, 8); mix(v); }
-        for (; i < span; ++i) mix(p[i]);
+        for (; i + 8 <= span; i += 8) {
+            std::uint32_t w0{}, w1{};
+            std::memcpy(&w0, p + i, 4);
+            std::memcpy(&w1, p + i + 4, 4);
+            mix32(w0, w1);
+        }
+        if (i + 4 <= span) {
+            std::uint32_t w0{};
+            std::memcpy(&w0, p + i, 4);
+            mix32(w0, 0xA5A55A5Au);
+            i += 4;
+        }
+        for (; i < span; ++i) {
+            h1 = (h1 ^ p[i]) * 0x01000193u;
+            h2 = (h2 ^ (p[i] * 0x9Eu)) * 0x85EBCA6Bu;
+        }
     } else {
-        for (std::uint32_t i = 0; i < span; ++i) mix(memory.contains(t.address + i, 1) ? memory.load8(t.address + i) : 0u);
+        for (std::uint32_t i = 0; i < span; ++i) {
+            const std::uint32_t b = memory.contains(t.address + i, 1) ? memory.load8(t.address + i) : 0u;
+            h1 = (h1 ^ b) * 0x01000193u;
+            h2 = (h2 ^ (b * 0x9Eu)) * 0x85EBCA6Bu;
+        }
     }
     if (t.format >= 4) {
-        mix(r24(regs, 0xC5));
-        for (std::uint32_t i = 0; i < regs.clut_words; ++i) mix(regs.clut[i]);
+        mix32(r24(regs, 0xC5), regs.clut_words);
+        std::uint32_t i = 0;
+        for (; i + 2 <= regs.clut_words; i += 2) mix32(regs.clut[i], regs.clut[i + 1]);
+        if (i < regs.clut_words) mix32(regs.clut[i], 0x517CC1B7u);
     }
-    return h;
+    h1 ^= h2 >> 16;
+    h2 ^= h1 >> 13;
+    h1 *= 0x85EBCA6Bu;
+    h2 *= 0xC2B2AE35u;
+    return (static_cast<std::uint64_t>(h1 ^ (h2 >> 16)) << 32) | static_cast<std::uint64_t>(h2 ^ (h1 >> 15));
 }
 
 } // namespace p3p3ds::ge

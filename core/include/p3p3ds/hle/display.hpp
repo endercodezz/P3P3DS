@@ -72,6 +72,8 @@ public:
     // Host presentation hook (platform backends): called at every guest
     // vblank with the framebuffer now being displayed.
     std::function<void(const DisplayFramebufInfo &)> on_vblank;
+    // Optional platform pacing for a guest's double-vblank frame limiter.
+    std::function<unsigned(std::uint32_t return_pc)> double_wait_count;
 
 private:
     DisplayFramebufInfo info_;

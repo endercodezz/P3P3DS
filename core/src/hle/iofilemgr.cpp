@@ -106,7 +106,7 @@ std::int32_t IoManager::open(const std::string &path, std::uint32_t flags, std::
         while (fds_.contains(fd)) ++fd;
         if (fd >= kMaxFds) result = static_cast<std::int32_t>(SCE_ERROR_KERNEL_TOO_MANY_OPEN_FILES);
         else {
-            fds_[fd] = Fd{path, std::move(source), 0u, false, {}, 0u, flags, -1, {}};
+            fds_[fd] = Fd{path, std::move(source), 0u, false, {}, 0u, flags, -1, {}, std::nullopt};
             if (async_result) *async_result = result < 0 ? result : fd;
             result = fd;
         }
@@ -129,12 +129,23 @@ std::int32_t IoManager::open_directory(const std::string &path) {
     // Directory reads list "." and ".." first, like the PSP ISO driver.
     std::vector<vfs::Entry> list{{".", true, 0u}, {"..", true, 0u}};
     list.insert(list.end(), entries->begin(), entries->end());
-    fds_[fd] = Fd{path, nullptr, 0u, true, std::move(list), 0u, kOpenDirectory, -1, {}};
+    fds_[fd] = Fd{path, nullptr, 0u, true, std::move(list), 0u, kOpenDirectory, -1, {}, std::nullopt};
     return fd;
 }
 
 std::int32_t IoManager::close(std::int32_t fd) {
     return fds_.erase(fd) != 0u ? 0 : static_cast<std::int32_t>(SCE_ERROR_KERNEL_BAD_FILE_DESCRIPTOR);
+}
+
+std::uint64_t IoManager::read_latency_us(std::string_view path, std::uint64_t bytes) const noexcept {
+    if (!fast_io_) return transfer_us(bytes);
+    if (path.size() >= 4u &&
+        (path[0] == 'm' || path[0] == 'M') &&
+        (path[1] == 's' || path[1] == 'S') &&
+        path[2] == '0' && path[3] == ':') {
+        return kCommandLatencyUs;
+    }
+    return kCommandLatencyUs + bytes / 16u;
 }
 
 void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel) {
@@ -184,7 +195,7 @@ void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         const auto fd = static_cast<std::int32_t>(ctx.gpr[4]);
         auto *f = io.get(fd);
         if (f == nullptr || f->directory) { ctx.set_gpr(2, SCE_ERROR_KERNEL_BAD_FILE_DESCRIPTOR); return; }
-        if (f->async.pending) { ctx.set_gpr(2, SCE_ERROR_KERNEL_ASYNC_BUSY); return; }
+        if (f->async.pending || f->host_read) { ctx.set_gpr(2, SCE_ERROR_KERNEL_ASYNC_BUSY); return; }
         ctx.set_gpr(2, u(io.close(fd)));
     });
     reg(0xFF5940B6u, [&io, start_async](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { // sceIoCloseAsync
@@ -196,20 +207,35 @@ void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         ctx.set_gpr(2, 0u);
     });
 
-    const auto do_read = [&io, &tm](psprecomp::Runtime &rt, IoManager::Fd &f, std::uint32_t buffer, std::uint32_t size) -> std::int64_t {
-        if (size != 0u && !rt.memory().contains(buffer, size)) return static_cast<std::int32_t>(0x800200D3u);
-        // Bounded staging buffer: P3P issues single reads of tens of MiB, and a
-        // host copy of that size does not fit next to guest RAM on the 3DS.
+    auto read_scratch = std::make_shared<std::vector<std::uint8_t>>();
+    const auto do_read = [&io, &tm, read_scratch](psprecomp::Runtime &rt, IoManager::Fd &f, std::uint32_t buffer, std::uint32_t size) -> std::int64_t {
+        auto &memory = rt.memory();
+        if (size != 0u && !memory.contains(buffer, size)) return static_cast<std::int32_t>(0x800200D3u);
+
+        std::uint8_t *ram = nullptr;
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+        // Only direct RAM reads can skip copy_in. EDRAM writes must still
+        // update the write accounting and notify the renderer.
+        if (size != 0u && !io.trace_reads && psprecomp::GuestMemory::canonical(buffer) >= psprecomp::GuestMemory::kPhysicalBase)
+            ram = memory.raw_pointer(buffer, size);
+#endif
+        // Keep staging bounded for EDRAM and traced reads, and retain the
+        // same source request sizes for both paths.
         constexpr std::size_t kChunk = 256u * 1024u;
-        std::vector<std::uint8_t> data(std::min<std::size_t>(size, kChunk));
+        if (ram == nullptr) {
+            const std::size_t need = std::min<std::size_t>(size, kChunk);
+            if (read_scratch->size() < need) read_scratch->resize(need);
+        }
         std::size_t n = 0;
         std::uint64_t hash = 0xCBF29CE484222325ull;
         while (n < size) {
             const std::size_t want = std::min<std::size_t>(size - n, kChunk);
-            const auto got = f.source->read(f.position + n, data.data(), want);
-            if (got != 0u) rt.memory().copy_in(buffer + static_cast<std::uint32_t>(n), std::span<const std::uint8_t>(data.data(), got));
+            auto *destination = ram != nullptr ? ram + n : read_scratch->data();
+            const auto got = f.source->read(f.position + n, destination, want);
+            if (ram == nullptr && got != 0u)
+                memory.copy_in(buffer + static_cast<std::uint32_t>(n), std::span<const std::uint8_t>(destination, got));
             if (io.trace_reads)
-                for (std::size_t i = 0; i < got; ++i) { hash ^= data[i]; hash *= 0x100000001B3ull; }
+                for (std::size_t i = 0; i < got; ++i) { hash ^= destination[i]; hash *= 0x100000001B3ull; }
             n += got;
             if (got < want) break;
         }
@@ -217,21 +243,93 @@ void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         f.position += n;
         return static_cast<std::int64_t>(n);
     };
-    reg(0x6A638D83u, [&io, do_read, finish_sync](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // sceIoRead
-        auto *f = io.get(static_cast<std::int32_t>(ctx.gpr[4]));
+    // Large reads into RAM on the host worker (see IoManager::kHostReadMin):
+    // returns the ticket, or 0 when the read stays synchronous. The file
+    // position advances at issue by the bytes the source holds, as do_read does.
+    const auto start_host_read = [&io](psprecomp::Runtime &rt, IoManager::Fd &f, std::uint32_t buffer,
+                                       std::uint32_t size, std::uint64_t &expected) -> std::uint64_t {
+        // Only a worker thread started by the host takes reads (New 3DS:
+        // production build, no write watch); the worker writes guest RAM
+        // directly, never EDRAM or the scratchpad.
+        if (!io.worker().threaded() || io.trace_reads || size < IoManager::kHostReadMin || f.source == nullptr) return 0u;
+        auto &memory = rt.memory();
+        if (!memory.contains(buffer, size) ||
+            psprecomp::GuestMemory::canonical(buffer) < psprecomp::GuestMemory::kPhysicalBase)
+            return 0u;
+        std::uint8_t *ram = memory.raw_pointer(buffer, size);
+        if (ram == nullptr) return 0u;
+        const std::uint64_t at = f.position;
+        const std::uint64_t total = f.source->size();
+        expected = at >= total ? 0u : std::min<std::uint64_t>(size, total - at);
+        if (expected == 0u) return 0u;
+        f.position += expected;
+        auto source = f.source;
+        const std::size_t want = static_cast<std::size_t>(expected);
+        if (want < 64u * 1024u) ++io.small_host_reads;
+        return io.worker().submit([source, at, ram, want]() -> std::int64_t {
+            // 64 KiB pieces: the source's lock is free between them, so the
+            // game's thread never waits long behind this read.
+            constexpr std::size_t kPiece = 64u * 1024u;
+            std::size_t n = 0;
+            while (n < want) {
+                const std::size_t piece = std::min(want - n, kPiece);
+                const std::size_t got = source->read(at + n, ram + n, piece);
+                n += got;
+                if (got < piece) break;
+            }
+            return static_cast<std::int64_t>(n);
+        });
+    };
+    reg(0x6A638D83u, [&io, &tm, do_read, finish_sync, start_host_read](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // sceIoRead
+        const auto fd = static_cast<std::int32_t>(ctx.gpr[4]);
+        auto *f = io.get(fd);
         if (f == nullptr || f->directory) { ctx.set_gpr(2, SCE_ERROR_KERNEL_BAD_FILE_DESCRIPTOR); return; }
+        if (f->host_read) {
+            // A read handed to the host worker: this thread's retry, or another
+            // thread's read of the same descriptor, which waits its turn.
+            const auto ticket = f->host_read->ticket;
+            if (f->host_read->thread != tm.current_thread_id() || !io.worker().done(ticket)) {
+                io.worker().retry_pause(tm.other_thread_ready());
+                WaitInfo wait{WaitType::Io, fd, tm.now() + IoManager::kHostRetryUs};
+                wait.retry = true;
+                tm.block_current(rt, ctx, wait);
+                return;
+            }
+            const auto n = io.worker().take_result(ticket);
+            f->host_read.reset();
+            ctx.set_gpr(2, static_cast<std::uint32_t>(n));
+            return;
+        }
         if (f->async.pending) { ctx.set_gpr(2, SCE_ERROR_KERNEL_ASYNC_BUSY); return; }
+        std::uint64_t expected = 0;
+        if (const auto ticket = start_host_read(rt, *f, ctx.gpr[5], ctx.gpr[6], expected); ticket != 0u) {
+            f->host_read = IoManager::HostRead{ticket, tm.current_thread_id(), ctx.gpr[5], ctx.gpr[6]};
+            // The modelled device time first; then retries until the data is in.
+            WaitInfo wait{WaitType::Io, fd, tm.now() + io.read_latency_us(f->path, expected)};
+            wait.retry = true;
+            tm.block_current(rt, ctx, wait);
+            return;
+        }
         const auto n = do_read(rt, *f, ctx.gpr[5], ctx.gpr[6]);
-        finish_sync(rt, ctx, static_cast<std::uint32_t>(n), IoManager::transfer_us(n > 0 ? static_cast<std::uint64_t>(n) : 0u));
+        finish_sync(rt, ctx, static_cast<std::uint32_t>(n), io.read_latency_us(f->path, n > 0 ? static_cast<std::uint64_t>(n) : 0u));
     });
-    reg(0xA0B5A7C2u, [&io, do_read, start_async](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // sceIoReadAsync
+    reg(0xA0B5A7C2u, [&io, do_read, start_async, start_host_read](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // sceIoReadAsync
         auto *f = io.get(static_cast<std::int32_t>(ctx.gpr[4]));
         if (f == nullptr || f->directory) { ctx.set_gpr(2, SCE_ERROR_KERNEL_BAD_FILE_DESCRIPTOR); return; }
-        if (f->async.pending) { ctx.set_gpr(2, SCE_ERROR_KERNEL_ASYNC_BUSY); return; }
+        if (f->async.pending || f->host_read) { ctx.set_gpr(2, SCE_ERROR_KERNEL_ASYNC_BUSY); return; }
+        std::uint64_t expected = 0;
+        if (const auto ticket = start_host_read(rt, *f, ctx.gpr[5], ctx.gpr[6], expected); ticket != 0u) {
+            start_async(*f, static_cast<std::int64_t>(expected), io.read_latency_us(f->path, expected));
+            f->async.host_ticket = ticket;
+            rt.event("io_read_async", {{"fd", ctx.gpr[4]}, {"size", ctx.gpr[6]}, {"result", expected},
+                {"position", f->position}});
+            ctx.set_gpr(2, 0u);
+            return;
+        }
         // [INFERRED] data lands in guest memory at issue time; only the
         // completion is deferred.
         const auto n = do_read(rt, *f, ctx.gpr[5], ctx.gpr[6]);
-        start_async(*f, n, IoManager::transfer_us(n > 0 ? static_cast<std::uint64_t>(n) : 0u));
+        start_async(*f, n, io.read_latency_us(f->path, n > 0 ? static_cast<std::uint64_t>(n) : 0u));
         rt.event("io_read_async", {{"fd", ctx.gpr[4]}, {"size", ctx.gpr[6]}, {"result", static_cast<std::uint64_t>(n)},
             {"position", f->position}});
         ctx.set_gpr(2, 0u);
@@ -277,6 +375,19 @@ void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         auto *f = io.get(fd);
         if (f == nullptr) { ctx.set_gpr(2, SCE_ERROR_KERNEL_BAD_FILE_DESCRIPTOR); return; }
         if (!f->async.pending) { ctx.set_gpr(2, SCE_ERROR_KERNEL_NO_ASYNC_OP); return; }
+        if (f->async.host_ticket != 0u && tm.now() >= f->async.complete_at && !io.worker().done(f->async.host_ticket)) {
+            // Modelled time is over but the host worker still reads.
+            if (poll) { ctx.set_gpr(2, 1u); return; }
+            io.worker().retry_pause(tm.other_thread_ready());
+            WaitInfo wait{WaitType::Io, fd, tm.now() + IoManager::kHostRetryUs, 0u, callbacks};
+            wait.retry = true;
+            tm.block_current(rt, ctx, wait);
+            return;
+        }
+        if (f->async.host_ticket != 0u && tm.now() >= f->async.complete_at) {
+            f->async.result = io.worker().take_result(f->async.host_ticket);
+            f->async.host_ticket = 0u;
+        }
         if (tm.now() < f->async.complete_at) {
             if (poll) { ctx.set_gpr(2, 1u); return; }
             // Retry at the stub once the operation completes.

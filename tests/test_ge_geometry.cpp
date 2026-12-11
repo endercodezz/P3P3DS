@@ -61,6 +61,35 @@ void compare_case(psprecomp::GuestMemory &m, std::uint32_t format, std::uint32_t
     std::snprintf(what, sizeof what, "decode_texture fmt=%u clut=%u swz=%d %ux%u", format, clut_format, swizzled ? 1 : 0, width, 1u << hlog);
     check(same, what);
 }
+
+// convert_clut_to_pica must write exactly what decode_texture followed by the
+// per-texel PICA tiling (row flip, Morton tiles, texel conversion) writes.
+void pica_case(psprecomp::GuestMemory &m, std::uint32_t format, std::uint32_t clut_format, bool swizzled, std::uint32_t wlog,
+               std::uint32_t hlog, std::uint32_t extra_stride, PicaTexel f, std::uint32_t shift, std::uint32_t mask, std::uint32_t start) {
+    const std::uint32_t width = 1u << wlog;
+    const std::uint32_t stride = (width < 32u ? 32u : width) + extra_stride; // whole 16-byte swizzle blocks for CLUT4 too
+    const auto g = regs_for(format, clut_format, swizzled, wlog, hlog, stride, shift, mask, start);
+    for (std::uint32_t i = 0; i < 0x40000u; i += 4) m.store32(kTex + i, rng() ^ (rng() << 16));
+    const auto t = texture_info(g);
+    const std::uint32_t w = t.width, h = t.height, n = w * h;
+    std::vector<std::uint32_t> decoded;
+    decode_texture(m, g, t, decoded);
+    std::vector<std::uint32_t> ref32(n, 0xDEADBEEFu), got32(n, 0xDEADBEEFu);
+    std::vector<std::uint16_t> ref16(n, 0xBEEFu), got16(n, 0xBEEFu);
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint32_t c = decoded[static_cast<std::size_t>(y) * w + x];
+            const std::uint32_t at = pica_tiled_index(x, h - 1u - y, w);
+            if (f == PicaTexel::Rgba8) ref32[at] = pica_rgba8(c);
+            else ref16[at] = pica_16(c, f);
+        }
+    const bool ok = convert_clut_to_pica(m, g, t, f, f == PicaTexel::Rgba8 ? static_cast<void *>(got32.data()) : got16.data());
+    const bool same = f == PicaTexel::Rgba8 ? got32 == ref32 : got16 == ref16;
+    char what[128];
+    std::snprintf(what, sizeof what, "convert_clut_to_pica fmt=%u clut=%u swz=%d %ux%u stride=%u out=%u", format, clut_format,
+                  swizzled ? 1 : 0, w, h, stride, static_cast<unsigned>(f));
+    check(ok && same, what);
+}
 } // namespace
 
 // VertexCache: reuse only for identical guest bytes, volatile sources left
@@ -240,7 +269,8 @@ void async_renderer_checks(psprecomp::GuestMemory &m) {
         void sync() override { log.push_back(0x5555u); }
         const DrawStats &stats() const override { return s; }
     };
-    auto run = [&m](GeRenderer &target, Recorder *post_into, bool via_post) {
+    // track: mark every change as GeManager does, so the queue sends deltas.
+    auto run = [&m](GeRenderer &target, Recorder *post_into, bool via_post, bool track = false) {
         std::uint32_t state = 0x9E3779B9u;
         auto next = [&state] { state = state * 1664525u + 1013904223u; return state >> 8; };
         GeRegisters r;
@@ -260,19 +290,19 @@ void async_renderer_checks(psprecomp::GuestMemory &m) {
             if (what < 5u) { // a state change: registers, matrices, sometimes the CLUT (as GeManager does)
                 const auto index = next() % 256u;
                 r.reg[index] = next();
-                r.mark_reg(index);
+                if (track) r.mark_reg(index);
                 r.world[next() % 12u] = static_cast<float>(next());
-                r.matrix_dirty |= GeRegisters::kWorldDirty;
+                if (track) r.matrix_dirty |= GeRegisters::kWorldDirty;
                 const auto bone = next() % 96u;
                 r.bone[bone] = static_cast<float>(next());
-                r.matrix_dirty |= 1u << (bone / 12u);
+                if (track) r.matrix_dirty |= 1u << (bone / 12u);
                 if (next() % 4u == 0u) {
                     const auto m = next() % 3u;
-                    auto &target = m == 0u ? r.view : m == 1u ? r.tgen : r.world;
-                    target[next() % 12u] = static_cast<float>(next());
-                    r.matrix_dirty |= m == 0u ? GeRegisters::kViewDirty : m == 1u ? GeRegisters::kTgenDirty : GeRegisters::kWorldDirty;
+                    auto &target_m = m == 0u ? r.view : m == 1u ? r.tgen : r.world;
+                    target_m[next() % 12u] = static_cast<float>(next());
+                    if (track) r.matrix_dirty |= m == 0u ? GeRegisters::kViewDirty : m == 1u ? GeRegisters::kTgenDirty : GeRegisters::kWorldDirty;
                     r.proj[next() % 16u] = static_cast<float>(next());
-                    r.matrix_dirty |= GeRegisters::kProjDirty;
+                    if (track) r.matrix_dirty |= GeRegisters::kProjDirty;
                 }
                 if (what == 0u) {
                     for (auto &w : r.clut) w = next();
@@ -285,7 +315,7 @@ void async_renderer_checks(psprecomp::GuestMemory &m) {
                 // worker gets it with the next state change (as a full copy would).
                 const auto index = next() % 256u;
                 r.reg[index] = next();
-                r.mark_reg(index);
+                if (track) r.mark_reg(index);
             } else if (what < 13u) {
                 target.draw(m, seen(), static_cast<Prim>(next() % 7u), next() % 64u, 0x08800000u + next(), 0x08900000u + next());
             } else if (what == 13u) {
@@ -316,6 +346,40 @@ void async_renderer_checks(psprecomp::GuestMemory &m) {
         async.drain();
         check(queued->log == direct.log, "async renderer: replayed calls, registers and CLUT equal direct calls");
         check(async.async_stats().states < async.async_stats().draws, "async renderer: state sent only when it changed");
+        check(async.async_stats().delta_states == 0u, "async renderer: untracked writer gets full states");
+    }
+    std::uint64_t full_bytes = 0;
+    {
+        WorkerHooks h2;
+        std::thread w2;
+        h2.start = [&w2](void (*entry)(void *), void *arg) { w2 = std::thread(entry, arg); return true; };
+        h2.join = [&w2] { if (w2.joinable()) w2.join(); };
+        h2.pause = [] { std::this_thread::yield(); };
+        auto rec = std::make_unique<Recorder>();
+        Recorder *seen = rec.get();
+        AsyncRenderer async(std::move(rec), 0, std::move(h2));
+        run(async, seen, true, false);
+        async.drain();
+        full_bytes = async.async_stats().posted_bytes;
+    }
+    {
+        WorkerHooks h3;
+        std::thread w3;
+        h3.start = [&w3](void (*entry)(void *), void *arg) { w3 = std::thread(entry, arg); return true; };
+        h3.join = [&w3] { if (w3.joinable()) w3.join(); };
+        h3.pause = [] { std::this_thread::yield(); };
+        auto rec = std::make_unique<Recorder>();
+        Recorder *seen = rec.get();
+        AsyncRenderer async(std::move(rec), 0, std::move(h3));
+        run(async, seen, true, true);
+        async.drain();
+        const auto &s = async.async_stats();
+        check(seen->log == direct.log, "async renderer deltas: replayed registers, matrices and CLUT equal direct calls");
+        check(s.delta_states > 0u && s.delta_states < s.states, "async renderer deltas: first state full, then deltas");
+        check(s.posted_bytes * 2u < full_bytes, "async renderer deltas: under half the queue bytes of full states");
+        std::printf("async renderer: %llu states (%llu deltas), %llu KiB posted with deltas vs %llu KiB full\n",
+                    static_cast<unsigned long long>(s.states), static_cast<unsigned long long>(s.delta_states),
+                    static_cast<unsigned long long>(s.posted_bytes / 1024u), static_cast<unsigned long long>(full_bytes / 1024u));
     }
     AsyncRenderer fallback(std::make_unique<Recorder>(), 0, WorkerHooks{});
     check(!fallback.threaded(), "async renderer: no start hook -> direct calls");
@@ -333,6 +397,34 @@ int main() {
         }
     compare_case(m, 5, 2, false, 5, 5, 4, 0x0F, 3); // CLUT8 with shift/mask/start
     compare_case(m, 4, 3, true, 7, 4, 0, 0x0F, 1);  // CLUT4 32-bit palette, start block
+
+    // Direct CLUT -> PICA conversion: every palette format and output texel
+    // format, swizzled and linear, square/wide/tall, padded stride, CLUT index
+    // shift/mask/start, up to the 512x256 textures seen at the dorm loads.
+    const PicaTexel outs[] = {PicaTexel::Rgba8, PicaTexel::Rgb565, PicaTexel::Rgba5551, PicaTexel::Rgba4};
+    for (std::uint32_t format = 4; format <= 5; ++format)
+        for (std::uint32_t clut_format = 0; clut_format < 4; ++clut_format)
+            for (int swz = 0; swz < 2; ++swz)
+                for (const auto f : outs) {
+                    pica_case(m, format, clut_format, swz != 0, 3, 3, 0, f, 0, 0xFF, 0);
+                    pica_case(m, format, clut_format, swz != 0, 6, 4, 0, f, 0, 0xFF, 0);
+                    pica_case(m, format, clut_format, swz != 0, 4, 7, 32, f, 0, 0xFF, 0);
+                }
+    pica_case(m, 5, 3, true, 9, 8, 0, PicaTexel::Rgba8, 0, 0xFF, 0);  // 512x256 CLUT8, 32-bit palette (dorm)
+    pica_case(m, 4, 3, true, 9, 8, 0, PicaTexel::Rgba8, 0, 0xFF, 0);  // 512x256 CLUT4
+    pica_case(m, 4, 3, true, 8, 9, 0, PicaTexel::Rgba8, 0, 0xFF, 0);  // 256x512 CLUT4
+    pica_case(m, 5, 2, false, 5, 5, 0, PicaTexel::Rgba4, 4, 0x0F, 3); // CLUT8 with shift/mask/start
+    pica_case(m, 4, 3, true, 7, 4, 0, PicaTexel::Rgba8, 0, 0x0F, 1);  // CLUT4, start block
+    {
+        // Not a CLUT4/CLUT8 texture, or smaller than a tile: refused, nothing written.
+        std::vector<std::uint32_t> out(64 * 64, 0x5A5A5A5Au);
+        const auto direct16 = regs_for(1, 0, true, 6, 6, 64, 0, 0xFF, 0);
+        const auto tiny = regs_for(5, 3, true, 2, 3, 32, 0, 0xFF, 0);
+        const bool refused = !convert_clut_to_pica(m, direct16, texture_info(direct16), PicaTexel::Rgba8, out.data()) &&
+                             !convert_clut_to_pica(m, tiny, texture_info(tiny), PicaTexel::Rgba8, out.data());
+        check(refused && std::all_of(out.begin(), out.end(), [](std::uint32_t v) { return v == 0x5A5A5A5Au; }),
+              "convert_clut_to_pica refuses other formats and textures below 8 texels");
+    }
 
     // texture_hash reacts to texture bytes and to the palette.
     auto g = regs_for(5, 1, false, 5, 5, 32, 0, 0xFF, 0);
@@ -378,6 +470,79 @@ int main() {
                                 }
                             }
         check(same && layouts > 0, "decode_model_vertices equals decode_model_vertex");
+
+        // decode_packed_vertices writes the same values in the packed layout.
+        bool packed_same = true;
+        for (std::uint32_t wf = 0; wf < 4; ++wf)
+            for (std::uint32_t wc = 0; wc < 8; ++wc)
+                for (std::uint32_t uv = 0; uv < 4; ++uv)
+                    for (std::uint32_t col : {0u, 4u, 5u, 6u, 7u})
+                        for (std::uint32_t nf = 0; nf < 4; ++nf)
+                            for (std::uint32_t pf = 1; pf < 4; ++pf) {
+                                const std::uint32_t vtype = uv | (col << 2) | (nf << 5) | (pf << 7) | (wf << 9) | (wc << 14);
+                                const auto l = vertex_layout(vtype);
+                                const std::uint32_t stride = l.weights != 0u ? kPackedVertexBytes : kPackedWeightOffset;
+                                std::vector<std::uint8_t> out(17u * stride, 0xCDu);
+                                if (!decode_packed_vertices(m, r, l, kVerts, 3, 17, out.data(), stride)) { packed_same = false; continue; }
+                                for (std::uint32_t k = 0; k < 17u; ++k) {
+                                    ModelVertex slow;
+                                    decode_model_vertex(m, r, l, kVerts, 3 + k, slow);
+                                    const std::uint8_t *p = out.data() + k * stride;
+                                    packed_same &= std::memcmp(p, slow.pos, 12) == 0 && std::memcmp(p + 12, slow.normal, 12) == 0 &&
+                                                   std::memcmp(p + 24, slow.uv, 8) == 0 &&
+                                                   std::memcmp(p + kPackedColorOffset, slow.color.data(), 4) == 0;
+                                    if (stride == kPackedVertexBytes)
+                                        packed_same &= std::memcmp(p + kPackedWeightOffset, slow.weights, 32) == 0;
+                                }
+                            }
+        check(packed_same, "decode_packed_vertices equals decode_model_vertex");
+    }
+
+    // Compare the through-mode fast path against the original per-vertex decoder.
+    {
+        constexpr std::uint32_t vertices = 0x08920000u;
+        constexpr std::uint32_t indices = 0x08925000u;
+        constexpr std::uint32_t count = 7u;
+        for (std::uint32_t i = 0; i < count; ++i) m.store16(indices + 2u * i, static_cast<std::uint16_t>(count - i));
+        GeRegisters r;
+        r.reg[0x55] = 0x336699u;
+        r.reg[0x58] = 0x80u;
+        auto same_float = [](float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; };
+        auto matches_reference = [&](std::uint32_t address) {
+            const auto layout = vertex_layout(r.reg[0x12]);
+            std::vector<ScreenVertex> actual;
+            decode_screen_vertices(m, r, count, address, indices, actual);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                ModelVertex model;
+                const bool valid = decode_model_vertex(m, r, layout, address,
+                                                       vertex_index(m, layout, indices, i), model);
+                ScreenVertex expected;
+                expected.clipped = !valid;
+                if (valid) {
+                    expected.x = model.pos[0]; expected.y = model.pos[1]; expected.z = model.pos[2];
+                    expected.u = model.uv[0]; expected.v = model.uv[1]; expected.color = model.color;
+                }
+                const auto &v = actual[i];
+                if (v.clipped != expected.clipped || v.color != expected.color ||
+                    !same_float(v.x, expected.x) || !same_float(v.y, expected.y) ||
+                    !same_float(v.z, expected.z) || !same_float(v.w, expected.w) ||
+                    !same_float(v.u, expected.u) || !same_float(v.v, expected.v)) return false;
+            }
+            return true;
+        };
+        bool same = true;
+        for (std::uint32_t pos = 0; pos < 4; ++pos)
+            for (std::uint32_t uv = 0; uv < 4; ++uv)
+                for (std::uint32_t color : {0u, 4u, 5u, 6u, 7u})
+                    for (std::uint32_t index = 0; index < 3; ++index) {
+                        r.reg[0x12] = (1u << 23) | (index << 11) | (2u << 9) | (pos << 7) |
+                                      (1u << 5) | (color << 2) | uv;
+                        same &= matches_reference(vertices);
+                    }
+        check(same, "through vertices match model decode across layouts and index formats");
+        r.reg[0x12] = (1u << 23) | (2u << 7);
+        check(matches_reference(0u), "through vertices retain defaults for invalid addresses");
+        check(matches_reference(0x041FFFFCu), "through vertices match across an EDRAM mirror");
     }
 
     vertex_cache_checks(m);

@@ -105,15 +105,16 @@ elseif(P3P_AOT_MODE STREQUAL "AUTO")
         OUTPUT ${P3P_AUTO_SOURCES} "${P3P_AUTO_DIR}/generated_units.hpp"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/cwcheat_patches.py" "${P3P_CWCHEAT_INI}" "${P3P_CWCHEAT_SELECTION}" "${P3P_PATCH_LIST}"
         COMMAND psp_recomp "${P3P_ELF}" --auto "${P3P_AUTO_DIR}" "${P3P_AOT_LOAD_BASE}" "${P3P_AOT_UNIT_SPAN}" "${P3P_PATCH_LIST}" ${P3P_RECOMP_FLAGS}
+                --native-leaves "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/native_leaves.txt"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify_aot_layout.py" "${P3P_AUTO_DIR}" "${P3P_AOT_UNIT_COUNT}" "${P3P_AOT_UNIT_SPAN}"
         DEPENDS psp_recomp "${P3P_ELF}" "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/aot_layout.cmake"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify_aot_layout.py" "${CMAKE_CURRENT_SOURCE_DIR}/tools/cwcheat_patches.py"
-                "${P3P_CWCHEAT_INI}" "${P3P_CWCHEAT_SELECTION}"
+                "${P3P_CWCHEAT_INI}" "${P3P_CWCHEAT_SELECTION}" "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/native_leaves.txt"
         COMMENT "Generating whole-.text P3P AOT units (${P3P_AOT_UNIT_COUNT} x ${P3P_AOT_UNIT_SPAN} bytes)..."
         VERBATIM
     )
     add_library(p3p_aot STATIC ${P3P_AUTO_SOURCES})
-    target_include_directories(p3p_aot PRIVATE recomp/PSPRecomp/include "${P3P_AUTO_DIR}")
+    target_include_directories(p3p_aot PRIVATE recomp/PSPRecomp/include "${P3P_AUTO_DIR}" profiles/p3p/config)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         separate_arguments(_p3p_aot_opt NATIVE_COMMAND "${P3P_AOT_OPT}")
         target_compile_options(p3p_aot PRIVATE ${_p3p_aot_opt})
@@ -152,6 +153,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(p3p3ds_core PRIVATE -Wall -Wextra)
 endif()
 
+# The runner (--ge-thread, --sample) and some tests run std::thread workers.
+find_package(Threads REQUIRED)
+
 # PC Bootstrap Runner (linked with the game's generated code)
 if(P3P_HAVE_GAME)
 add_executable(p3p_pc_bootstrap
@@ -169,6 +173,7 @@ target_link_libraries(p3p_pc_bootstrap PRIVATE
     ${P3P_AOT_LINK}
     p3p3ds_core
     psprecomp_core
+    Threads::Threads
 )
 if(WIN32)
     target_link_libraries(p3p_pc_bootstrap PRIVATE winmm psapi) # --sample: 1 ms timer, module list
@@ -315,7 +320,7 @@ target_link_libraries(test_hle_audio PRIVATE p3p3ds_core)
 add_test(NAME p3p_hle_audio COMMAND test_hle_audio)
 target_link_libraries(test_hle_umd PRIVATE p3p3ds_core)
 add_test(NAME p3p_hle_umd COMMAND test_hle_umd)
-target_link_libraries(test_hle_graphics PRIVATE p3p3ds_core)
+target_link_libraries(test_hle_graphics PRIVATE p3p3ds_core Threads::Threads)
 add_test(NAME p3p_hle_graphics COMMAND test_hle_graphics)
 
 set_tests_properties(p3p_hle_graphics PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" SKIP_RETURN_CODE 77)
@@ -340,7 +345,7 @@ target_link_libraries(test_threadman_sync PRIVATE p3p3ds_core)
 add_test(NAME p3p_threadman_sync COMMAND test_threadman_sync)
 
 add_executable(test_iofilemgr tests/test_iofilemgr.cpp)
-target_link_libraries(test_iofilemgr PRIVATE p3p3ds_core)
+target_link_libraries(test_iofilemgr PRIVATE p3p3ds_core Threads::Threads)
 add_test(NAME p3p_iofilemgr COMMAND test_iofilemgr)
 set_tests_properties(p3p_iofilemgr PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -475,14 +480,22 @@ if(Python3_FOUND)
     endif()
     set_property(TEST p3p_prepare_game_tests PROPERTY ENVIRONMENT "${_prepare_env}")
 endif()
+add_executable(test_vfpu_ct tests/test_vfpu_ct.cpp)
+target_link_libraries(test_vfpu_ct PRIVATE psprecomp_core)
+add_test(NAME p3p_vfpu_ct COMMAND test_vfpu_ct)
+add_executable(test_native_libc tests/test_native_libc.cpp)
+target_link_libraries(test_native_libc PRIVATE p3p3ds_core)
+target_include_directories(test_native_libc PRIVATE profiles/p3p/config)
+add_test(NAME p3p_native_libc COMMAND test_native_libc "${P3P_ELF}")
+set_tests_properties(p3p_native_libc PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_savedata tests/test_savedata.cpp)
-target_link_libraries(test_savedata PRIVATE p3p3ds_core)
+target_link_libraries(test_savedata PRIVATE p3p3ds_core Threads::Threads)
 add_test(NAME p3p_savedata COMMAND test_savedata)
 add_executable(test_sfo tests/test_sfo.cpp)
 target_link_libraries(test_sfo PRIVATE p3p3ds_core)
 add_test(NAME p3p_sfo COMMAND test_sfo)
 add_executable(test_ge_geometry tests/test_ge_geometry.cpp)
-target_link_libraries(test_ge_geometry PRIVATE p3p3ds_core)
+target_link_libraries(test_ge_geometry PRIVATE p3p3ds_core Threads::Threads)
 add_test(NAME p3p_ge_geometry COMMAND test_ge_geometry)
 add_executable(test_mpeg tests/test_mpeg.cpp)
 target_link_libraries(test_mpeg PRIVATE p3p3ds_core)

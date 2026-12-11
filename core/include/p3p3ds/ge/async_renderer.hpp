@@ -21,7 +21,17 @@
 #include <memory>
 #include <vector>
 
+// What the GE worker is doing, for the New 3DS sampler (sample_ra.txt):
+// 0 outside, 1 list processing, 2.. renderer steps (gpu_renderer.cpp).
+extern "C" volatile std::uint32_t p3p_gpu_phase;
+
 namespace p3p3ds::ge {
+
+struct WorkerPhase {
+    std::uint32_t outer{p3p_gpu_phase};
+    explicit WorkerPhase(std::uint32_t phase) { p3p_gpu_phase = phase; }
+    ~WorkerPhase() { p3p_gpu_phase = outer; }
+};
 
 struct WorkerHooks {
     // Runs entry(arg) on another thread; false when no thread could be created.
@@ -29,10 +39,18 @@ struct WorkerHooks {
     std::function<void()> join;          // waits for that thread after it returned
     void (*pause)() = nullptr;           // a short wait while polling (sleep / yield)
     std::uint64_t (*clock)() = nullptr;  // optional: busy / wait accounting units
+    // Optional: an idle worker blocks in sleep() (woken by wake(), or after a
+    // short timeout) instead of polling with pause(): polling every 20 us
+    // took most of the worker's core in Azahar (each sleep is a system call),
+    // time the host worker on the same core needs. Both or neither.
+    void (*sleep)() = nullptr;
+    void (*wake)() = nullptr;
 };
 
 struct AsyncStats {
     std::uint64_t records{}, states{}, cluts{}, draws{}, calls{};
+    std::uint64_t delta_states{}; // states sent as changed registers / matrices only
+    std::uint64_t posted_bytes{}; // queue bytes reserved by the game's thread
     std::uint64_t drains{};            // drain() calls that had to wait
     std::uint64_t drain_wait{};        // clock units the game's thread waited in drain()
     std::uint64_t full_wait{};         // clock units it waited for room in the queue
@@ -94,6 +112,7 @@ private:
     bool threaded_{};
     std::vector<std::uint8_t> ring_;
     std::atomic<std::uint32_t> head_{0}; // written by the game's thread
+    std::atomic<bool> sleeping_{false};  // worker blocked in hooks_.sleep
     std::atomic<std::uint32_t> tail_{0}; // written by the worker
     std::uint32_t pending_{};            // reserved, not yet published (game's thread)
     // What the worker's register copy holds (game's thread).

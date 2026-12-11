@@ -35,7 +35,7 @@ int main(int argc,char **argv) {
         std::string savedata_policy="latest";
         std::uint64_t frame_every=30, render_from=0, sample_from=0, draw_log_from=0, stop_vblank=0;
         std::uint64_t budget=100000;
-        bool verify=false, chase=false, stop_any_vram=false, interpreter_enabled=true, gamepad=false, profile=false, ge_thread=false, ge_async=false;
+        bool verify=false, chase=false, stop_any_vram=false, interpreter_enabled=true, gamepad=false, profile=false, ge_thread=false, ge_async=false, fast_io=false;
         std::optional<std::uint32_t> expected;
         for(int i=1;i<argc;++i) {
             const std::string a=argv[i];
@@ -56,6 +56,7 @@ int main(int argc,char **argv) {
             else if(a=="--wav") wav_path=value();
             else if(a=="--input") input_path=value();
             else if(a=="--gamepad") gamepad=true;
+            else if(a=="--fast-io") fast_io=true;
             else if(a=="--profile") profile=true;
             else if(a=="--sample") sample_path=value();
             else if(a=="--sample-from") sample_from=std::stoull(value());
@@ -81,6 +82,7 @@ int main(int argc,char **argv) {
                          <<"--wav <file> (mix all sceAudio output on the virtual clock into a 44.1 kHz stereo WAV)\n"
                          <<"--input <file> (vblank-keyed button script, see core/include/p3p3ds/input.hpp)\n"
                          <<"--gamepad (poll XInput pad 0 live; not paced to wall time)\n"
+                         <<"--fast-io (UMD read timing of the New 3DS build: ~16 MB/s instead of ~2 MB/s)\n"
                          <<"--profile (wall time of HLE, interpreter and GE rendering; rest is AOT + dispatch)\n"
                          <<"--sample <file> (statistical profile: instruction pointer every ~1 ms; tools/profile_symbols.py)\n"
                          <<"--sample-from <vblank> (start sampling at that vblank)\n"
@@ -120,6 +122,7 @@ int main(int argc,char **argv) {
         if(!umd_path.empty()) {
             auto umd=std::make_shared<p3p3ds::vfs::IsoFileSystem>(umd_path);
             kernel.io().mount("disc0:",umd);
+            kernel.io().set_fast_io(fast_io);
             std::cout<<"UMD image: "<<umd_path.filename().string()<<" files="<<umd->file_count()<<"\n";
         } else std::cout<<"UMD image: none (disc0: unmounted)\n";
         kernel.io().trace_reads=!io_trace_path.empty();

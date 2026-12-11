@@ -3,11 +3,31 @@
 #include "p3p3ds/profile.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
+#include <new>
 #include <stdexcept>
 
 namespace p3p3ds::vfs {
+struct IsoCache {
+    static constexpr std::size_t kCacheBytes = 64u * 1024u;
+    static constexpr std::size_t kRecentReadMax = 256u * 1024u;
+    struct RecentRead {
+        std::unique_ptr<std::uint8_t[]> bytes;
+        std::uint64_t pos{};
+        std::size_t len{};
+    };
+    std::vector<std::uint8_t> buf;
+    std::uint64_t pos{0};
+    std::size_t len{0};
+    std::uint64_t stream_pos{~0ull};
+    // Demand-read blocks, newest first. Keep large reloads across the smaller
+    // read-ahead and streaming requests without growing past 1.25 MiB.
+    std::array<RecentRead, 5> recent_reads;
+    IsoCache() : buf(kCacheBytes) {}
+};
+
 namespace {
 constexpr std::uint32_t kSector = 2048u;
 
@@ -24,24 +44,91 @@ std::uint32_t le32(const std::uint8_t *p) {
 
 class IsoSource final : public Source {
 public:
-    IsoSource(std::shared_ptr<std::ifstream> stream, std::shared_ptr<std::mutex> lock, std::uint64_t offset, std::uint64_t size)
-        : stream_(std::move(stream)), lock_(std::move(lock)), offset_(offset), size_(size) {}
+    IsoSource(std::shared_ptr<std::ifstream> stream, std::shared_ptr<std::mutex> lock,
+              std::shared_ptr<IsoCache> cache, std::uint64_t offset, std::uint64_t size)
+        : stream_(std::move(stream)), lock_(std::move(lock)), cache_(std::move(cache)), offset_(offset), size_(size) {}
     [[nodiscard]] std::uint64_t size() const override { return size_; }
     std::size_t read(std::uint64_t offset, void *destination, std::size_t length) const override {
-        if (offset >= size_) return 0u;
+        if (offset >= size_ || length == 0u) return 0u;
         length = static_cast<std::size_t>(std::min<std::uint64_t>(length, size_ - offset));
         const ProfileScope timer(host_profile().io_ns, host_profile().io_calls);
-        if (host_profile().enabled) host_profile().io_bytes += length;
+        if (host_profile().enabled && !on_host_worker_thread()) host_profile().io_bytes += length;
         std::lock_guard guard(*lock_);
-        stream_->clear();
-        stream_->seekg(static_cast<std::streamoff>(offset_ + offset));
-        stream_->read(static_cast<char *>(destination), static_cast<std::streamsize>(length));
-        return static_cast<std::size_t>(stream_->gcount());
+
+        std::uint64_t abs_pos = offset_ + offset;
+        auto *dst = static_cast<std::uint8_t *>(destination);
+        std::size_t remaining = length;
+        std::size_t total = 0u;
+
+        if (cache_ != nullptr && cache_->len != 0u &&
+            abs_pos >= cache_->pos && abs_pos < cache_->pos + cache_->len) {
+            const std::size_t off = static_cast<std::size_t>(abs_pos - cache_->pos);
+            const std::size_t avail = cache_->len - off;
+            const std::size_t copy = std::min(remaining, avail);
+            std::memcpy(dst, cache_->buf.data() + off, copy);
+            dst += copy;
+            abs_pos += copy;
+            remaining -= copy;
+            total += copy;
+            if (remaining == 0u) return total;
+        }
+
+        auto read_stream = [&](std::uint64_t at, std::uint8_t *out, std::size_t want) -> std::size_t {
+            if (cache_ == nullptr || cache_->stream_pos != at) {
+                stream_->clear();
+                stream_->seekg(static_cast<std::streamoff>(at));
+            } else if (stream_->eof() || stream_->fail()) {
+                stream_->clear();
+            }
+            stream_->read(reinterpret_cast<char *>(out), static_cast<std::streamsize>(want));
+            const auto got = static_cast<std::size_t>(stream_->gcount());
+            if (cache_ != nullptr) {
+                cache_->stream_pos = (stream_->good() || stream_->eof()) ? (at + got) : ~0ull;
+            }
+            return got;
+        };
+
+        if (cache_ != nullptr && remaining <= IsoCache::kCacheBytes / 2u) {
+            const std::size_t got = read_stream(abs_pos, cache_->buf.data(), IsoCache::kCacheBytes);
+            cache_->pos = abs_pos;
+            cache_->len = got;
+            const std::size_t copy = std::min(remaining, got);
+            if (copy != 0u) std::memcpy(dst, cache_->buf.data(), copy);
+            total += copy;
+            return total;
+        }
+
+        if (cache_ == nullptr || remaining <= IsoCache::kCacheBytes || remaining > IsoCache::kRecentReadMax)
+            return total + read_stream(abs_pos, dst, remaining);
+
+        auto &recent = cache_->recent_reads;
+        const auto hit = std::find_if(recent.begin(), recent.end(), [&](const IsoCache::RecentRead &entry) {
+            return entry.pos == abs_pos && entry.len == remaining;
+        });
+        if (hit != recent.end()) {
+            std::memcpy(dst, hit->bytes.get(), remaining);
+            std::rotate(recent.begin(), hit, hit + 1);
+            return total + remaining;
+        }
+
+        const auto got = read_stream(abs_pos, dst, remaining);
+        if (got == remaining) {
+            auto &entry = recent.back();
+            if (!entry.bytes) entry.bytes.reset(new (std::nothrow) std::uint8_t[IsoCache::kRecentReadMax]);
+            if (entry.bytes) {
+                std::memcpy(entry.bytes.get(), dst, got);
+                entry.pos = abs_pos;
+                entry.len = got;
+                std::rotate(recent.begin(), recent.end() - 1, recent.end());
+            }
+        }
+        return total + got;
     }
 
 private:
     std::shared_ptr<std::ifstream> stream_;
     std::shared_ptr<std::mutex> lock_;
+    std::shared_ptr<IsoCache> cache_;
     std::uint64_t offset_, size_;
 };
 
@@ -54,7 +141,7 @@ public:
         if (offset >= size_) return 0u;
         length = static_cast<std::size_t>(std::min<std::uint64_t>(length, size_ - offset));
         const ProfileScope timer(host_profile().io_ns, host_profile().io_calls);
-        if (host_profile().enabled) host_profile().io_bytes += length;
+        if (host_profile().enabled && !on_host_worker_thread()) host_profile().io_bytes += length;
         std::lock_guard guard(lock_);
         stream_.clear();
         stream_.seekg(static_cast<std::streamoff>(offset));
@@ -107,7 +194,8 @@ std::size_t MemorySource::read(std::uint64_t offset, void *destination, std::siz
 // ---------------------------------------------------------------------------
 
 IsoFileSystem::IsoFileSystem(std::filesystem::path image)
-    : stream_(std::make_shared<std::ifstream>(image, std::ios::binary)), lock_(std::make_shared<std::mutex>()) {
+    : stream_(std::make_shared<std::ifstream>(image, std::ios::binary)), lock_(std::make_shared<std::mutex>()),
+      cache_(std::make_shared<IsoCache>()) {
     if (!*stream_) throw std::runtime_error("cannot open UMD image: " + image.string());
     std::uint8_t pvd[kSector];
     stream_->seekg(16 * kSector);
@@ -148,7 +236,7 @@ void IsoFileSystem::load_directory(const std::string &key, std::uint32_t lba, st
 std::shared_ptr<const Source> IsoFileSystem::open(std::string_view path) const {
     const auto it = nodes_.find(upper(path));
     if (it == nodes_.end() || it->second.directory) return nullptr;
-    return std::make_shared<IsoSource>(stream_, lock_, static_cast<std::uint64_t>(it->second.lba) * kSector, it->second.size);
+    return std::make_shared<IsoSource>(stream_, lock_, cache_, static_cast<std::uint64_t>(it->second.lba) * kSector, it->second.size);
 }
 
 std::optional<Entry> IsoFileSystem::stat(std::string_view path) const {

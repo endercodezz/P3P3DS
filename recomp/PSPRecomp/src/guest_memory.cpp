@@ -331,6 +331,12 @@ std::uint32_t GuestMemory::load_word_right(std::uint32_t address, std::uint32_t 
 }
 // P3P3DS: accounting is confined to VRAM slow paths; RAM AOT fast paths unchanged.
 void GuestMemory::account_vram_write(std::uint32_t address, std::span<const std::uint8_t> bytes) {
+#if defined(PSPRECOMP_NO_FRONTIER_DIAGNOSTICS)
+    // P3P3DS: desktop reports consume these counters. VRAM write observers
+    // are notified separately after the write in both builds.
+    (void)address;
+    (void)bytes;
+#else
     if (bytes.empty() || !is_vram_window(canonical(address))) return;
     auto &w = vram_writes_;
     if (w.operations++ == 0) {
@@ -348,6 +354,7 @@ void GuestMemory::account_vram_write(std::uint32_t address, std::span<const std:
         w.minimum = std::min(w.minimum, a); w.maximum = std::max(w.maximum, a);
         w.changed += vram_[offset] != bytes[i];
     }
+#endif
 }
 void GuestMemory::store8(std::uint32_t address, std::uint8_t value) {
     const auto r = resolve(address, 1u);

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <vector>
 
 namespace psprecomp { class Runtime; class GuestMemory; }
 namespace p3p3ds { class KernelState; }
@@ -65,10 +66,27 @@ struct SasCore {
 class SasState {
 public:
     std::map<std::uint32_t, SasCore> cores; // keyed by guest SasCore address
+    SasCore *find_core(std::uint32_t address) noexcept {
+        if (last_core_ != nullptr && last_core_addr_ == address) return last_core_;
+        const auto it = cores.find(address);
+        if (it == cores.end()) return nullptr;
+        last_core_addr_ = address;
+        last_core_ = &it->second;
+        return last_core_;
+    }
+    void set_cached_core(std::uint32_t address, SasCore *core) noexcept {
+        last_core_addr_ = address;
+        last_core_ = core;
+    }
     // Mixes one grain into `out` (interleaved stereo S16); with_mix adds to the
     // existing samples scaled by left/right volumes (0..0x1000).
     void mix(SasCore &core, psprecomp::GuestMemory &memory, std::uint32_t out, bool with_mix,
              std::int32_t mix_left, std::int32_t mix_right);
+
+private:
+    std::vector<std::int32_t> mix_buf_;
+    std::uint32_t last_core_addr_{0};
+    SasCore *last_core_{nullptr};
 };
 
 void register_sascore_module(psprecomp::Runtime &runtime, KernelState &kernel);

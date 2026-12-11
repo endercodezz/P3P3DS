@@ -52,6 +52,14 @@ bool decode_model_vertex(psprecomp::GuestMemory &memory, const GeRegisters &regs
 // mode or a range outside guest memory: the caller then decodes per vertex.
 bool decode_model_vertices(psprecomp::GuestMemory &memory, const GeRegisters &regs, const VertexLayout &layout,
                            std::uint32_t vertex_address, std::uint32_t first, std::uint32_t count, ModelVertex *out);
+// The same vertices written straight into a renderer's packed layout: float
+// position[3], normal[3], UV[2], RGBA8 colour, float weights[8]. `stride` is
+// kPackedWeightOffset (no weights) or kPackedVertexBytes. Each attribute is
+// converted in its own loop with its format chosen once. False as above.
+inline constexpr std::uint32_t kPackedColorOffset = 32, kPackedWeightOffset = 36, kPackedVertexBytes = 68;
+bool decode_packed_vertices(psprecomp::GuestMemory &memory, const GeRegisters &regs, const VertexLayout &layout,
+                            std::uint32_t vertex_address, std::uint32_t first, std::uint32_t count, std::uint8_t *out,
+                            std::uint32_t stride);
 // i-th index of an indexed draw (i itself when VTYPE has no index buffer).
 [[nodiscard]] std::uint32_t vertex_index(psprecomp::GuestMemory &memory, const VertexLayout &layout,
                                          std::uint32_t index_address, std::uint32_t i);
@@ -96,5 +104,38 @@ void decode_texture(psprecomp::GuestMemory &memory, const GeRegisters &regs, con
 // 64-bit content hash of the texture bytes plus, for CLUT formats, the
 // palette entries it can reach. Used to detect texture changes.
 [[nodiscard]] std::uint64_t texture_hash(psprecomp::GuestMemory &memory, const GeRegisters &regs, const TextureInfo &t);
+
+// PICA200 texture storage (the New 3DS backend maps these to GPU_TEXCOLOR):
+// 8x8 tiles row-major, Morton order inside a tile, PSP row y stored as surface
+// row height - 1 - y. Kept here so the backend and host tests share one copy.
+enum class PicaTexel : std::uint8_t { Rgba8, Rgb565, Rgba5551, Rgba4 };
+
+// RGBA (r in the low byte) -> PICA RGBA8 texel.
+[[nodiscard]] inline std::uint32_t pica_rgba8(std::uint32_t c) noexcept {
+    return ((c & 0xFFu) << 24) | (((c >> 8) & 0xFFu) << 16) | (((c >> 16) & 0xFFu) << 8) | (c >> 24);
+}
+// RGBA (r in the low byte) -> 16-bit PICA texel (truncating, as the GPU path always did).
+[[nodiscard]] inline std::uint16_t pica_16(std::uint32_t c, PicaTexel f) noexcept {
+    const std::uint32_t r = c & 0xFFu, g = (c >> 8) & 0xFFu, b = (c >> 16) & 0xFFu, a = c >> 24;
+    switch (f) {
+    case PicaTexel::Rgb565: return static_cast<std::uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    case PicaTexel::Rgba5551: return static_cast<std::uint16_t>(((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7));
+    default: return static_cast<std::uint16_t>(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4));
+    }
+}
+// Offset of texel (x, row) in a PICA tiled surface `w` texels wide.
+[[nodiscard]] inline std::uint32_t pica_tiled_index(std::uint32_t x, std::uint32_t row, std::uint32_t w) noexcept {
+    const std::uint32_t m = (x & 1u) | ((row & 1u) << 1) | ((x & 2u) << 1) | ((row & 2u) << 2) | ((x & 4u) << 2) | ((row & 4u) << 3);
+    return ((row >> 3) * (w >> 3) + (x >> 3)) * 64u + m;
+}
+
+// CLUT4/CLUT8 texture (swizzled or linear) of t.width x t.height texels, both
+// multiples of 8, straight into a PICA surface of the same size: the palette is
+// converted to `f` once, then each 8-texel source run is written into its tile.
+// The result equals decode_texture followed by pica_tiled_index /
+// pica_rgba8 / pica_16 per texel (tests/test_ge_geometry.cpp). Returns false,
+// writing nothing, for any other texture (the caller uses the general path).
+[[nodiscard]] bool convert_clut_to_pica(psprecomp::GuestMemory &memory, const GeRegisters &regs, const TextureInfo &t,
+                                        PicaTexel f, void *dst);
 
 } // namespace p3p3ds::ge

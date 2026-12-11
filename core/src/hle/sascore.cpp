@@ -9,6 +9,7 @@
 #include "psprecomp/runtime.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 namespace p3p3ds::hle {
@@ -98,21 +99,32 @@ std::int16_t next_sample(SasVoice &v, psprecomp::GuestMemory &memory) {
         if (v.block_index >= 28u) {
             if (v.ended || v.read_offset + 16u > v.size) { v.ended = true; return 0; }
             const std::uint32_t at = v.address + v.read_offset;
-            const auto header = memory.aot_load8(at);
-            const auto flags = memory.aot_load8(at + 1u);
+            const std::uint8_t *raw = memory.raw_pointer(at, 16u);
+            const std::uint8_t header = raw != nullptr ? raw[0] : memory.aot_load8(at);
+            const std::uint8_t flags = raw != nullptr ? raw[1] : memory.aot_load8(at + 1u);
             const std::int32_t shift = header & 0xF;
             const auto filter = std::min<std::uint32_t>(header >> 4, 4u);
+            const std::int32_t f0 = kVagFilter[filter][0];
+            const std::int32_t f1 = kVagFilter[filter][1];
             if ((flags & 4u) != 0u) v.loop_start = v.read_offset;
-            for (std::uint32_t i = 0; i < 28u; ++i) {
-                const auto byte = memory.aot_load8(at + 2u + i / 2u);
-                std::int32_t nibble = (i & 1u) ? (byte >> 4) : (byte & 0xF);
-                nibble = static_cast<std::int16_t>(nibble << 12) >> shift;
-                std::int32_t s = nibble + ((v.s1 * kVagFilter[filter][0] + v.s2 * kVagFilter[filter][1]) >> 6);
-                s = std::clamp<std::int32_t>(s, -32768, 32767);
-                v.s2 = v.s1;
-                v.s1 = s;
-                v.block[i] = static_cast<std::int16_t>(s);
+            std::int32_t s1 = v.s1;
+            std::int32_t s2 = v.s2;
+            for (std::uint32_t j = 0; j < 14u; ++j) {
+                const std::uint8_t byte = raw != nullptr ? raw[2u + j] : memory.aot_load8(at + 2u + j);
+                const std::int32_t lo = (static_cast<std::int16_t>((byte & 0xFu) << 12) >> shift) + ((s1 * f0 + s2 * f1) >> 6);
+                const std::int32_t c0 = std::clamp<std::int32_t>(lo, -32768, 32767);
+                s2 = s1;
+                s1 = c0;
+                v.block[j * 2u] = static_cast<std::int16_t>(c0);
+
+                const std::int32_t hi = (static_cast<std::int16_t>((byte >> 4) << 12) >> shift) + ((s1 * f0 + s2 * f1) >> 6);
+                const std::int32_t c1 = std::clamp<std::int32_t>(hi, -32768, 32767);
+                s2 = s1;
+                s1 = c1;
+                v.block[j * 2u + 1u] = static_cast<std::int16_t>(c1);
             }
+            v.s1 = s1;
+            v.s2 = s2;
             v.block_index = 0;
             v.read_offset += 16u;
             if ((flags & 1u) != 0u) { // loop end / sample end
@@ -134,7 +146,26 @@ std::int16_t next_sample(SasVoice &v, psprecomp::GuestMemory &memory) {
 
 void SasState::mix(SasCore &core, psprecomp::GuestMemory &memory, std::uint32_t out, bool with_mix,
                    std::int32_t mix_left, std::int32_t mix_right) {
-    std::vector<std::int32_t> acc(core.grain * 2u, 0);
+    bool any_active = false;
+    for (std::uint32_t vi = 0; vi < core.max_voices; ++vi) {
+        const auto &v = core.voices[vi];
+        if (v.on && !v.paused) { any_active = true; break; }
+    }
+    const std::size_t out_samples = static_cast<std::size_t>(core.grain) * 2u;
+    std::uint8_t *out_raw = (psprecomp::GuestMemory::canonical(out) >= psprecomp::GuestMemory::kPhysicalBase)
+        ? memory.raw_pointer(out, out_samples * 2u)
+        : nullptr;
+    if (!any_active && !with_mix) {
+        if (out_raw != nullptr) {
+            std::memset(out_raw, 0, out_samples * 2u);
+        } else {
+            for (std::uint32_t i = 0; i < out_samples; ++i) memory.aot_store16(out + 2u * i, 0u);
+        }
+        return;
+    }
+
+    mix_buf_.assign(out_samples, 0);
+    std::int32_t *acc = mix_buf_.data();
     for (std::uint32_t vi = 0; vi < core.max_voices; ++vi) {
         auto &v = core.voices[vi];
         if (!v.on || v.paused) continue;
@@ -143,9 +174,10 @@ void SasState::mix(SasCore &core, psprecomp::GuestMemory &memory, std::uint32_t 
             v.pitch_accumulator += static_cast<std::uint32_t>(v.pitch);
             while (v.pitch_accumulator >= 0x1000u) { v.pitch_accumulator -= 0x1000u; v.current = next_sample(v, memory); }
             // [INFERRED] envelope height 0x40000000 = unity, volume 0x1000 = unity.
-            const std::int64_t s = (static_cast<std::int64_t>(v.current) * (v.envelope.height >> 15)) >> 15;
-            acc[2 * i] += static_cast<std::int32_t>((s * v.left) >> 12);
-            acc[2 * i + 1] += static_cast<std::int32_t>((s * v.right) >> 12);
+            const std::int32_t env = static_cast<std::int32_t>(v.envelope.height >> 15);
+            const std::int32_t s = (static_cast<std::int32_t>(v.current) * env) >> 15;
+            acc[2 * i] += (s * v.left) >> 12;
+            acc[2 * i + 1] += (s * v.right) >> 12;
         }
         // A voice ends when its data runs out or its release reaches zero.
         if (v.ended || v.envelope.state == SasEnvelope::State::Off) {
@@ -155,13 +187,30 @@ void SasState::mix(SasCore &core, psprecomp::GuestMemory &memory, std::uint32_t 
             v.envelope.height = 0;
         }
     }
-    for (std::uint32_t i = 0; i < core.grain * 2u; ++i) {
-        std::int32_t value = acc[i];
+    if (out_raw != nullptr) {
         if (with_mix) {
-            const auto existing = static_cast<std::int16_t>(memory.aot_load16(out + 2u * i));
-            value += (existing * ((i & 1u) ? mix_right : mix_left)) >> 12;
+            for (std::uint32_t i = 0; i < out_samples; ++i) {
+                std::int16_t existing{};
+                std::memcpy(&existing, out_raw + 2u * i, 2u);
+                const std::int32_t value = acc[i] + ((existing * ((i & 1u) ? mix_right : mix_left)) >> 12);
+                const auto clamped = static_cast<std::int16_t>(std::clamp<std::int32_t>(value, -32768, 32767));
+                std::memcpy(out_raw + 2u * i, &clamped, 2u);
+            }
+        } else {
+            for (std::uint32_t i = 0; i < out_samples; ++i) {
+                const auto clamped = static_cast<std::int16_t>(std::clamp<std::int32_t>(acc[i], -32768, 32767));
+                std::memcpy(out_raw + 2u * i, &clamped, 2u);
+            }
         }
-        memory.aot_store16(out + 2u * i, static_cast<std::uint16_t>(std::clamp<std::int32_t>(value, -32768, 32767)));
+    } else {
+        for (std::uint32_t i = 0; i < out_samples; ++i) {
+            std::int32_t value = acc[i];
+            if (with_mix) {
+                const auto existing = static_cast<std::int16_t>(memory.aot_load16(out + 2u * i));
+                value += (existing * ((i & 1u) ? mix_right : mix_left)) >> 12;
+            }
+            memory.aot_store16(out + 2u * i, static_cast<std::uint16_t>(std::clamp<std::int32_t>(value, -32768, 32767)));
+        }
     }
 }
 
@@ -173,10 +222,10 @@ void register_sascore_module(psprecomp::Runtime &runtime, KernelState &kernel) {
     auto s = [](std::uint32_t v) { return static_cast<std::int32_t>(v); };
     // Resolves (core, voice) with the hardware's error codes.
     auto voice_of = [&sas](std::uint32_t address, std::uint32_t voice, std::uint32_t &error) -> SasVoice * {
-        auto it = sas.cores.find(address);
-        if (it == sas.cores.end()) { error = kBadAddress; return nullptr; }
+        SasCore *core = sas.find_core(address);
+        if (core == nullptr) { error = kBadAddress; return nullptr; }
         if (voice >= 32u) { error = kInvalidVoice; return nullptr; }
-        return &it->second.voices[voice];
+        return &core->voices[voice];
     };
 
     reg(0x42778A9Fu, [&sas, s](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // __sceSasInit
@@ -197,22 +246,23 @@ void register_sascore_module(psprecomp::Runtime &runtime, KernelState &kernel) {
             core.max_voices = static_cast<std::uint32_t>(voices);
             core.output_mode = static_cast<std::uint32_t>(mode);
             core.sample_rate = static_cast<std::uint32_t>(rate);
+            sas.set_cached_core(address, &core);
         }
         rt.event("sas_init", {{"core", address}, {"grain", ctx.gpr[5]}, {"voices", ctx.gpr[6]}, {"mode", ctx.gpr[7]}, {"result", r}});
         ctx.set_gpr(2, r);
     });
     reg(0xA3589D81u, [&sas](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // __sceSasCore
-        auto it = sas.cores.find(ctx.gpr[4]);
-        if (it == sas.cores.end()) { ctx.set_gpr(2, kBadAddress); return; }
-        if (!rt.memory().contains(ctx.gpr[5], it->second.grain * 4u)) { ctx.set_gpr(2, kBadAddress); return; }
-        sas.mix(it->second, rt.memory(), ctx.gpr[5], false, 0, 0);
+        SasCore *core = sas.find_core(ctx.gpr[4]);
+        if (core == nullptr) { ctx.set_gpr(2, kBadAddress); return; }
+        if (!rt.memory().contains(ctx.gpr[5], core->grain * 4u)) { ctx.set_gpr(2, kBadAddress); return; }
+        sas.mix(*core, rt.memory(), ctx.gpr[5], false, 0, 0);
         ctx.set_gpr(2, 0u);
     });
     reg(0x50A14DFCu, [&sas, s](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // __sceSasCoreWithMix
-        auto it = sas.cores.find(ctx.gpr[4]);
-        if (it == sas.cores.end()) { ctx.set_gpr(2, kBadAddress); return; }
-        if (!rt.memory().contains(ctx.gpr[5], it->second.grain * 4u)) { ctx.set_gpr(2, kBadAddress); return; }
-        sas.mix(it->second, rt.memory(), ctx.gpr[5], true, s(ctx.gpr[6]), s(ctx.gpr[7]));
+        SasCore *core = sas.find_core(ctx.gpr[4]);
+        if (core == nullptr) { ctx.set_gpr(2, kBadAddress); return; }
+        if (!rt.memory().contains(ctx.gpr[5], core->grain * 4u)) { ctx.set_gpr(2, kBadAddress); return; }
+        sas.mix(*core, rt.memory(), ctx.gpr[5], true, s(ctx.gpr[6]), s(ctx.gpr[7]));
         ctx.set_gpr(2, 0u);
     });
     reg(0x99944089u, [voice_of, s](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { // __sceSasSetVoice
