@@ -73,6 +73,22 @@ std::optional<Update> newer_release(std::string_view json, const Version &curren
     return Update{*version, std::string(kReleasesPageBase) + *tag};
 }
 
+std::string check_update_line(std::string_view body, const Version &current) {
+    const auto tag = latest_release_tag(body);
+    const auto update = newer_release(body, current);
+    return "P3P3DS Builder " + version_string(current) + "; latest release: " +
+           (tag ? *tag : std::string("unknown (no answer)")) + "; " +
+           (update ? "update available: " + update->page : std::string("no update"));
+}
+
+std::string update_notice(const Update &update) {
+    return "Update: P3P3DS Builder " + version_string(update.version) + " is available: " + update.page;
+}
+
+bool update_check_disabled_by(const char *env_value) {
+    return env_value != nullptr && env_value[0] != '\0' && std::string_view(env_value) != "0";
+}
+
 Version builder_version() {
     static const Version v = parse_version(P3P3DS_BUILDER_VERSION).value_or(Version{});
     return v;

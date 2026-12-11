@@ -41,7 +41,7 @@ You need:
 
 The Builder package contains no game data: the prebuilt 3DS runtime, the code generator, the community CWCheat patch list and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
 
-On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On Windows `--cli` runs the same build without the window.
+On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On Windows `--cli` runs the same build without the window. The Linux Builder asks GitHub for the latest release through the system's `curl` while it works and prints **Update: P3P3DS Builder X.Y.Z is available: <release page>** at the end of the run when there is one; without `curl` or offline it says nothing. `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off.
 
 ### Import a save from a PSP or PPSSPP
 

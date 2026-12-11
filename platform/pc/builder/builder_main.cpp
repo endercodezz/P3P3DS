@@ -9,6 +9,9 @@
 // `--install-texture-pack <pack> --sd <SD card or folder>` and `--install-mod
 // <mod> --iso <iso> --sd <SD card or folder>` run the mod tools in tools/ (Mods
 // tab, mod_tools.hpp); the result goes to <SD card or folder>/p3p3ds/.
+// Update notice (update_check.hpp): the window shows a banner; the Linux
+// console prints one line at the end of a run (#171). `--check-update` prints
+// the check alone; `--no-update-check` / P3P3DS_NO_UPDATE_CHECK turn it off.
 #include "mod_tools.hpp"
 #include "pipeline.hpp"
 #include "save_import.hpp"
@@ -27,6 +30,15 @@
 #include <winhttp.h>
 
 #include "post_owned.hpp"
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <mutex>
+#include <optional>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
 #endif
 
 #include <atomic>
@@ -790,8 +802,7 @@ std::string http_get(const std::wstring &url) {
 bool update_check_enabled(int argc, wchar_t **argv) {
     for (int i = 1; i < argc; ++i)
         if (std::wstring(argv[i]) == L"--no-update-check") return false;
-    const char *off = std::getenv(kNoUpdateCheckEnv);
-    return off == nullptr || off[0] == '\0' || std::string(off) == "0";
+    return !update_check_disabled_by(std::getenv(kNoUpdateCheckEnv));
 }
 
 // Asks GitHub for the latest release on a detached thread (a slow network
@@ -868,10 +879,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             }
             const char *override_url = std::getenv(kUpdateUrlEnv);
             const std::string body = http_get(widen(override_url && override_url[0] ? override_url : kLatestReleaseUrl));
-            const auto tag = latest_release_tag(body);
-            const auto update = newer_release(body, builder_version());
-            std::printf("P3P3DS Builder %s; latest release: %s; %s\n", version_string(builder_version()).c_str(),
-                        tag ? tag->c_str() : "unknown (no answer)", update ? ("update available: " + update->page).c_str() : "no update");
+            std::printf("%s\n", check_update_line(body, builder_version()).c_str());
             return 0;
         }
     for (int i = 1; i < argc; ++i)
@@ -926,6 +934,70 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
 
 #else // POSIX: console only
 
+namespace {
+
+// The latest release through the system's curl (#171): the Linux Builder is a
+// static musl binary without a TLS library. Started without a shell; any
+// failure (no curl, offline, an HTTP error, a 5 s timeout) gives "".
+std::string curl_get(const std::string &url) {
+    // Close-on-exec, so tools the Builder starts meanwhile do not keep the
+    // pipe open; dup2 onto curl's stdout clears the flag there.
+    int out[2];
+    if (pipe2(out, O_CLOEXEC) != 0) return {};
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    const std::string agent = "P3P3DS-Builder/" + version_string(builder_version());
+    // https for GitHub; file for the CTest fixtures (P3P3DS_UPDATE_URL).
+    const char *args[] = {"curl", "--silent", "--fail", "--location", "--max-time", "5", "--proto", "=https,file",
+                          "--user-agent", agent.c_str(), "--header", "Accept: application/vnd.github+json",
+                          "--url", url.c_str(), nullptr};
+    pid_t pid = -1;
+    const int spawned = posix_spawnp(&pid, "curl", &actions, nullptr, const_cast<char *const *>(args), environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(out[1]);
+    std::string body;
+    if (spawned == 0) {
+        char buf[4096];
+        ssize_t n;
+        while (body.size() < (1u << 20) && ((n = read(out[0], buf, sizeof buf)) > 0 || (n < 0 && errno == EINTR)))
+            if (n > 0) body.append(buf, static_cast<std::size_t>(n));
+    }
+    close(out[0]);
+    int status = 0;
+    if (spawned != 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
+    return body;
+}
+
+std::string update_url() {
+    const char *override_url = std::getenv(kUpdateUrlEnv);
+    return override_url && override_url[0] ? override_url : kLatestReleaseUrl;
+}
+
+// Asked on a detached thread while the Builder works; printed at the end of
+// the run, and only if the answer is already there (never waits for it).
+class UpdateNotice {
+public:
+    void start() {
+        std::thread([state = state_, url = update_url()] {
+            auto update = newer_release(curl_get(url), builder_version());
+            std::lock_guard lock(state->mutex);
+            state->update = std::move(update);
+            state->done = true;
+        }).detach();
+    }
+    void print_if_ready() const {
+        std::lock_guard lock(state_->mutex);
+        if (state_->done && state_->update) std::fprintf(stderr, "\n%s\n", update_notice(*state_->update).c_str());
+    }
+private:
+    struct State { std::mutex mutex; bool done{}; std::optional<Update> update; };
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+};
+
+} // namespace
+
 int main(int argc, char **argv) {
     std::error_code ec;
     fs::path self = fs::read_symlink("/proc/self/exe", ec); // Linux; elsewhere fall back to argv[0]
@@ -934,10 +1006,16 @@ int main(int argc, char **argv) {
     fs::path save, sd;
     bool import = false, replace = false;
     ModRequest mod;
+    bool check_updates = !update_check_disabled_by(std::getenv(kNoUpdateCheckEnv));
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool has_value = i + 1 < argc;
         if (a == "--cli") continue;
+        if (a == "--no-update-check") { check_updates = false; continue; }
+        if (a == "--check-update") { // the check alone, printed at once
+            std::printf("%s\n", check_update_line(curl_get(update_url()), builder_version()).c_str());
+            return 0;
+        }
         if (a == "--replace") { replace = true; continue; }
         if (a == "--version") {
             std::printf("P3P3DS Builder %s\n", version_string(builder_version()).c_str());
@@ -948,8 +1026,11 @@ int main(int argc, char **argv) {
                         "       %s --import-save <save folder> --sd <SD card> [--replace]\n"
                         "       %s --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
                         "       %s --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
-                        "Mods go to <SD card or folder>/p3p3ds/; the tools themselves are in tools/ (p3p-texpack, p3p-cpk).\n",
-                        argv[0], argv[0], argv[0], argv[0]);
+                        "       %s --check-update\n"
+                        "Mods go to <SD card or folder>/p3p3ds/; the tools themselves are in tools/ (p3p-texpack, p3p-cpk).\n"
+                        "A newer Builder release is reported at the end of a run (needs curl); --no-update-check\n"
+                        "or P3P3DS_NO_UPDATE_CHECK=1 turns that off.\n",
+                        argv[0], argv[0], argv[0], argv[0], argv[0]);
             return 0;
         }
         if (!has_value || (a != "--iso" && a != "--devkitpro" && a != "--out" && a != "--jobs" && a != "--work" &&
@@ -970,18 +1051,25 @@ int main(int argc, char **argv) {
         else if (a == "--max-size") mod.max_size = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
         else s.jobs = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
     }
+    if (!mod.any() && !import && s.iso.empty()) {
+        std::fprintf(stderr, "--iso is required (see --help)\n");
+        return 2;
+    }
+    UpdateNotice notice;
+    if (check_updates) notice.start();
+    int result;
     if (mod.any()) {
         mod.iso = s.iso;
         mod.sd = sd;
         mod.replace = replace;
-        return run_mod_install(self.parent_path(), mod);
+        result = run_mod_install(self.parent_path(), mod);
+    } else if (import) {
+        result = run_import(save, sd, replace);
+    } else {
+        result = run_console(s);
     }
-    if (import) return run_import(save, sd, replace);
-    if (s.iso.empty()) {
-        std::fprintf(stderr, "--iso is required (see --help)\n");
-        return 2;
-    }
-    return run_console(s);
+    if (check_updates) notice.print_if_ready();
+    return result;
 }
 
 #endif

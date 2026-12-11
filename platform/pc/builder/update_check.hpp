@@ -42,4 +42,14 @@ struct Update {
 // The version this Builder was built as (FileVersion in builder.rc).
 [[nodiscard]] Version builder_version();
 
+// --check-update's line for a releases/latest response (`body`, empty when the
+// request failed): "P3P3DS Builder <current>; latest release: <tag>; <verdict>".
+[[nodiscard]] std::string check_update_line(std::string_view body, const Version &current);
+
+// The console notice for a newer release (Linux Builder, #171).
+[[nodiscard]] std::string update_notice(const Update &update);
+
+// P3P3DS_NO_UPDATE_CHECK set to anything but "" or "0" turns the check off.
+[[nodiscard]] bool update_check_disabled_by(const char *env_value);
+
 } // namespace p3p3ds::builder

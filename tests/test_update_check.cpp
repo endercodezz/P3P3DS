@@ -68,6 +68,22 @@ int main(int argc, char **argv) {
     check(!newer_release(R"({"tag_name": "v0.4.0-beta"})", {0, 3, 2}), "pre-release style tag");
     check(!newer_release(R"j({"tag_name": "javascript:alert(1)"})j", {0, 0, 0}), "a tag that is not a version never becomes a URL");
 
+    // Console lines (#171), shared by Windows --check-update and the Linux Builder.
+    check(check_update_line(kResponse, {0, 3, 2}) ==
+              "P3P3DS Builder 0.3.2; latest release: v0.3.3; update available: https://github.com/endercodezz/P3P3DS/releases/tag/v0.3.3",
+          "check line, newer");
+    check(check_update_line(kResponse, {0, 3, 3}) == "P3P3DS Builder 0.3.3; latest release: v0.3.3; no update", "check line, same");
+    check(check_update_line("", {0, 3, 3}) == "P3P3DS Builder 0.3.3; latest release: unknown (no answer); no update",
+          "check line, no answer");
+    check(update_notice(*newer_release(kResponse, {0, 3, 2})) ==
+              "Update: P3P3DS Builder 0.3.3 is available: https://github.com/endercodezz/P3P3DS/releases/tag/v0.3.3",
+          "notice");
+    check(!update_check_disabled_by(nullptr), "unset env: on");
+    check(!update_check_disabled_by(""), "empty env: on");
+    check(!update_check_disabled_by("0"), "0: on");
+    check(update_check_disabled_by("1"), "1: off");
+    check(update_check_disabled_by("yes"), "any other value: off");
+
     // Built-in version = builder.rc FileVersion.
     if (argc > 1) check(parse_version(argv[1]) == builder_version(), "builder_version matches builder.rc");
     check(builder_version() > Version{0, 0, 0}, "builder_version parsed");
