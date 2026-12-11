@@ -2,6 +2,16 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Contributed NDSP sound and New 3DS speed-ups merged; their behaviour changes are settings (#162, #163, #166, 2026-12-11)
+
+- #162 (jaidynemma): sound on the 3DS through NDSP (`docs/3DS_PLATFORM.md` section 5). #163 (jaidynemma): PICA200 renderer work (native 400x240, frame splitting, vertex double buffering, frame skipping), a host worker thread for large UMD reads, saves and Layla decompression, native replacements of hot game routines (`profiles/p3p/config/native_leaves.txt`, each checked against a hash of the original code), PSPRecomp fast paths, scheduler changes (a lazy preemption check, no thread switch while interrupts are suspended, a virtual-time floor on the 3DS), new controls and battle/walk speed-ups.
+- #166: the controls and speed-ups are settings in `config.ini` and the Settings tab: `nintendo_buttons` and `stick_assist` on, `fast_battle` and `fast_walk` off (faster than the PSP); `audio`, developer `native_code` and `native_check` replace `no_audio.txt`, `no_native.txt` and `native_check.txt` (the files still work as before). The Settings tab gets pages when it has more than 10 rows.
+- [VERIFIED] PC runner, before (`645d985`) and after (`ee425ec`) the merge, `.tmp/verify/`: `--verify-bootstrap` PASS. Two title runs of 20M dispatches after the merge: events `aadb3b9b07946830...` and WAV `27dafae1c63bcb75...` both times (before: `1a5f566002148933...`; the 20M budget now ends later in the game, at `0x08B1EEF4` instead of `0x08A87150`, because native leaves and fast stubs use fewer dispatches). `new_game.txt` to vblank 9000 and the first battle to vblank 32165: all 4,418 and 16,000 frame hashes and their times and both WAVs identical to the build before. Events `08b6a978576838f5...` and `b98735f790daf74f...`: fewer `guest_enter`/`hle_hit`, and 5 / 56 more `thread_preempt` between background threads 28-32, about 1 us of virtual time apart.
+- [VERIFIED] CTest 40/41 on Windows (MinGW GCC 16.1): `test_bottom_ui` covers the pages. `p3p_savedata` failed after the merge because `sleep_for(50 us)` returns at once on MinGW and the threaded test gave the host worker about 1 ms; it now waits up to 10 s of wall time. `p3p_interpreter_differential` (local EBOOT only, skipped in CI) fails since #163: native leaves skip guest instructions the pure interpreter runs (#167).
+- [VERIFIED] devkitARM: `p3p3ds_objects` and `p3p3ds_core` build. `async_renderer.cpp` warns that `p3p_gpu_phase` is `extern` and initialized (from #163).
+- [UNVERIFIED] Sound and the new settings on a New 3DS or in Azahar; the speed effect of #163 (no measurement in the pull request).
+- Next: #167 (differential test with native leaves); Azahar first-battle speed with and without `fast_battle`.
+
 ## GE display lists on core 2 by default (#160, 2026-12-10)
 
 - `ge_async` now defaults to on. To turn it off: `config.ini` `ge_async = 0`, the Settings toggle, or an empty `no_ge_async.txt` (the old `ge_async.txt` is no longer needed).

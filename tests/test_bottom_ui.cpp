@@ -172,6 +172,29 @@ void ui_tests() {
     bottom.set_debug_text("fps 21");
     CHECK(bottom.dirty());
     CHECK(bottom.touch(20, 230).save_report);
+    // Pages: 10 rows fit on one page; 12 settings + the developer heading = 13
+    // rows make two pages of 9 above a page bar.
+    bottom.touch(10, 10);
+    CHECK(bottom.settings_pages() == 1 && bottom.settings_per_page() == 10);
+    std::vector<ui::SettingItem> many;
+    for (int i = 0; i < 12; ++i)
+        many.push_back({"k" + std::to_string(i), "Setting " + std::to_string(i), false, false, i >= 6});
+    bottom.set_settings(many);
+    CHECK(bottom.settings_pages() == 2 && bottom.settings_per_page() == 9);
+    CHECK(bottom.setting_at(34 + 5) == 0);
+    CHECK(bottom.setting_at(34 + 6 * 20 + 5) == -1); // developer heading
+    CHECK(bottom.setting_at(34 + 8 * 20 + 5) == 7);
+    CHECK(bottom.setting_at(230) == -1);              // the page bar
+    bottom.render(c);
+    CHECK(bottom.touch(100, 230).changed == -1 && bottom.settings_page() == 1 && bottom.dirty());
+    bottom.render(c);
+    CHECK(bottom.setting_at(34 + 5) == 8);
+    CHECK(bottom.setting_at(34 + 3 * 20 + 5) == 11);
+    CHECK(bottom.setting_at(34 + 4 * 20 + 5) == -1);  // past the last row
+    auto t = bottom.touch(100, 34 + 3 * 20 + 5);
+    CHECK(t.changed == 11 && bottom.settings()[11].value);
+    bottom.touch(100, 230);
+    CHECK(bottom.settings_page() == 0);               // wraps to the first page
     // Choices cycle.
     bottom.touch(10, 10);
     bottom.set_settings({{"language", "Language", false, false, false, {"en", "ru"}, "en"}});

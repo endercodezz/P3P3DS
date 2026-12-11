@@ -153,5 +153,5 @@ Does P3P have dynamic code generation or anti-recompilation quirks?
 2. **Modding Independence:** Keeping the HLE runtime and asset loader separate from the recompiled game code ensures that mods, translations (русификатор), custom scripts (`.flow`), and modded CPKs (`mod.cpk`) can be swapped on the SD card at runtime without recompiling the executable!
 3. **Multi-Core Exploitation:**
    - **Core 0:** Runs the recompiled P3P game logic and scripts.
-   - **Core 2 (Worker Core):** planned for NDSP audio and the GE back end [UNVERIFIED]; needs exheader flag `0x2000` (3DS_PLATFORM.md section 3); not used yet.
+   - **Core 2 (Worker Core):** runs the GE renderer and display lists (#150, #160) and the NDSP feeder thread (#162) when the start-up check finds it; needs exheader flag `0x2000` (3DS_PLATFORM.md section 3).
 4. **Development Phasing:** We can compile and verify the recompiled code on PC first (using SDL3/OpenGL or software rendering as in `PSPRecomp` / `sal063`), achieve 100% logic and HLE stability, and then compile against devkitARM and link `citro3d` / `libctru` for New 3DS!

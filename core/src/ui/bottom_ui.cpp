@@ -55,10 +55,25 @@ std::vector<int> BottomUi::setting_rows() const {
     return rows;
 }
 
+// 10 rows fit; a longer list shows 9 per page above a page bar.
+int BottomUi::settings_per_page() const {
+    constexpr int kAll = (kHeight - kContentTop) / kRowHeight;
+    return static_cast<int>(setting_rows().size()) <= kAll ? kAll : (kHeight - kContentTop - kDebugBar) / kRowHeight;
+}
+
+int BottomUi::settings_pages() const {
+    const int per_page = settings_per_page();
+    return std::max(1, (static_cast<int>(setting_rows().size()) + per_page - 1) / per_page);
+}
+
 int BottomUi::setting_at(int y) const {
     if (y < kContentTop) return -1;
+    if (settings_pages() > 1 && y >= kHeight - kDebugBar) return -1; // the page bar
     const auto rows = setting_rows();
-    const int row = (y - kContentTop) / kRowHeight;
+    const int per_page = settings_per_page();
+    const int in_page = (y - kContentTop) / kRowHeight;
+    if (in_page >= per_page) return -1;
+    const int row = std::min(settings_page_, settings_pages() - 1) * per_page + in_page;
     return row < static_cast<int>(rows.size()) ? rows[static_cast<std::size_t>(row)] : -1;
 }
 
@@ -86,6 +101,11 @@ TouchResult BottomUi::touch(int x, int y) {
     }
     switch (tab_) {
     case Tab::Settings: {
+        if (const int pages = settings_pages(); pages > 1 && y >= kHeight - kDebugBar) {
+            settings_page_ = (std::min(settings_page_, pages - 1) + 1) % pages;
+            dirty_ = true;
+            break;
+        }
         const int index = setting_at(y);
         if (index < 0) break;
         SettingItem &s = settings_[static_cast<std::size_t>(index)];
@@ -146,8 +166,21 @@ void BottomUi::draw_tabs(Canvas &c) {
 
 void BottomUi::draw_settings(Canvas &c) {
     const auto rows = setting_rows();
+    const int per_page = settings_per_page(), pages = settings_pages();
+    settings_page_ = std::min(settings_page_, pages - 1);
+    const auto first = static_cast<std::size_t>(settings_page_ * per_page);
+    const auto last = std::min(rows.size(), first + static_cast<std::size_t>(per_page));
+    if (pages > 1) {
+        const int bar = kHeight - kDebugBar;
+        c.fill(0, bar, kWidth, kDebugBar, kBar);
+        c.fill(0, bar, kWidth, 1, kAccentDim);
+        const std::string page = std::to_string(settings_page_ + 1) + "/" + std::to_string(pages);
+        const int pw = text_width(text_, page), ty = bar + (kDebugBar - text_.line_height()) / 2;
+        draw_text(c, text_, kWidth - 10 - pw, ty, page, kMuted);
+        draw_text(c, text_, 10, ty, tr("set.next_page", "Tap here for the next page"), kMuted, kWidth - pw - 30);
+    }
     int y = kContentTop;
-    for (std::size_t r = 0; r < rows.size() && y + kRowHeight <= kHeight; ++r, y += kRowHeight) {
+    for (std::size_t r = first; r < last; ++r, y += kRowHeight) {
         const int ty = y + (kRowHeight - text_.line_height()) / 2;
         if (rows[r] < 0) {
             draw_text(c, text_, 12, ty, tr("set.developer", "Developer"), kAccent);

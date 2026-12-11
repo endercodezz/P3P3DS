@@ -13,7 +13,6 @@ All issues are tracked on [GitHub Issues](https://github.com/endercodezz/P3P3DS/
 
 | Issue | State |
 |---|---|
-| No sound on the 3DS ([#14](https://github.com/endercodezz/P3P3DS/issues/14)) | not implemented (the PC runner mixes audio) |
 | Opening movie skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)) | no H.264 / ATRAC3plus decoder |
 | Battles 16-25 fps ([#16](https://github.com/endercodezz/P3P3DS/issues/16)), dorm 28-30 fps ([#17](https://github.com/endercodezz/P3P3DS/issues/17)) | the game's own code is the largest share of the time |
 | Light fringe around changed expressions in portraits ([#4](https://github.com/endercodezz/P3P3DS/issues/4)) | not reproduced on current builds |
@@ -82,14 +81,15 @@ The runner creates `p3p3ds/ms0/` (memory stick, saves in `ms0/PSP/SAVEDATA/`), `
 
 | 3DS | PSP |
 |---|---|
-| A / B / Y / X | Cross (confirm) / Circle (back) / Square / Triangle |
+| A / B / Y / X | Cross (confirm) / Circle (back) / Square / Triangle (setting: or B / A by position) |
 | D-Pad, Circle Pad | D-Pad, analog stick |
 | L / R, START, SELECT | L / R, START, SELECT |
 | C-stick left / right in Tartarus | L / R camera rotation |
+| Circle Pad in menus | also the D-Pad |
 | START + SELECT | quit P3P3DS |
 
 - The top screen shows the game. The bottom screen is a touch menu: **Settings** (saved to `sdmc:/p3p3ds/config.ini`), **Debug** (fps, speed, memory and where the time goes; *Save report* writes it to `sdmc:/p3p3ds/report.txt`, also written at start and on exit) and **Credits**.
-- Settings: *Play the opening movie* (skipped by default), *Save the report every 5 s* (for crashes; can stutter on a slow card), and developer options ([`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md) section 10). The old empty switch files (`play_movies.txt`, ...) still work for keys `config.ini` does not set.
+- Settings: *Play the opening movie* (skipped by default), *Save the report every 5 s* (for crashes; can stutter on a slow card), *Sound*, *A confirms, B goes back* and *Circle Pad in menus, C-stick camera* (both on by default), *Faster battle animations* and *Faster Tartarus walking* (off by default: faster than the PSP), and developer options ([`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md) section 10). The old empty switch files (`play_movies.txt`, ...) still work for keys `config.ini` does not set.
 - Save and load through the list on the bottom screen (D-Pad to choose, A to confirm, B to go back).
 - "Out of memory" on a New 3DS means the Homebrew Launcher started with a smaller memory mode than the game needs.
 

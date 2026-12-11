@@ -6,6 +6,13 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Contributed scheduler and native-code changes (#163, reviewed in #166, 2026-12-11)
+
+- [INFERRED] (#163) The PSP does not switch threads while the running thread has interrupts suspended (`sceKernelCpuSuspendIntr`), so `ThreadManager` defers a pending preemption until they are resumed. No uOFW or hardware-test citation yet.
+- [VERIFIED] (#166) Over the `new_game.txt` route and the first battle the PC runner's frames and audio are unchanged by #163 (frame hashes and WAV); thread preemptions between background threads 28-32 moved by about 1 us of virtual time.
+- [VERIFIED] (#167) The native leaves of #163 make the AOT code skip guest instructions that the pure interpreter executes, so `p3p_interpreter_differential` cannot match them transfer by transfer.
+- [INFERRED] (#162) An 80 ms output lag covers the 3DS audio gaps (contributor's hardware gaps up to about 73 ms); not measured by the maintainer.
+
 ## `p3p-cpk patch` (#83, 2026-11-06)
 
 - [VERIFIED] The Russian translation's EBOOT patch applies to the local decrypted EBOOT with a matching Adler-32 (one window). 47,707 bytes differ: `.rodata` 29,798, `.data` 17,907, `.text` 2.
