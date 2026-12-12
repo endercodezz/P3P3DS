@@ -6,6 +6,8 @@
 //                 (ATRAC3plus subformat), which FFmpeg decodes
 //   aus.csv       stream,index,offset,size,pts,dts of every access unit; the
 //                 offset is into video.h264 or into the frames of audio.wav
+//   decoded.wav   our ATRAC3plus decode (Atrac3plusAuDecoder, the decoder
+//                 sceMpegAtracDecode uses): 16-bit stereo PCM, 2048 samples per AU
 // The files hold game data: keep them in .tmp/, never in the repository.
 #include "p3p3ds/hle/mpeg.hpp"
 
@@ -69,6 +71,27 @@ Bytes atrac3plus_wav(const std::vector<p3p3ds::hle::MpegAccessUnit> &aus, std::u
     return out;
 }
 
+// 16-bit stereo PCM at 44.1 kHz.
+Bytes pcm_wav(const std::vector<std::int16_t> &samples) {
+    constexpr std::uint32_t kRate = 44100, kChannels = 2;
+    Bytes out;
+    put(out, "RIFF");
+    put32(out, static_cast<std::uint32_t>(36 + samples.size() * 2));
+    put(out, "WAVE");
+    put(out, "fmt ");
+    put32(out, 16);
+    put16(out, 1);
+    put16(out, kChannels);
+    put32(out, kRate);
+    put32(out, kRate * kChannels * 2);
+    put16(out, kChannels * 2);
+    put16(out, 16);
+    put(out, "data");
+    put32(out, static_cast<std::uint32_t>(samples.size() * 2));
+    for (const auto s : samples) put16(out, static_cast<std::uint16_t>(s));
+    return out;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -112,7 +135,18 @@ int main(int argc, char **argv) {
     }
 
     bool ok = write(out / "video.h264", video) && write(out / "aus.csv", Bytes(csv.begin(), csv.end()));
-    if (frame) ok = ok && write(out / "audio.wav", atrac3plus_wav(streams->audio, channels, frame));
+    std::size_t undecoded = 0;
+    if (frame) {
+        p3p3ds::hle::Atrac3plusAuDecoder decoder;
+        std::vector<std::int16_t> pcm;
+        std::int16_t block[p3p3ds::hle::Atrac3plusAuDecoder::kSamples * 2];
+        for (const auto &au : streams->audio) {
+            if (!decoder.decode(au.data, block)) ++undecoded;
+            pcm.insert(pcm.end(), std::begin(block), std::end(block));
+        }
+        ok = ok && write(out / "audio.wav", atrac3plus_wav(streams->audio, channels, frame)) &&
+             write(out / "decoded.wav", pcm_wav(pcm));
+    }
     if (!ok) {
         std::fprintf(stderr, "cannot write to %s\n", out.string().c_str());
         return 1;
@@ -121,5 +155,6 @@ int main(int argc, char **argv) {
     std::printf("audio: %zu access units, %u channel(s), %u-byte frames", streams->audio.size(), channels, frame);
     if (skipped) std::printf(", %zu of another size left out of audio.wav", skipped);
     std::printf("\n");
+    if (frame) std::printf("decoded.wav: %zu access units, %zu did not decode (silence)\n", streams->audio.size(), undecoded);
     return 0;
 }

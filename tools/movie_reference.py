@@ -10,23 +10,58 @@
    picture, yuv420p) and reference.wav (S16 stereo PCM).
 3. ffprobe demultiplexes the original movie on its own; our video access units
    must have the same sizes, and every PTS we attach must equal ffprobe's.
+4. Our ATRAC3plus decode (decoded.wav from p3p_mpeg_dump, #200) is compared
+   with reference.wav sample by sample: at most AUDIO_MAX_DIFF apart and an SNR
+   of at least AUDIO_MIN_SNR_DB (FFmpeg 7.1.1 runs its IMDCT through av_tx, we
+   through a plain FFT, so the last bit may differ).
 
 Writes summary.json next to the outputs and prints the paths. The outputs are
 derived from game data: keep them in .tmp/ (the default), never commit them.
 Exit codes: 0 ok, 1 mismatch or tool failure, 2 usage, 77 no FFmpeg (skip).
 """
 import argparse
+import array
 import csv
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXE = ".exe" if os.name == "nt" else ""
+AUDIO_MAX_DIFF = 2
+AUDIO_MIN_SNR_DB = 90.0
+
+
+def pcm16(path):
+    with wave.open(str(path), "rb") as w:
+        samples = array.array("h", w.readframes(w.getnframes()))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples
+
+
+def compare_pcm(ours_path, reference_path):
+    ours, ref = pcm16(ours_path), pcm16(reference_path)
+    differing = max_diff = 0
+    signal = noise = 0
+    for a, b in zip(ours, ref):
+        d = a - b
+        if d:
+            differing += 1
+            max_diff = max(max_diff, abs(d))
+            noise += d * d
+        signal += b * b
+    snr = 10 * math.log10(signal / noise) if noise else None
+    ok = len(ours) == len(ref) and max_diff <= AUDIO_MAX_DIFF and (snr is None or snr >= AUDIO_MIN_SNR_DB)
+    return {"samples": len(ours), "reference_samples": len(ref), "differing": differing, "max_abs_diff": max_diff,
+            "snr_db": round(snr, 1) if snr is not None else "identical", "max_allowed_diff": AUDIO_MAX_DIFF,
+            "min_snr_db": AUDIO_MIN_SNR_DB, "ok": ok}
 
 
 def find_tool(name, folder):
@@ -133,6 +168,9 @@ def main():
         summary["audio"].update({"samples": samples, "sample_rate": int(stream.get("sample_rate", 0)),
                                  "channels": stream.get("channels")})
         ok &= samples == 2048 * len(aus_audio)
+        if (out / "decoded.wav").is_file():
+            summary["audio"]["decoded_vs_reference"] = compare_pcm(out / "decoded.wav", out / "reference.wav")
+            ok &= summary["audio"]["decoded_vs_reference"]["ok"]
 
     mps = psmf_stream(args.movie, out)
     summary["video_split_vs_ffprobe"] = compare_video(aus, ffprobe, mps)

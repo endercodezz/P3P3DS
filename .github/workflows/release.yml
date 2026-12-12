@@ -69,7 +69,7 @@ jobs:
           cd build/3ds
           for f in CMakeFiles/p3p3ds_objects.dir/main.o CMakeFiles/p3p3ds_objects.dir/gpu_renderer.o \
                    CMakeFiles/p3p_ge_shader_bin.dir/.dkp-generated/p3p_ge_shader_bin/ge_shbin.o \
-                   libp3p3ds_core.a libpsprecomp_runtime.a; do
+                   libp3p3ds_core.a libpsprecomp_runtime.a libp3p_atrac3plus.a; do
             "$DEVKITARM/bin/arm-none-eabi-strip" --strip-debug "$f"
           done
       - uses: actions/upload-artifact@v7
@@ -83,6 +83,7 @@ jobs:
             build/3ds/CMakeFiles/p3p_ge_shader_bin.dir/.dkp-generated/p3p_ge_shader_bin/ge_shbin.o
             build/3ds/libp3p3ds_core.a
             build/3ds/libpsprecomp_runtime.a
+            build/3ds/libp3p_atrac3plus.a
             build/3ds/generated/patches.txt
 
   linux:

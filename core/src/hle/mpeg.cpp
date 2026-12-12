@@ -6,9 +6,12 @@
 #include "psprecomp/guest_memory.hpp"
 #include "psprecomp/runtime.hpp"
 
+#include "p3p_atrac3plus.h"
+
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <mutex>
 
 namespace p3p3ds::hle {
 
@@ -163,6 +166,64 @@ void BlankMpegDecoder::decode_audio(const MpegAccessUnit &, psprecomp::GuestMemo
     if (memory.contains(dest, kAtracOutSize)) memory.zero(dest, kAtracOutSize);
 }
 
+// ---- ATRAC3plus ------------------------------------------------------------------------
+
+Atrac3plusAuDecoder::~Atrac3plusAuDecoder() { reset(); }
+
+void Atrac3plusAuDecoder::reset() {
+    p3p_atrac3plus_close(decoder_);
+    decoder_ = nullptr;
+    channels_ = frame_size_ = 0;
+}
+
+bool Atrac3plusAuDecoder::decode(std::span<const std::uint8_t> au, std::span<std::int16_t, kSamples * 2> out) {
+    std::fill(out.begin(), out.end(), std::int16_t{0});
+    if (au.size() < 8u || au[0] != 0x0Fu || au[1] != 0xD0u) return false;
+    // Codec parameters (FFmpeg libavformat/omadec.c): channel id in bits 10-12,
+    // (frame size - 8) / 8 in bits 0-9. [VERIFIED] on both P3P movies: 0x28 ->
+    // stereo, 744-byte frames, decoded against FFmpeg (docs/CURRENT_STATE.md).
+    static constexpr int kChannelsById[8] = {0, 1, 2, 3, 4, 6, 7, 8};
+    const unsigned params = static_cast<unsigned>(au[2]) << 8 | au[3];
+    const int channels = kChannelsById[(params >> 10) & 7u];
+    const int frame_size = static_cast<int>((params & 0x3FFu) * 8u + 8u);
+    if (channels == 0 || au.size() < 8u + static_cast<std::size_t>(frame_size)) return false;
+    if (decoder_ == nullptr || channels != channels_ || frame_size != frame_size_) {
+        reset();
+        static std::mutex open_lock; // the first open builds static tables
+        std::lock_guard lock(open_lock);
+        decoder_ = p3p_atrac3plus_open(channels, frame_size);
+        if (decoder_ == nullptr) return false;
+        channels_ = channels;
+        frame_size_ = frame_size;
+    }
+    std::int16_t pcm[kSamples * 8];
+    if (p3p_atrac3plus_decode(decoder_, au.data() + 8, frame_size, pcm) < 0) return false;
+    for (std::size_t i = 0; i < kSamples; ++i) {
+        const std::int16_t *frame = pcm + i * static_cast<std::size_t>(channels);
+        out[i * 2] = frame[0];
+        out[i * 2 + 1] = channels > 1 ? frame[1] : frame[0];
+    }
+    return true;
+}
+
+bool MovieMpegDecoder::decode_video(const MpegAccessUnit &au, psprecomp::GuestMemory &memory, std::uint32_t dest,
+                                    std::uint32_t stride, std::uint32_t format) {
+    return video_.decode_video(au, memory, dest, stride, format);
+}
+
+void MovieMpegDecoder::decode_audio(const MpegAccessUnit &au, psprecomp::GuestMemory &memory, std::uint32_t dest) {
+    std::int16_t pcm[Atrac3plusAuDecoder::kSamples * 2];
+    audio_.decode(au.data, pcm);
+    if (!memory.contains(dest, kAtracOutSize)) return;
+    std::uint8_t bytes[kAtracOutSize];
+    for (std::size_t i = 0; i < std::size(pcm); ++i) { // S16 little-endian, as the PSP stores it
+        const auto v = static_cast<std::uint16_t>(pcm[i]);
+        bytes[i * 2] = static_cast<std::uint8_t>(v);
+        bytes[i * 2 + 1] = static_cast<std::uint8_t>(v >> 8);
+    }
+    memory.copy_in(dest, bytes);
+}
+
 // ---- HLE ------------------------------------------------------------------------------
 
 namespace {
@@ -315,6 +376,7 @@ void register_mpeg_module(psprecomp::Runtime &runtime, KernelState &kernel) {
         m.store32(data + 20u, m.contains(rb, 48u) ? m.load32(rb + RbDataEnd) : 0u);
         m.store32(mpeg_ptr, data);
         if (m.contains(rb, 48u)) m.store32(rb + RbMpeg, data);
+        st->decoder->reset();
         auto &created = st->instances[data] = MpegInstance{};
         created.data = data;
         created.ringbuffer = rb;
@@ -325,6 +387,7 @@ void register_mpeg_module(psprecomp::Runtime &runtime, KernelState &kernel) {
         if (auto *inst = instance(rt, ctx.gpr[4])) {
             rt.event("mpeg_delete", {{"handle", inst->data}, {"video_aus", inst->video_decoded}, {"audio_aus", inst->audio_decoded}});
             st->instances.erase(inst->data);
+            st->decoder->reset();
         }
         ctx.set_gpr(2, 0u);
     });
@@ -482,10 +545,11 @@ void register_mpeg_module(psprecomp::Runtime &runtime, KernelState &kernel) {
         m.store32(au + AuSize, 0u);
         ctx.set_gpr(2, 0u);
     });
-    reg(0x707B7629u, [instance](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // sceMpegFlushAllStream
+    reg(0x707B7629u, [st, instance](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) { // sceMpegFlushAllStream
         auto &m = rt.memory();
         if (auto *inst = instance(rt, ctx.gpr[4])) {
             inst->demux.reset();
+            st->decoder->reset();
             inst->video_pipeline_primed = false;
             if (m.contains(inst->ringbuffer, 48u)) {
                 m.store32(inst->ringbuffer + RbRead, 0u);
