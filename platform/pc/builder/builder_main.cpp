@@ -12,8 +12,11 @@
 // Update notice (update_check.hpp): the window shows a banner; the Linux
 // console prints one line at the end of a run (#171). `--check-update` prints
 // the check alone; `--no-update-check` / P3P3DS_NO_UPDATE_CHECK turn it off.
+// `--progress-json` (any console mode, #173): JSON Lines on stdout for a
+// launcher, human text on stderr (progress_json.hpp).
 #include "mod_tools.hpp"
 #include "pipeline.hpp"
+#include "progress_json.hpp"
 #include "save_import.hpp"
 #include "update_check.hpp"
 
@@ -43,11 +46,16 @@ extern char **environ;
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -64,44 +72,105 @@ Settings default_settings(const fs::path &exe_dir) {
     return s;
 }
 
-int run_console(const Settings &s) {
+// Where a console run writes (#173). Human text goes to stdout, or to stderr
+// with --progress-json, where stdout carries only JSON Lines events.
+class Console {
+public:
+    void set_json(bool json) { json_ = json; }
+    [[nodiscard]] bool json() const { return json_; }
+    [[nodiscard]] std::FILE *text() const { return json_ ? stderr : stdout; }
+    void event(const JsonObject &e) {
+        if (!json_) return;
+        const std::lock_guard lock(mutex_);
+        std::fprintf(stdout, "%s\n", e.str().c_str());
+        std::fflush(stdout);
+    }
+    void start(const char *mode) {
+        event(json_event("start").add("protocol", kProgressProtocol)
+                  .add("builder", version_string(builder_version())).add("mode", mode));
+    }
+    void update(const Update &u) { event(json_event("update").add("version", version_string(u.version)).add("page", u.page)); }
+
+private:
+    bool json_{};
+    std::mutex mutex_;
+};
+Console con;
+
+// A path for JSON: UTF-8 on every host (path::string() is the ANSI code page on Windows).
+std::string utf8(const fs::path &p) {
+    const auto s = p.u8string();
+    return {s.begin(), s.end()};
+}
+
+// The result of one console mode; main() turns it into the `done` event.
+struct Outcome {
+    int code{};
+    std::string error;                                     // user-facing, when code != 0
+    std::string reason;                                    // short machine-readable cause, or ""
+    std::vector<std::pair<std::string, std::variant<std::string, bool>>> fields; // added to `done` on success
+};
+
+void done(const Outcome &o) {
+    auto e = json_event("done").add("ok", o.code == 0);
+    if (o.code == 0) {
+        for (const auto &[k, v] : o.fields) std::visit([&e, &k](const auto &value) { e.add(k, value); }, v);
+    } else {
+        e.add("error", o.error);
+        if (!o.reason.empty()) e.add("reason", o.reason);
+    }
+    con.event(e);
+}
+
+Outcome failed(int code, std::string error, std::string reason = {}) {
+    std::fprintf(con.text(), "FAILED: %s\n", error.c_str());
+    return {code, std::move(error), std::move(reason), {}};
+}
+
+Outcome run_console(const Settings &s) {
     const auto start = std::chrono::steady_clock::now();
     std::string last;
     Pipeline p(s, [&](const Progress &pr) {
+        con.event(json_event("progress").add("step", pr.step).add("fraction", pr.fraction)
+                      .add("eta_seconds", pr.eta_seconds < 0 ? -1.0 : std::round(pr.eta_seconds))
+                      .add("done", pr.units_done).add("total", pr.units_total));
         if (pr.step != last || pr.units_done % 20 == 0) {
-            std::printf("[%5.1f%%] %s %u/%u eta=%.0fs\n", pr.fraction * 100, pr.step.c_str(), pr.units_done, pr.units_total, pr.eta_seconds);
-            std::fflush(stdout);
+            std::fprintf(con.text(), "[%5.1f%%] %s %u/%u eta=%.0fs\n", pr.fraction * 100, pr.step.c_str(), pr.units_done,
+                         pr.units_total, pr.eta_seconds);
+            std::fflush(con.text());
             last = pr.step;
         }
-    }, [](const std::string &l) { std::printf("%s\n", l.c_str()); std::fflush(stdout); });
+    }, [](const std::string &l) {
+        con.event(json_event("log").add("line", l));
+        std::fprintf(con.text(), "%s\n", l.c_str());
+        std::fflush(con.text());
+    });
     try {
         p.run();
     } catch (const std::exception &e) {
-        std::printf("FAILED: %s\n", e.what());
-        return 1;
+        return failed(1, e.what());
     }
-    std::printf("OK in %.0f s: %s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
-                s.output.string().c_str());
-    return 0;
+    std::fprintf(con.text(), "OK in %.0f s: %s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
+                 s.output.string().c_str());
+    return {0, {}, {}, {{"output", utf8(s.output)}}};
 }
 
-int run_import(const fs::path &source, const fs::path &sd, bool replace) {
+Outcome run_import(const fs::path &source, const fs::path &sd, bool replace) {
     if (source.empty() || sd.empty()) {
-        std::printf("usage: --import-save <save folder> --sd <SD card> [--replace]\n");
-        return 2;
+        std::fprintf(con.text(), "usage: --import-save <save folder> --sd <SD card> [--replace]\n");
+        return {2, "usage: --import-save <save folder> --sd <SD card> [--replace]", "usage", {}};
     }
     try {
         const auto save = import_save(source, sd, replace);
-        std::printf("Imported %s: %s\n%s\n", save.slot.c_str(), save.title.c_str(), save.detail.c_str());
-        if (save.replaced) std::printf("The old save of this slot is in %s.old.\n", save.slot.c_str());
+        std::fprintf(con.text(), "Imported %s: %s\n%s\n", save.slot.c_str(), save.title.c_str(), save.detail.c_str());
+        if (save.replaced) std::fprintf(con.text(), "The old save of this slot is in %s.old.\n", save.slot.c_str());
+        return {0, {}, {}, {{"slot", save.slot}, {"title", save.title}, {"replaced", save.replaced}}};
     } catch (const SlotOccupied &e) {
-        std::printf("FAILED: %s Add --replace to replace it; the old save is kept in a folder ending in .old.\n", e.what());
-        return 1;
+        return failed(1, std::string(e.what()) + " Add --replace to replace it; the old save is kept in a folder ending in .old.",
+                      "occupied");
     } catch (const std::exception &e) {
-        std::printf("FAILED: %s\n", e.what());
-        return 1;
+        return failed(1, e.what());
     }
-    return 0;
 }
 
 // Console options of the Mods tab (#125).
@@ -112,12 +181,13 @@ struct ModRequest {
     bool any() const { return !texture_pack.empty() || !mod.empty(); }
 };
 
-int run_mod_install(const fs::path &exe_dir, const ModRequest &r) {
+Outcome run_mod_install(const fs::path &exe_dir, const ModRequest &r) {
     if (r.sd.empty() || r.texture_pack.empty() == r.mod.empty() || (!r.mod.empty() && r.iso.empty())) {
-        std::printf("usage: --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
-                    "       --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
-                    "The result goes to <SD card or folder>/p3p3ds/ (made when missing).\n");
-        return 2;
+        std::fprintf(con.text(),
+                     "usage: --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
+                     "       --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
+                     "The result goes to <SD card or folder>/p3p3ds/ (made when missing).\n");
+        return {2, "usage: --install-texture-pack or --install-mod needs --sd (and --iso for a mod)", "usage", {}};
     }
     const std::atomic<bool> never{false};
     try {
@@ -128,18 +198,46 @@ int run_mod_install(const fs::path &exe_dir, const ModRequest &r) {
         options.max_size = r.max_size;
         const auto done = r.mod.empty() ? install_texture_pack(tools, r.texture_pack, r.sd, work, options, never)
                                         : install_mod(tools, r.mod, r.iso, r.sd, work, options, never);
-        for (const auto &n : done.notes) std::printf("%s\n", n.c_str());
-        if (done.created_folder) std::printf("Made the folder %s.\n", (r.sd / "p3p3ds").string().c_str());
-        std::printf("%s\nInstalled in %s\n", done.summary.c_str(), done.target.string().c_str());
-        if (done.replaced) std::printf("The previous one is in %s.old.\n", done.target.string().c_str());
+        for (const auto &n : done.notes) {
+            con.event(json_event("log").add("line", n));
+            std::fprintf(con.text(), "%s\n", n.c_str());
+        }
+        if (done.created_folder) std::fprintf(con.text(), "Made the folder %s.\n", (r.sd / "p3p3ds").string().c_str());
+        std::fprintf(con.text(), "%s\nInstalled in %s\n", done.summary.c_str(), done.target.string().c_str());
+        if (done.replaced) std::fprintf(con.text(), "The previous one is in %s.old.\n", done.target.string().c_str());
+        return {0, {}, {}, {{"output", utf8(done.target)}, {"summary", done.summary}, {"replaced", done.replaced}}};
     } catch (const TargetOccupied &e) {
-        std::printf("FAILED: %s Add --replace to replace it; the old one is kept in a folder ending in .old.\n", e.what());
-        return 1;
+        return failed(1, std::string(e.what()) + " Add --replace to replace it; the old one is kept in a folder ending in .old.",
+                      "occupied");
     } catch (const std::exception &e) {
-        std::printf("FAILED: %s\n", e.what());
-        return 1;
+        return failed(1, e.what());
     }
-    return 0;
+}
+
+// --check-update for a releases/latest response (`body`, "" when the request failed).
+Outcome run_check_update(const std::string &body) {
+    std::fprintf(con.text(), "%s\n", check_update_line(body, builder_version()).c_str());
+    if (auto u = newer_release(body, builder_version())) con.update(*u);
+    std::optional<std::string> latest = latest_release_tag(body);
+    if (latest && !parse_version(*latest)) latest.reset();
+    Outcome o;
+    if (latest) o.fields.emplace_back("latest", *latest);
+    return o;
+}
+
+// Runs one console mode between the `start` and `done` events; `before_done`
+// may add events of its own (the update notice).
+template <class Run, class BeforeDone>
+int run_mode(const char *mode, Run &&run, BeforeDone &&before_done) {
+    con.start(mode);
+    const Outcome o = run();
+    before_done();
+    done(o);
+    return o.code;
+}
+template <class Run>
+int run_mode(const char *mode, Run &&run) {
+    return run_mode(mode, std::forward<Run>(run), [] {});
 }
 
 } // namespace
@@ -819,17 +917,26 @@ void start_update_check(HWND wnd) {
 }
 
 int run_cli(int argc, wchar_t **argv) {
-    // Keep a redirected stdout (file/pipe); otherwise write to the parent console.
-    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-    if (out == nullptr || out == INVALID_HANDLE_VALUE || GetFileType(out) == FILE_TYPE_UNKNOWN) {
+    // Keep a redirected stdout/stderr (file/pipe); otherwise write to the parent
+    // console (stderr carries the human text with --progress-json).
+    auto redirected = [](DWORD which) {
+        const HANDLE h = GetStdHandle(which);
+        return h != nullptr && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN;
+    };
+    const bool out_redirected = redirected(STD_OUTPUT_HANDLE), err_redirected = redirected(STD_ERROR_HANDLE);
+    if (!out_redirected) {
         if (!AttachConsole(ATTACH_PARENT_PROCESS)) AllocConsole();
         std::freopen("CONOUT$", "w", stdout);
+        if (!err_redirected) std::freopen("CONOUT$", "w", stderr);
+    } else if (!err_redirected && AttachConsole(ATTACH_PARENT_PROCESS)) { // never a new window here
+        std::freopen("CONOUT$", "w", stderr);
     }
     fs::path save, sd;
     bool import = false, replace = false, mods = false;
     ModRequest mod;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
+        if (a == L"--progress-json") con.set_json(true);
         if (a == L"--import-save") import = true;
         if (a == L"--install-texture-pack" || a == L"--install-mod") mods = true;
         if (a == L"--replace") replace = true;
@@ -840,12 +947,18 @@ int run_cli(int argc, wchar_t **argv) {
         else if (a == L"--iso" && i + 1 < argc) mod.iso = argv[++i];
         else if (a == L"--max-size" && i + 1 < argc) mod.max_size = static_cast<unsigned>(_wtoi(argv[++i]));
     }
+    for (int i = 1; i < argc; ++i)
+        if (std::wstring(argv[i]) == L"--check-update") { // the wizard's check, printed
+            const char *override_url = std::getenv(kUpdateUrlEnv);
+            const std::string body = http_get(widen(override_url && override_url[0] ? override_url : kLatestReleaseUrl));
+            return run_mode("check-update", [&] { return run_check_update(body); });
+        }
     if (mods) {
         mod.sd = sd;
         mod.replace = replace;
-        return run_mod_install(app.exe_dir, mod);
+        return run_mode(mod.mod.empty() ? "install-texture-pack" : "install-mod", [&] { return run_mod_install(app.exe_dir, mod); });
     }
-    if (import) return run_import(save, sd, replace);
+    if (import) return run_mode("import-save", [&] { return run_import(save, sd, replace); });
     Settings s = default_settings(app.exe_dir);
     for (int i = 1; i + 1 < argc; ++i) {
         const std::wstring a = argv[i];
@@ -855,7 +968,7 @@ int run_cli(int argc, wchar_t **argv) {
         else if (a == L"--jobs") s.jobs = static_cast<unsigned>(_wtoi(argv[++i]));
         else if (a == L"--work") s.work = argv[++i];
     }
-    return run_console(s);
+    return run_mode("build", [&] { return run_console(s); });
 }
 
 } // namespace
@@ -868,20 +981,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i)
-        for (const wchar_t *console : {L"--cli", L"--import-save", L"--install-texture-pack", L"--install-mod"})
+        for (const wchar_t *console : {L"--cli", L"--import-save", L"--install-texture-pack", L"--install-mod",
+                                       L"--check-update", L"--progress-json"})
             if (std::wstring(argv[i]) == console) return run_cli(argc, argv);
-    for (int i = 1; i < argc; ++i)
-        if (std::wstring(argv[i]) == L"--check-update") { // console: the wizard's check, printed
-            const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-            if (out == nullptr || out == INVALID_HANDLE_VALUE || GetFileType(out) == FILE_TYPE_UNKNOWN) {
-                if (!AttachConsole(ATTACH_PARENT_PROCESS)) AllocConsole();
-                std::freopen("CONOUT$", "w", stdout);
-            }
-            const char *override_url = std::getenv(kUpdateUrlEnv);
-            const std::string body = http_get(widen(override_url && override_url[0] ? override_url : kLatestReleaseUrl));
-            std::printf("%s\n", check_update_line(body, builder_version()).c_str());
-            return 0;
-        }
     for (int i = 1; i < argc; ++i)
         if (std::wstring(argv[i]) == L"--version") {
             const std::wstring text = L"P3P3DS Builder " + widen(version_string(builder_version()));
@@ -989,7 +1091,9 @@ public:
     }
     void print_if_ready() const {
         std::lock_guard lock(state_->mutex);
-        if (state_->done && state_->update) std::fprintf(stderr, "\n%s\n", update_notice(*state_->update).c_str());
+        if (!state_->done || !state_->update) return;
+        if (con.json()) con.update(*state_->update);
+        else std::fprintf(stderr, "\n%s\n", update_notice(*state_->update).c_str());
     }
 private:
     struct State { std::mutex mutex; bool done{}; std::optional<Update> update; };
@@ -1007,14 +1111,23 @@ int main(int argc, char **argv) {
     bool import = false, replace = false;
     ModRequest mod;
     bool check_updates = !update_check_disabled_by(std::getenv(kNoUpdateCheckEnv));
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--progress-json") con.set_json(true);
+    // An option error with --progress-json still gives the launcher start and done.
+    auto usage_error = [](const std::string &message) {
+        std::fprintf(stderr, "%s\n", message.c_str());
+        con.start("none");
+        done({2, message, "usage", {}});
+        return 2;
+    };
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool has_value = i + 1 < argc;
-        if (a == "--cli") continue;
+        if (a == "--cli" || a == "--progress-json") continue;
         if (a == "--no-update-check") { check_updates = false; continue; }
         if (a == "--check-update") { // the check alone, printed at once
-            std::printf("%s\n", check_update_line(curl_get(update_url()), builder_version()).c_str());
-            return 0;
+            const std::string body = curl_get(update_url());
+            return run_mode("check-update", [&] { return run_check_update(body); });
         }
         if (a == "--replace") { replace = true; continue; }
         if (a == "--version") {
@@ -1027,6 +1140,7 @@ int main(int argc, char **argv) {
                         "       %s --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
                         "       %s --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
                         "       %s --check-update\n"
+                        "--progress-json: JSON Lines events on stdout for a launcher, human text on stderr.\n"
                         "Mods go to <SD card or folder>/p3p3ds/; the tools themselves are in tools/ (p3p-texpack, p3p-cpk).\n"
                         "A newer Builder release is reported at the end of a run (needs curl); --no-update-check\n"
                         "or P3P3DS_NO_UPDATE_CHECK=1 turns that off.\n",
@@ -1036,8 +1150,7 @@ int main(int argc, char **argv) {
         if (!has_value || (a != "--iso" && a != "--devkitpro" && a != "--out" && a != "--jobs" && a != "--work" &&
                            a != "--import-save" && a != "--sd" && a != "--install-texture-pack" && a != "--install-mod" &&
                            a != "--max-size")) {
-            std::fprintf(stderr, "unknown or incomplete option: %s (see --help)\n", a.c_str());
-            return 2;
+            return usage_error("unknown or incomplete option: " + a + " (see --help)");
         }
         const char *v = argv[++i];
         if (a == "--iso") s.iso = v;
@@ -1052,24 +1165,20 @@ int main(int argc, char **argv) {
         else s.jobs = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
     }
     if (!mod.any() && !import && s.iso.empty()) {
-        std::fprintf(stderr, "--iso is required (see --help)\n");
-        return 2;
+        return usage_error("--iso is required (see --help)");
     }
     UpdateNotice notice;
     if (check_updates) notice.start();
-    int result;
+    const auto print_notice = [&] { if (check_updates) notice.print_if_ready(); };
     if (mod.any()) {
         mod.iso = s.iso;
         mod.sd = sd;
         mod.replace = replace;
-        result = run_mod_install(self.parent_path(), mod);
-    } else if (import) {
-        result = run_import(save, sd, replace);
-    } else {
-        result = run_console(s);
+        return run_mode(mod.mod.empty() ? "install-texture-pack" : "install-mod",
+                        [&] { return run_mod_install(self.parent_path(), mod); }, print_notice);
     }
-    if (check_updates) notice.print_if_ready();
-    return result;
+    if (import) return run_mode("import-save", [&] { return run_import(save, sd, replace); }, print_notice);
+    return run_mode("build", [&] { return run_console(s); }, print_notice);
 }
 
 #endif
