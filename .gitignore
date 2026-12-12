@@ -118,7 +118,3 @@ profiles/p3p/input/local/
 !/tools/texpack/
 !/tools/bindiff/
 !/tools/cpk/
-
-# Optional Zig host tools (including accidental default build locations).
-.zig-cache/
-zig-out/

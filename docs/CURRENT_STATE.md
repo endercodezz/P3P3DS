@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## `p3p-bindiff` rewritten in Rust: no Zig left (#189, 2026-12-12)
+
+- `tools/bindiff` is a Rust crate without dependencies, like `tools/cpk`; the Zig sources, `zig-version` and the pinned Zig download in `check.py` are gone, and so are the Zig entries in `.gitignore`. No P3P3DS tool needs Zig now. Same options, text and JSON output, exit codes and 256 MiB input limit; the executable is `build/bindiff/release/p3p-bindiff`. `bindiff.yml` runs `BinDiff (Rust, <os>)`, still only when `tools/bindiff` changes and not required.
+- `p3p-cpk` now refuses a file that reaches its limit (1 GiB for `patch` inputs, the trace and a `bind` container), as the Zig version's `readFileAlloc` did; the #187 port refused only larger ones.
+- [VERIFIED] Equivalence with the Zig build: `docs/VERIFICATION.md`.
+
 ## `p3p-cpk` rewritten in Rust (#187, 2026-12-12)
 
 - `tools/cpk` is a Rust crate without dependencies (the toolchain pinned like `tools/texpack`); the Zig sources, `zig-version` and the Zig download in `check.py` are gone. Same commands, output, files and exit codes; a folder given as the archive is now `IsDir`. The executable is `build/cpk/release/p3p-cpk`; `release.yml` builds it static (musl on Linux, `+crt-static` on Windows) as it does `p3p-texpack`. CI job: `CPK tool (Rust, <os>)`. Zig is now needed only for the developer tool `tools/bindiff`.

@@ -1,4 +1,4 @@
-# p3p-bindiff (tools/bindiff, Zig): a developer-only tool that the Builder,
+# p3p-bindiff (tools/bindiff, Rust): a developer-only tool that the Builder,
 # the runtime and the other tests do not use, so it is checked only when it
 # changes (#185). Not a required check of master: a path-filtered workflow
 # would leave other pull requests waiting for it. Run by hand with
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   bindiff:
-    name: BinDiff (Zig 0.17.1, ${{ matrix.os }})
+    name: BinDiff (Rust, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -30,5 +30,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Download verified Zig 0.17.1, build and test
-        run: python tools/bindiff/check.py --download
+      - name: Clippy, unit tests, release build and CLI tests
+        # The runner's rustup installs the toolchain pinned in tools/bindiff/rust-toolchain.toml.
+        run: python tools/bindiff/check.py
