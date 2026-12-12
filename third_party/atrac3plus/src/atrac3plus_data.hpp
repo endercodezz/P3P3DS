@@ -20,14 +20,17 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-#ifndef AVCODEC_ATRAC3PLUS_DATA_H
-#define AVCODEC_ATRAC3PLUS_DATA_H
+// P3P3DS: C++ port of FFmpeg n5.1.6 libavcodec/atrac3plus_data.h (#202): the
+// same tables as constexpr arrays in namespace p3p3ds::atrac3plus.
+// LGPL-2.1-or-later as the original; see ../README.md.
+#pragma once
 
-#include <stddef.h>
-#include <stdint.h>
+#include <cstdint>
+
+namespace p3p3ds::atrac3plus {
 
 /** VLC tables for wordlen */
-static const uint8_t atrac3p_wl_cbs[][12] = {
+constexpr uint8_t atrac3p_wl_cbs[][12] = {
     {  1,  2,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0 },
     {  1,  0,  4,  0,  0,  0,  0,  0,  0,  0,  0,  0 },
     {  1,  0,  2,  3,  2,  0,  0,  0,  0,  0,  0,  0 },
@@ -35,14 +38,14 @@ static const uint8_t atrac3p_wl_cbs[][12] = {
 };
 
 /** VLC tables for code table indexes */
-static const uint8_t atrac3p_ct_cbs[][12] = {
+constexpr uint8_t atrac3p_ct_cbs[][12] = {
     {  1,  1,  2,  0,  0,  0,  0,  0,  0,  0,  0,  0 },
     {  0,  1,  5,  2,  0,  0,  0,  0,  0,  0,  0,  0 },
     {  0,  1,  5,  2,  0,  0,  0,  0,  0,  0,  0,  0 },
     {  1,  0,  1,  6,  0,  0,  0,  0,  0,  0,  0,  0 },
 };
 /* Symbols for wordlen interleaved with symbols for code table */
-static const uint8_t atrac3p_wl_ct_xlats[] = {
+constexpr uint8_t atrac3p_wl_ct_xlats[] = {
     /* wordlen table 1 - 3 entries */
     0,  1,  7,
     /* code table 1    - 4 entries */
@@ -62,7 +65,7 @@ static const uint8_t atrac3p_wl_ct_xlats[] = {
 };
 
 /** VLC tables for scale factor indexes */
-static const uint8_t atrac3p_sf_cbs[][12] = {
+constexpr uint8_t atrac3p_sf_cbs[][12] = {
     {  0,  1,  4,  2,  0,  0,  0,  7, 50,  0,  0,  0 },
     {  0,  1,  4,  2,  0,  0,  0,  7, 50,  0,  0,  0 },
     {  1,  0,  2,  0,  4,  0,  2,  1, 54,  0,  0,  0 },
@@ -73,7 +76,7 @@ static const uint8_t atrac3p_sf_cbs[][12] = {
     {  0,  1,  4,  2,  2,  2,  4,  0,  0,  0,  0,  0 },
 };
 
-static const uint8_t atrac3p_sf_xlats[] = {
+constexpr uint8_t atrac3p_sf_xlats[] = {
     /* Scale factor index 1 - 64 entries */
      0,  1, 61, 62, 63,  2, 60,  3,  4,  5,  6, 57, 58, 59,  7,  8,
      9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
@@ -105,7 +108,7 @@ static const uint8_t atrac3p_sf_xlats[] = {
 };
 
 /* weights for quantized word lengths */
-static const int8_t atrac3p_wl_weights[6][32] = {
+constexpr int8_t atrac3p_wl_weights[6][32] = {
     { 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 0, 0, 0, 0, 0, 0,
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { 5, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 1, 1, 1, 0,
@@ -123,7 +126,7 @@ static const int8_t atrac3p_wl_weights[6][32] = {
 /* weights for quantized scale factors
  * sf_weights[i] = i / (tab_idx + 1)
  * where tab_idx = [1,2] */
-static const int8_t atrac3p_sf_weights[2][32] = {
+constexpr int8_t atrac3p_sf_weights[2][32] = {
     { 0, 0, 1, 1,  2,  2,  3,  3,  4,  4,  5,  5,  6,  6,  7,  7,
       8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15 },
     { 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4,  4,  5,
@@ -132,19 +135,19 @@ static const int8_t atrac3p_sf_weights[2][32] = {
 
 /** Ungroup table for word length segments.
  *  Numbers in this table tell which coeff belongs to which segment. */
-static const uint8_t atrac3p_qu_num_to_seg[32] = {
+constexpr uint8_t atrac3p_qu_num_to_seg[32] = {
     0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5,
     5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 9, 9
 };
 
 /** Map quant unit number to subband number */
-static const uint8_t atrac3p_qu_to_subband[32] = {
+constexpr uint8_t atrac3p_qu_to_subband[32] = {
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1,  1,  1,  2,  2,  2, 2,
     3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
 };
 
 /** Map subband number to number of power compensation groups */
-static const int atrac3p_subband_to_num_powgrps[16] = {
+constexpr int atrac3p_subband_to_num_powgrps[16] = {
     1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5
 };
 
@@ -152,7 +155,7 @@ static const int atrac3p_subband_to_num_powgrps[16] = {
  *  [num_start_values = 8][num_shape_tables = 16][num_seg_coeffs = 9]
  *  For each of the 8 start values there are 16 different shapes each
  *  9 coefficients long. */
-static const int8_t atrac3p_wl_shapes[8][16][9] = {
+constexpr int8_t atrac3p_wl_shapes[8][16][9] = {
     { {  0,  0,  0,  0,  0,  0,  0, -2, -1 },
       {  0,  0,  0,  0,  0,  0,  0, -5, -1 },
       {  0,  0,  0, -7,  0,  0,  0,  0,  0 },
@@ -286,7 +289,7 @@ static const int8_t atrac3p_wl_shapes[8][16][9] = {
 /** 2D base shape tables for scale factor coding.
  *  The values are grouped together as follows:
  *  [num_shape_tables = 64][num_seg_coeffs = 9] */
-static const int8_t atrac3p_sf_shapes[64][9] = {
+constexpr int8_t atrac3p_sf_shapes[64][9] = {
     { -3, -2, -1,  0,  3,  5,  6,  8, 40 },
     { -3, -2,  0,  1,  7,  9, 11, 13, 20 },
     { -1,  0,  0,  1,  6,  8, 10, 13, 41 },
@@ -353,7 +356,7 @@ static const int8_t atrac3p_sf_shapes[64][9] = {
     { 10, 15, 17, 18, 21, 22, 23, 25, 43 }
 };
 
-static const uint8_t atrac3p_ct_restricted_to_full[2][7][4] = {
+constexpr uint8_t atrac3p_ct_restricted_to_full[2][7][4] = {
     { { 0, 5, 4, 1 },
       { 0, 1, 2, 3 },
       { 3, 0, 4, 2 },
@@ -374,7 +377,7 @@ static const uint8_t atrac3p_ct_restricted_to_full[2][7][4] = {
 
 /* If the first entry of a subtable is negative, it means
  * that another VLC is to be reused. */
-static const int8_t atrac3p_spectra_cbs[][12] = {
+constexpr int8_t atrac3p_spectra_cbs[][12] = {
     {  1,  0,  0,  1,  7,  0, 19,  5, 13, 21,  6,  8 },
     {  0,  1,  0,  4, 11,  0,  1, 29,  6, 20,  7,  2 },
     {  0,  0,  1,  8,  0, 13, 18,  7,  2,  0,  0,  0 },
@@ -408,7 +411,7 @@ static const int8_t atrac3p_spectra_cbs[][12] = {
     {  0,  2,  3,  2,  0,  0,  0,  0,  0,  0,  0,  0 },
     {  0,  0,  0,  5,  4, 12, 17, 47, 24, 12,  0,  0 },
     {  0,  2,  2,  4,  0,  0,  0,  0,  0,  0,  0,  0 },
-    {  0,  0,  0,  0,  1, 16, 31, 36, 172, 0,  0,  0 },
+    {  0,  0,  0,  0,  1, 16, 31, 36, -84, 0,  0,  0 }, // P3P3DS: 172 in FFmpeg; read as uint8_t
     {  0,  0,  0,  5, 12,  9, 12, 15, 10,  0,  0,  0 },
     {  0,  1,  0,  6,  2,  6, 18,  4, 26,  6, 12,  0 },
     {  1,  0,  2,  2,  0,  4,  3,  8,  3,  2,  0,  0 },
@@ -489,7 +492,7 @@ static const int8_t atrac3p_spectra_cbs[][12] = {
     {  0,  1,  0,  4,  6, 10, 12,  7, 15,  4,  4,  0 },
 };
 
-static const uint8_t atrac3p_spectra_xlats[] = {
+constexpr uint8_t atrac3p_spectra_xlats[] = {
     /* Table set A, code table 0, wordlen 1 - 81 entries */
     0x00, 0x03, 0x40, 0xC0, 0x10, 0x30, 0x04, 0x0C, 0x01, 0x50, 0xD0, 0x70,
     0xF0, 0xC4, 0x14, 0x34, 0x4C, 0x1C, 0x3C, 0x41, 0xC1, 0x31, 0x05, 0x0D,
@@ -1404,14 +1407,14 @@ static const uint8_t atrac3p_spectra_xlats[] = {
 };
 
 /** Tables for spectrum coding. */
-typedef struct Atrac3pSpecCodeTab {
+struct Atrac3pSpecCodeTab {
     uint8_t group_size;  ///< number of coefficients grouped together
     uint8_t num_coeffs;  ///< 1 - map index to a single value, > 1 - map index to a vector of values
     uint8_t bits;        ///< number of bits a single coefficient occupy
     uint8_t is_signed;   ///< 1 - values in that table are signed ones, otherwise - absolute ones
-} Atrac3pSpecCodeTab;
+};
 
-static const Atrac3pSpecCodeTab atrac3p_spectra_tabs[112] = {
+constexpr Atrac3pSpecCodeTab atrac3p_spectra_tabs[112] = {
     /* table set = A */
     /* code table = 0 */
     { 1, 4, 2, 1 }, // wordlen = 1
@@ -1560,7 +1563,7 @@ static const Atrac3pSpecCodeTab atrac3p_spectra_tabs[112] = {
 };
 
 /* Huffman tables for gain control data. */
-static const uint8_t atrac3p_gain_cbs[][12] = {
+constexpr uint8_t atrac3p_gain_cbs[][12] = {
     {  1,  1,  1,  1,  1,  1,  2,  0,  0,  0,  0,  0 },
     {  1,  1,  1,  1,  1,  1,  2,  0,  0,  0,  0,  0 },
     {  1,  0,  2,  2,  1,  2,  8,  0,  0,  0,  0,  0 },
@@ -1574,7 +1577,7 @@ static const uint8_t atrac3p_gain_cbs[][12] = {
     {  1,  0,  0,  3,  2,  6, 20,  0,  0,  0,  0,  0 },
 };
 
-static const uint8_t atrac3p_gain_xlats[] = {
+constexpr uint8_t atrac3p_gain_xlats[] = {
     /* Number of gain control points 1 - 8 entries */
      0,  1,  2,  3,  4,  5,  6,  7,
     /* Number of gain control points 2 - 8 entries */
@@ -1605,7 +1608,7 @@ static const uint8_t atrac3p_gain_xlats[] = {
 };
 
 /* Huffman tables for GHA waves data. */
-static const uint8_t atrac3p_tone_cbs[][12] = {
+constexpr uint8_t atrac3p_tone_cbs[][12] = {
     {  1,  0,  1,  2,  4,  8,  0,  0,  0,  0,  0,  0 },
     {  1,  1,  1,  1,  1,  1,  2,  0,  0,  0,  0,  0 },
     {  1,  1,  1,  1,  0,  4,  0,  0,  0,  0,  0,  0 },
@@ -1615,7 +1618,7 @@ static const uint8_t atrac3p_tone_cbs[][12] = {
     {  1,  0,  0,  2,  2,  0,  9,  9, 29,104, 100, 0 },
 };
 
-static const uint8_t atrac3p_tone_xlats[] = {
+constexpr uint8_t atrac3p_tone_xlats[] = {
     /* Number of tone bands - 16 entries */
       0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  10,  11,  12,  13,  14,
      15,
@@ -1656,4 +1659,4 @@ static const uint8_t atrac3p_tone_xlats[] = {
     193,
 };
 
-#endif /* AVCODEC_ATRAC3PLUS_DATA_H */
+} // namespace p3p3ds::atrac3plus

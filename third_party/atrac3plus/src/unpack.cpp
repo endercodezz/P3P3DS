@@ -25,120 +25,155 @@
  * Bitstream parser for ATRAC3+ decoder.
  */
 
-#include "libavutil/avassert.h"
-#include "avcodec.h"
-#include "get_bits.h"
-#include "atrac3plus.h"
-#include "atrac3plus_data.h"
+// P3P3DS: C++ port of FFmpeg n5.1.6 libavcodec/atrac3plus.c (#202): the same
+// parser in namespace p3p3ds::atrac3plus; the VLC tables are built once in a
+// function-local static, the C macros are functions and lambdas, logging is
+// left out. LGPL-2.1-or-later as the original; see ../README.md.
 
-static VLCElem tables_data[154276];
-static VLC wl_vlc_tabs[4];
-static VLC sf_vlc_tabs[8];
-static VLC ct_vlc_tabs[4];
-static VLC spec_vlc_tabs[112];
-static VLC gain_vlc_tabs[11];
-static VLC tone_vlc_tabs[7];
+#include <cstdlib>
+#include <cstring>
+#include <iterator>
+#include <span>
+#include <stdexcept>
+
+#include "atrac3plus.hpp"
+#include "atrac3plus_data.hpp"
+
+namespace p3p3ds::atrac3plus {
+
+bool build_vlc(std::vector<VlcEntry> &storage, int max_length, std::span<const std::uint8_t> lengths,
+               std::span<const std::uint8_t> symbols)
+{
+    const std::size_t first = storage.size();
+    std::uint64_t code = 0;
+    storage.resize(first + (std::size_t{1} << max_length));
+    for (std::size_t i = 0; i < lengths.size(); i++) {
+        const int len = lengths[i];
+        if (len == 0)
+            continue;
+        if (len > max_length || code + (std::uint64_t{1} << (32 - len)) > (std::uint64_t{1} << 32))
+            return false;
+        const auto start = static_cast<std::size_t>(code >> (32 - max_length));
+        const std::size_t count = std::size_t{1} << (max_length - len);
+        for (std::size_t j = 0; j < count; j++)
+            storage[first + start + j] = {static_cast<std::int16_t>(symbols[i]), static_cast<std::int16_t>(len)};
+        code += std::uint64_t{1} << (32 - len);
+    }
+    return true;
+}
+
+namespace {
 
 /**
  * Generate canonical VLC table from given descriptor.
  *
  * @param[in]     cb          ptr to codebook descriptor
- * @param[in,out] xlat        ptr to ptr to translation table
- * @param[in,out] tab_offset  starting offset to the generated vlc table
- * @param[out]    out_vlc     ptr to vlc table to be generated
+ * @param[in,out] xlat        ptr to translation table, advanced past it
+ * @param[in,out] t           receives the table
+ * @return the table's offset in t.storage and its index bits
  */
-static av_cold void build_canonical_huff(const uint8_t *cb, const uint8_t **xlat,
-                                         int *tab_offset, VLC *out_vlc)
+std::pair<std::size_t, int> build_canonical_huff(const uint8_t *cb, const uint8_t *&xlat, VlcTables &t)
 {
-    int i, max_len;
     uint8_t bits[256];
     int index = 0;
 
     for (int b = 1; b <= 12; b++) {
-        for (i = *cb++; i > 0; i--) {
-            av_assert0(index < 256);
-            bits[index]  = b;
+        for (int i = *cb++; i > 0; i--) {
+            if (index >= 256)
+                throw std::logic_error("ATRAC3plus codebook too large");
+            bits[index] = b;
             index++;
         }
     }
-    max_len = bits[index - 1];
-
-    out_vlc->table = &tables_data[*tab_offset];
-    out_vlc->table_allocated = 1 << max_len;
-
-    ff_init_vlc_from_lengths(out_vlc, max_len, index, bits, 1,
-                             *xlat, 1, 1, 0, INIT_VLC_USE_NEW_STATIC, NULL);
-
-    *tab_offset += 1 << max_len;
-    *xlat       += index;
+    const int max_len = bits[index - 1];
+    const std::size_t offset = t.storage.size();
+    if (!build_vlc(t.storage, max_len, std::span(bits, index), std::span(xlat, index)))
+        throw std::logic_error("ATRAC3plus codebook invalid");
+    xlat += index;
+    return {offset, max_len};
 }
 
-av_cold void ff_atrac3p_init_vlcs(void)
+VlcTables build_vlc_tables()
 {
-    int i, tab_offset = 0;
+    VlcTables t;
+    t.storage.reserve(154276); // FFmpeg's tables_data size
+    struct Pending { Vlc *vlc; std::size_t offset; int bits; };
+    std::vector<Pending> pending;
+    auto add = [&](const uint8_t *cb, const uint8_t *&xlats, Vlc &vlc) {
+        const auto [offset, bits] = build_canonical_huff(cb, xlats, t);
+        pending.push_back({&vlc, offset, bits});
+    };
     const uint8_t *xlats;
 
     xlats = atrac3p_wl_ct_xlats;
     for (int i = 0; i < 4; i++) {
-        build_canonical_huff(atrac3p_wl_cbs[i], &xlats,
-                             &tab_offset, &wl_vlc_tabs[i]);
-        build_canonical_huff(atrac3p_ct_cbs[i], &xlats,
-                             &tab_offset, &ct_vlc_tabs[i]);
+        add(atrac3p_wl_cbs[i], xlats, t.wl[i]);
+        add(atrac3p_ct_cbs[i], xlats, t.ct[i]);
     }
 
     xlats = atrac3p_sf_xlats;
     for (int i = 0; i < 8; i++)
-        build_canonical_huff(atrac3p_sf_cbs[i], &xlats,
-                             &tab_offset, &sf_vlc_tabs[i]);
+        add(atrac3p_sf_cbs[i], xlats, t.sf[i]);
 
     /* build huffman tables for spectrum decoding */
     xlats = atrac3p_spectra_xlats;
-    for (i = 0; i < 112; i++) {
+    std::vector<int> reuse(112, -1);
+    for (int i = 0; i < 112; i++) {
         if (atrac3p_spectra_cbs[i][0] >= 0)
-            build_canonical_huff(atrac3p_spectra_cbs[i],
-                                 &xlats, &tab_offset, &spec_vlc_tabs[i]);
+            add(reinterpret_cast<const uint8_t *>(atrac3p_spectra_cbs[i]), xlats, t.spec[i]);
         else /* Reuse already initialized VLC table */
-            spec_vlc_tabs[i] = spec_vlc_tabs[-atrac3p_spectra_cbs[i][0]];
+            reuse[i] = -atrac3p_spectra_cbs[i][0];
     }
 
     /* build huffman tables for gain data decoding */
     xlats = atrac3p_gain_xlats;
-    for (i = 0; i < 11; i++)
-        build_canonical_huff(atrac3p_gain_cbs[i], &xlats,
-                             &tab_offset, &gain_vlc_tabs[i]);
+    for (int i = 0; i < 11; i++)
+        add(atrac3p_gain_cbs[i], xlats, t.gain[i]);
 
     /* build huffman tables for tone decoding */
     xlats = atrac3p_tone_xlats;
-    for (i = 0; i < 7; i++)
-        build_canonical_huff(atrac3p_tone_cbs[i], &xlats,
-                             &tab_offset, &tone_vlc_tabs[i]);
+    for (int i = 0; i < 7; i++)
+        add(atrac3p_tone_cbs[i], xlats, t.tone[i]);
+
+    // storage no longer grows: point the tables into it.
+    for (const auto &p : pending)
+        *p.vlc = {p.bits, t.storage.data() + p.offset};
+    for (int i = 0; i < 112; i++)
+        if (reuse[i] >= 0)
+            t.spec[i] = t.spec[reuse[i]];
+    return t;
+}
+
+} // namespace
+
+const VlcTables &vlc_tables()
+{
+    static const VlcTables tables = build_vlc_tables();
+    return tables;
 }
 
 /**
  * Decode number of coded quantization units.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] chan          ptr to the channel parameters
  * @param[in,out] ctx           ptr to the channel unit context
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int num_coded_units(GetBitContext *gb, Atrac3pChanParams *chan,
-                           Atrac3pChanUnitCtx *ctx, AVCodecContext *avctx)
+static int num_coded_units(BitReader &gb, Atrac3pChanParams *chan,
+                           Atrac3pChanUnitCtx *ctx)
 {
-    chan->fill_mode = get_bits(gb, 2);
+    chan->fill_mode = gb.bits(2);
     if (!chan->fill_mode) {
         chan->num_coded_vals = ctx->num_quant_units;
     } else {
-        chan->num_coded_vals = get_bits(gb, 5);
+        chan->num_coded_vals = gb.bits(5);
         if (chan->num_coded_vals > ctx->num_quant_units) {
-            av_log(avctx, AV_LOG_ERROR,
-                   "Invalid number of transmitted units!\n");
-            return AVERROR_INVALIDDATA;
+            return kInvalidData;
         }
 
         if (chan->fill_mode == 3)
-            chan->split_point = get_bits(gb, 2) + (chan->ch_num << 1) + 1;
+            chan->split_point = gb.bits(2) + (chan->ch_num << 1) + 1;
     }
 
     return 0;
@@ -150,12 +185,10 @@ static int num_coded_units(GetBitContext *gb, Atrac3pChanParams *chan,
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in,out] chan          ptr to the channel parameters
  * @param[in]     wtab_idx      index of the table of weights
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
 static int add_wordlen_weights(Atrac3pChanUnitCtx *ctx,
-                               Atrac3pChanParams *chan, int wtab_idx,
-                               AVCodecContext *avctx)
+                               Atrac3pChanParams *chan, int wtab_idx)
 {
     int i;
     const int8_t *weights_tab =
@@ -164,10 +197,7 @@ static int add_wordlen_weights(Atrac3pChanUnitCtx *ctx,
     for (i = 0; i < ctx->num_quant_units; i++) {
         chan->qu_wordlen[i] += weights_tab[i];
         if (chan->qu_wordlen[i] < 0 || chan->qu_wordlen[i] > 7) {
-            av_log(avctx, AV_LOG_ERROR,
-                   "WL index out of range: pos=%d, val=%d!\n",
-                   i, chan->qu_wordlen[i]);
-            return AVERROR_INVALIDDATA;
+            return kInvalidData;
         }
     }
 
@@ -180,12 +210,10 @@ static int add_wordlen_weights(Atrac3pChanUnitCtx *ctx,
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in,out] chan          ptr to the channel parameters
  * @param[in]     wtab_idx      index of table of weights
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
 static int subtract_sf_weights(Atrac3pChanUnitCtx *ctx,
-                               Atrac3pChanParams *chan, int wtab_idx,
-                               AVCodecContext *avctx)
+                               Atrac3pChanParams *chan, int wtab_idx)
 {
     int i;
     const int8_t *weights_tab = &atrac3p_sf_weights[wtab_idx - 1][0];
@@ -193,10 +221,7 @@ static int subtract_sf_weights(Atrac3pChanUnitCtx *ctx,
     for (i = 0; i < ctx->used_quant_units; i++) {
         chan->qu_sf_idx[i] -= weights_tab[i];
         if (chan->qu_sf_idx[i] < 0 || chan->qu_sf_idx[i] > 63) {
-            av_log(avctx, AV_LOG_ERROR,
-                   "SF index out of range: pos=%d, val=%d!\n",
-                   i, chan->qu_sf_idx[i]);
-            return AVERROR_INVALIDDATA;
+            return kInvalidData;
         }
     }
 
@@ -223,132 +248,128 @@ static inline void unpack_vq_shape(int start_val, const int8_t *shape_vec,
     }
 }
 
-#define UNPACK_SF_VQ_SHAPE(gb, dst, num_vals)                            \
-    start_val = get_bits((gb), 6);                                       \
-    unpack_vq_shape(start_val, &atrac3p_sf_shapes[get_bits((gb), 6)][0], \
-                    (dst), (num_vals))
+/** Start value and shape vector of the scale factors, then unpack them. */
+static void unpack_sf_vq_shape(BitReader &gb, int *dst, int num_vals)
+{
+    const int start_val = gb.bits(6);
+    unpack_vq_shape(start_val, &atrac3p_sf_shapes[gb.bits(6)][0], dst, num_vals);
+}
 
 /**
  * Decode word length for each quantization unit of a channel.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     ch_num        channel to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_channel_wordlen(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                  int ch_num, AVCodecContext *avctx)
+static int decode_channel_wordlen(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                  int ch_num)
 {
     int i, weight_idx = 0, delta, diff, pos, delta_bits, min_val, flag,
         ret, start_val;
-    VLC *vlc_tab;
+    const Vlc *vlc_tab;
     Atrac3pChanParams *chan     = &ctx->channels[ch_num];
     Atrac3pChanParams *ref_chan = &ctx->channels[0];
 
     chan->fill_mode = 0;
 
-    switch (get_bits(gb, 2)) { /* switch according to coding mode */
+    switch (gb.bits(2)) { /* switch according to coding mode */
     case 0: /* coded using constant number of bits */
         for (i = 0; i < ctx->num_quant_units; i++)
-            chan->qu_wordlen[i] = get_bits(gb, 3);
+            chan->qu_wordlen[i] = gb.bits(3);
         break;
     case 1:
         if (ch_num) {
-            if ((ret = num_coded_units(gb, chan, ctx, avctx)) < 0)
+            if ((ret = num_coded_units(gb, chan, ctx)) < 0)
                 return ret;
 
             if (chan->num_coded_vals) {
-                vlc_tab = &wl_vlc_tabs[get_bits(gb, 2)];
+                vlc_tab = &vlc_tables().wl[gb.bits(2)];
 
                 for (i = 0; i < chan->num_coded_vals; i++) {
-                    delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                    delta = gb.vlc(*vlc_tab);
                     chan->qu_wordlen[i] = (ref_chan->qu_wordlen[i] + delta) & 7;
                 }
             }
         } else {
-            weight_idx = get_bits(gb, 2);
-            if ((ret = num_coded_units(gb, chan, ctx, avctx)) < 0)
+            weight_idx = gb.bits(2);
+            if ((ret = num_coded_units(gb, chan, ctx)) < 0)
                 return ret;
 
             if (chan->num_coded_vals) {
-                pos = get_bits(gb, 5);
+                pos = gb.bits(5);
                 if (pos > chan->num_coded_vals) {
-                    av_log(avctx, AV_LOG_ERROR,
-                           "WL mode 1: invalid position!\n");
-                    return AVERROR_INVALIDDATA;
+                    return kInvalidData;
                 }
 
-                delta_bits = get_bits(gb, 2);
-                min_val    = get_bits(gb, 3);
+                delta_bits = gb.bits(2);
+                min_val    = gb.bits(3);
 
                 for (i = 0; i < pos; i++)
-                    chan->qu_wordlen[i] = get_bits(gb, 3);
+                    chan->qu_wordlen[i] = gb.bits(3);
 
                 for (i = pos; i < chan->num_coded_vals; i++)
-                    chan->qu_wordlen[i] = (min_val + get_bitsz(gb, delta_bits)) & 7;
+                    chan->qu_wordlen[i] = (min_val + gb.bitsz(delta_bits)) & 7;
             }
         }
         break;
     case 2:
-        if ((ret = num_coded_units(gb, chan, ctx, avctx)) < 0)
+        if ((ret = num_coded_units(gb, chan, ctx)) < 0)
             return ret;
 
         if (ch_num && chan->num_coded_vals) {
-            vlc_tab = &wl_vlc_tabs[get_bits(gb, 2)];
-            delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+            vlc_tab = &vlc_tables().wl[gb.bits(2)];
+            delta = gb.vlc(*vlc_tab);
             chan->qu_wordlen[0] = (ref_chan->qu_wordlen[0] + delta) & 7;
 
             for (i = 1; i < chan->num_coded_vals; i++) {
                 diff = ref_chan->qu_wordlen[i] - ref_chan->qu_wordlen[i - 1];
-                delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                delta = gb.vlc(*vlc_tab);
                 chan->qu_wordlen[i] = (chan->qu_wordlen[i - 1] + diff + delta) & 7;
             }
         } else if (chan->num_coded_vals) {
-            flag    = get_bits(gb, 1);
-            vlc_tab = &wl_vlc_tabs[get_bits(gb, 1)];
+            flag    = gb.bits(1);
+            vlc_tab = &vlc_tables().wl[gb.bits(1)];
 
-            start_val = get_bits(gb, 3);
+            start_val = gb.bits(3);
             unpack_vq_shape(start_val,
-                            &atrac3p_wl_shapes[start_val][get_bits(gb, 4)][0],
+                            &atrac3p_wl_shapes[start_val][gb.bits(4)][0],
                             chan->qu_wordlen, chan->num_coded_vals);
 
             if (!flag) {
                 for (i = 0; i < chan->num_coded_vals; i++) {
-                    delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                    delta = gb.vlc(*vlc_tab);
                     chan->qu_wordlen[i] = (chan->qu_wordlen[i] + delta) & 7;
                 }
             } else {
                 for (i = 0; i < (chan->num_coded_vals & - 2); i += 2)
-                    if (!get_bits1(gb)) {
+                    if (!gb.bit()) {
                         chan->qu_wordlen[i]     = (chan->qu_wordlen[i] +
-                                                   get_vlc2(gb, vlc_tab->table,
-                                                            vlc_tab->bits, 1)) & 7;
+                                                   gb.vlc(*vlc_tab)) & 7;
                         chan->qu_wordlen[i + 1] = (chan->qu_wordlen[i + 1] +
-                                                   get_vlc2(gb, vlc_tab->table,
-                                                            vlc_tab->bits, 1)) & 7;
+                                                   gb.vlc(*vlc_tab)) & 7;
                     }
 
                 if (chan->num_coded_vals & 1)
                     chan->qu_wordlen[i] = (chan->qu_wordlen[i] +
-                                           get_vlc2(gb, vlc_tab->table,
-                                                    vlc_tab->bits, 1)) & 7;
+                                           gb.vlc(*vlc_tab)) & 7;
             }
         }
         break;
     case 3:
-        weight_idx = get_bits(gb, 2);
-        if ((ret = num_coded_units(gb, chan, ctx, avctx)) < 0)
+        weight_idx = gb.bits(2);
+        if ((ret = num_coded_units(gb, chan, ctx)) < 0)
             return ret;
 
         if (chan->num_coded_vals) {
-            vlc_tab = &wl_vlc_tabs[get_bits(gb, 2)];
+            vlc_tab = &vlc_tables().wl[gb.bits(2)];
 
             /* first coefficient is coded directly */
-            chan->qu_wordlen[0] = get_bits(gb, 3);
+            chan->qu_wordlen[0] = gb.bits(3);
 
             for (i = 1; i < chan->num_coded_vals; i++) {
-                delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                delta = gb.vlc(*vlc_tab);
                 chan->qu_wordlen[i] = (chan->qu_wordlen[i - 1] + delta) & 7;
             }
         }
@@ -357,20 +378,19 @@ static int decode_channel_wordlen(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 
     if (chan->fill_mode == 2) {
         for (i = chan->num_coded_vals; i < ctx->num_quant_units; i++)
-            chan->qu_wordlen[i] = ch_num ? get_bits1(gb) : 1;
+            chan->qu_wordlen[i] = ch_num ? gb.bit() : 1;
     } else if (chan->fill_mode == 3) {
         pos = ch_num ? chan->num_coded_vals + chan->split_point
                      : ctx->num_quant_units - chan->split_point;
-        if (pos > FF_ARRAY_ELEMS(chan->qu_wordlen)) {
-            av_log(avctx, AV_LOG_ERROR, "Split point beyond array\n");
-            pos = FF_ARRAY_ELEMS(chan->qu_wordlen);
+        if (pos > static_cast<int>(std::size(chan->qu_wordlen))) {
+            pos = static_cast<int>(std::size(chan->qu_wordlen));
         }
         for (i = chan->num_coded_vals; i < pos; i++)
             chan->qu_wordlen[i] = 1;
     }
 
     if (weight_idx)
-        return add_wordlen_weights(ctx, chan, weight_idx, avctx);
+        return add_wordlen_weights(ctx, chan, weight_idx);
 
     return 0;
 }
@@ -378,91 +398,88 @@ static int decode_channel_wordlen(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode scale factor indexes for each quant unit of a channel.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     ch_num        channel to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_channel_sf_idx(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                 int ch_num, AVCodecContext *avctx)
+static int decode_channel_sf_idx(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                 int ch_num)
 {
     int i, weight_idx = 0, delta, diff, num_long_vals,
-        delta_bits, min_val, vlc_sel, start_val;
-    VLC *vlc_tab;
+        delta_bits, min_val, vlc_sel;
+    const Vlc *vlc_tab;
     Atrac3pChanParams *chan     = &ctx->channels[ch_num];
     Atrac3pChanParams *ref_chan = &ctx->channels[0];
 
-    switch (get_bits(gb, 2)) { /* switch according to coding mode */
+    switch (gb.bits(2)) { /* switch according to coding mode */
     case 0: /* coded using constant number of bits */
         for (i = 0; i < ctx->used_quant_units; i++)
-            chan->qu_sf_idx[i] = get_bits(gb, 6);
+            chan->qu_sf_idx[i] = gb.bits(6);
         break;
     case 1:
         if (ch_num) {
-            vlc_tab = &sf_vlc_tabs[get_bits(gb, 2)];
+            vlc_tab = &vlc_tables().sf[gb.bits(2)];
 
             for (i = 0; i < ctx->used_quant_units; i++) {
-                delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                delta = gb.vlc(*vlc_tab);
                 chan->qu_sf_idx[i] = (ref_chan->qu_sf_idx[i] + delta) & 0x3F;
             }
         } else {
-            weight_idx = get_bits(gb, 2);
+            weight_idx = gb.bits(2);
             if (weight_idx == 3) {
-                UNPACK_SF_VQ_SHAPE(gb, chan->qu_sf_idx, ctx->used_quant_units);
+                unpack_sf_vq_shape(gb, chan->qu_sf_idx, ctx->used_quant_units);
 
-                num_long_vals = get_bits(gb, 5);
-                delta_bits    = get_bits(gb, 2);
-                min_val       = get_bits(gb, 4) - 7;
+                num_long_vals = gb.bits(5);
+                delta_bits    = gb.bits(2);
+                min_val       = gb.bits(4) - 7;
 
                 for (i = 0; i < num_long_vals; i++)
                     chan->qu_sf_idx[i] = (chan->qu_sf_idx[i] +
-                                          get_bits(gb, 4) - 7) & 0x3F;
+                                          gb.bits(4) - 7) & 0x3F;
 
                 /* all others are: min_val + delta */
                 for (i = num_long_vals; i < ctx->used_quant_units; i++)
                     chan->qu_sf_idx[i] = (chan->qu_sf_idx[i] + min_val +
-                                          get_bitsz(gb, delta_bits)) & 0x3F;
+                                          gb.bitsz(delta_bits)) & 0x3F;
             } else {
-                num_long_vals = get_bits(gb, 5);
-                delta_bits    = get_bits(gb, 3);
-                min_val       = get_bits(gb, 6);
+                num_long_vals = gb.bits(5);
+                delta_bits    = gb.bits(3);
+                min_val       = gb.bits(6);
                 if (num_long_vals > ctx->used_quant_units || delta_bits == 7) {
-                    av_log(avctx, AV_LOG_ERROR,
-                           "SF mode 1: invalid parameters!\n");
-                    return AVERROR_INVALIDDATA;
+                    return kInvalidData;
                 }
 
                 /* read full-precision SF indexes */
                 for (i = 0; i < num_long_vals; i++)
-                    chan->qu_sf_idx[i] = get_bits(gb, 6);
+                    chan->qu_sf_idx[i] = gb.bits(6);
 
                 /* all others are: min_val + delta */
                 for (i = num_long_vals; i < ctx->used_quant_units; i++)
                     chan->qu_sf_idx[i] = (min_val +
-                                          get_bitsz(gb, delta_bits)) & 0x3F;
+                                          gb.bitsz(delta_bits)) & 0x3F;
             }
         }
         break;
     case 2:
         if (ch_num) {
-            vlc_tab = &sf_vlc_tabs[get_bits(gb, 2)];
+            vlc_tab = &vlc_tables().sf[gb.bits(2)];
 
-            delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+            delta = gb.vlc(*vlc_tab);
             chan->qu_sf_idx[0] = (ref_chan->qu_sf_idx[0] + delta) & 0x3F;
 
             for (i = 1; i < ctx->used_quant_units; i++) {
                 diff  = ref_chan->qu_sf_idx[i] - ref_chan->qu_sf_idx[i - 1];
-                delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                delta = gb.vlc(*vlc_tab);
                 chan->qu_sf_idx[i] = (chan->qu_sf_idx[i - 1] + diff + delta) & 0x3F;
             }
         } else {
-            vlc_tab = &sf_vlc_tabs[get_bits(gb, 2) + 4];
+            vlc_tab = &vlc_tables().sf[gb.bits(2) + 4];
 
-            UNPACK_SF_VQ_SHAPE(gb, chan->qu_sf_idx, ctx->used_quant_units);
+            unpack_sf_vq_shape(gb, chan->qu_sf_idx, ctx->used_quant_units);
 
             for (i = 0; i < ctx->used_quant_units; i++) {
-                delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                delta = gb.vlc(*vlc_tab);
                 chan->qu_sf_idx[i] = (chan->qu_sf_idx[i] +
                                       sign_extend(delta, 4)) & 0x3F;
             }
@@ -474,29 +491,29 @@ static int decode_channel_sf_idx(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
             for (i = 0; i < ctx->used_quant_units; i++)
                 chan->qu_sf_idx[i] = ref_chan->qu_sf_idx[i];
         } else {
-            weight_idx = get_bits(gb, 2);
-            vlc_sel    = get_bits(gb, 2);
-            vlc_tab    = &sf_vlc_tabs[vlc_sel];
+            weight_idx = gb.bits(2);
+            vlc_sel    = gb.bits(2);
+            vlc_tab    = &vlc_tables().sf[vlc_sel];
 
             if (weight_idx == 3) {
-                vlc_tab = &sf_vlc_tabs[vlc_sel + 4];
+                vlc_tab = &vlc_tables().sf[vlc_sel + 4];
 
-                UNPACK_SF_VQ_SHAPE(gb, chan->qu_sf_idx, ctx->used_quant_units);
+                unpack_sf_vq_shape(gb, chan->qu_sf_idx, ctx->used_quant_units);
 
-                diff               = (get_bits(gb, 4)    + 56)   & 0x3F;
+                diff               = (gb.bits(4)    + 56)   & 0x3F;
                 chan->qu_sf_idx[0] = (chan->qu_sf_idx[0] + diff) & 0x3F;
 
                 for (i = 1; i < ctx->used_quant_units; i++) {
-                    delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                    delta = gb.vlc(*vlc_tab);
                     diff               = (diff + sign_extend(delta, 4)) & 0x3F;
                     chan->qu_sf_idx[i] = (diff + chan->qu_sf_idx[i])    & 0x3F;
                 }
             } else {
                 /* 1st coefficient is coded directly */
-                chan->qu_sf_idx[0] = get_bits(gb, 6);
+                chan->qu_sf_idx[0] = gb.bits(6);
 
                 for (i = 1; i < ctx->used_quant_units; i++) {
-                    delta = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                    delta = gb.vlc(*vlc_tab);
                     chan->qu_sf_idx[i] = (chan->qu_sf_idx[i - 1] + delta) & 0x3F;
                 }
             }
@@ -505,7 +522,7 @@ static int decode_channel_sf_idx(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
     }
 
     if (weight_idx && weight_idx < 3)
-        return subtract_sf_weights(ctx, chan, weight_idx, avctx);
+        return subtract_sf_weights(ctx, chan, weight_idx);
 
     return 0;
 }
@@ -513,22 +530,21 @@ static int decode_channel_sf_idx(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode word length information for each channel.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     num_channels  number of channels to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_quant_wordlen(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                int num_channels, AVCodecContext *avctx)
+static int decode_quant_wordlen(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                int num_channels)
 {
     int ch_num, i, ret;
 
     for (ch_num = 0; ch_num < num_channels; ch_num++) {
-        memset(ctx->channels[ch_num].qu_wordlen, 0,
+        std::memset(ctx->channels[ch_num].qu_wordlen, 0,
                sizeof(ctx->channels[ch_num].qu_wordlen));
 
-        if ((ret = decode_channel_wordlen(gb, ctx, ch_num, avctx)) < 0)
+        if ((ret = decode_channel_wordlen(gb, ctx, ch_num)) < 0)
             return ret;
     }
 
@@ -546,14 +562,13 @@ static int decode_quant_wordlen(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode scale factor indexes for each channel.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     num_channels  number of channels to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_scale_factors(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                int num_channels, AVCodecContext *avctx)
+static int decode_scale_factors(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                int num_channels)
 {
     int ch_num, ret;
 
@@ -561,10 +576,10 @@ static int decode_scale_factors(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
         return 0;
 
     for (ch_num = 0; ch_num < num_channels; ch_num++) {
-        memset(ctx->channels[ch_num].qu_sf_idx, 0,
+        std::memset(ctx->channels[ch_num].qu_sf_idx, 0,
                sizeof(ctx->channels[ch_num].qu_sf_idx));
 
-        if ((ret = decode_channel_sf_idx(gb, ctx, ch_num, avctx)) < 0)
+        if ((ret = decode_channel_sf_idx(gb, ctx, ch_num)) < 0)
             return ret;
     }
 
@@ -574,132 +589,129 @@ static int decode_scale_factors(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode number of code table values.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int get_num_ct_values(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                             AVCodecContext *avctx)
+static int get_num_ct_values(BitReader &gb, Atrac3pChanUnitCtx *ctx)
 {
     int num_coded_vals;
 
-    if (get_bits1(gb)) {
-        num_coded_vals = get_bits(gb, 5);
+    if (gb.bit()) {
+        num_coded_vals = gb.bits(5);
         if (num_coded_vals > ctx->used_quant_units) {
-            av_log(avctx, AV_LOG_ERROR,
-                   "Invalid number of code table indexes: %d!\n", num_coded_vals);
-            return AVERROR_INVALIDDATA;
+            return kInvalidData;
         }
         return num_coded_vals;
     } else
         return ctx->used_quant_units;
 }
 
-#define DEC_CT_IDX_COMMON(OP)                                           \
-    num_vals = get_num_ct_values(gb, ctx, avctx);                       \
-    if (num_vals < 0)                                                   \
-        return num_vals;                                                \
-                                                                        \
-    for (i = 0; i < num_vals; i++) {                                    \
-        if (chan->qu_wordlen[i]) {                                      \
-            chan->qu_tab_idx[i] = OP;                                   \
-        } else if (ch_num && ref_chan->qu_wordlen[i])                   \
-            /* get clone master flag */                                 \
-            chan->qu_tab_idx[i] = get_bits1(gb);                        \
+/**
+ * Code table index of every coded quant unit (FFmpeg's DEC_CT_IDX_COMMON):
+ * `coding(i)` reads one; units without a word length but with a coded
+ * master unit get the clone flag.
+ */
+template <typename Coding>
+static int dec_ct_idx_common(BitReader &gb, Atrac3pChanUnitCtx *ctx, Atrac3pChanParams *chan,
+                             Atrac3pChanParams *ref_chan, int ch_num, Coding coding)
+{
+    const int num_vals = get_num_ct_values(gb, ctx);
+    if (num_vals < 0)
+        return num_vals;
+
+    for (int i = 0; i < num_vals; i++) {
+        if (chan->qu_wordlen[i]) {
+            chan->qu_tab_idx[i] = coding(i);
+        } else if (ch_num && ref_chan->qu_wordlen[i])
+            /* get clone master flag */
+            chan->qu_tab_idx[i] = gb.bit();
     }
-
-#define CODING_DIRECT get_bits(gb, num_bits)
-
-#define CODING_VLC get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1)
-
-#define CODING_VLC_DELTA                                                \
-    (!i) ? CODING_VLC                                                   \
-         : (pred + get_vlc2(gb, delta_vlc->table,                       \
-                            delta_vlc->bits, 1)) & mask;                \
-    pred = chan->qu_tab_idx[i]
-
-#define CODING_VLC_DIFF                                                 \
-    (ref_chan->qu_tab_idx[i] +                                          \
-     get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1)) & mask
+    return 0;
+}
 
 /**
  * Decode code table indexes for each quant unit of a channel.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     ch_num        channel to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_channel_code_tab(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                   int ch_num, AVCodecContext *avctx)
+static int decode_channel_code_tab(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                   int ch_num)
 {
-    int i, num_vals, num_bits, pred;
+    int num_bits, pred, ret = 0;
     int mask = ctx->use_full_table ? 7 : 3; /* mask for modular arithmetic */
-    VLC *vlc_tab, *delta_vlc;
+    const Vlc *vlc_tab, *delta_vlc;
     Atrac3pChanParams *chan     = &ctx->channels[ch_num];
     Atrac3pChanParams *ref_chan = &ctx->channels[0];
 
-    chan->table_type = get_bits1(gb);
+    chan->table_type = gb.bit();
 
-    switch (get_bits(gb, 2)) { /* switch according to coding mode */
+    switch (gb.bits(2)) { /* switch according to coding mode */
     case 0: /* directly coded */
         num_bits = ctx->use_full_table + 2;
-        DEC_CT_IDX_COMMON(CODING_DIRECT);
+        ret = dec_ct_idx_common(gb, ctx, chan, ref_chan, ch_num,
+                                [&](int) { return static_cast<int>(gb.bits(num_bits)); });
         break;
     case 1: /* entropy-coded */
-        vlc_tab = ctx->use_full_table ? &ct_vlc_tabs[1]
-                                      : ct_vlc_tabs;
-        DEC_CT_IDX_COMMON(CODING_VLC);
+        vlc_tab = ctx->use_full_table ? &vlc_tables().ct[1]
+                                      : vlc_tables().ct;
+        ret = dec_ct_idx_common(gb, ctx, chan, ref_chan, ch_num,
+                                [&](int) { return gb.vlc(*vlc_tab); });
         break;
     case 2: /* entropy-coded delta */
         if (ctx->use_full_table) {
-            vlc_tab   = &ct_vlc_tabs[1];
-            delta_vlc = &ct_vlc_tabs[2];
+            vlc_tab   = &vlc_tables().ct[1];
+            delta_vlc = &vlc_tables().ct[2];
         } else {
-            vlc_tab   = ct_vlc_tabs;
-            delta_vlc = ct_vlc_tabs;
+            vlc_tab   = vlc_tables().ct;
+            delta_vlc = vlc_tables().ct;
         }
         pred = 0;
-        DEC_CT_IDX_COMMON(CODING_VLC_DELTA);
+        ret = dec_ct_idx_common(gb, ctx, chan, ref_chan, ch_num, [&](int i) {
+            const int v = (!i) ? gb.vlc(*vlc_tab) : (pred + gb.vlc(*delta_vlc)) & mask;
+            pred = v;
+            return v;
+        });
         break;
     case 3: /* entropy-coded difference to master */
         if (ch_num) {
-            vlc_tab = ctx->use_full_table ? &ct_vlc_tabs[3]
-                                          : ct_vlc_tabs;
-            DEC_CT_IDX_COMMON(CODING_VLC_DIFF);
+            vlc_tab = ctx->use_full_table ? &vlc_tables().ct[3]
+                                          : vlc_tables().ct;
+            ret = dec_ct_idx_common(gb, ctx, chan, ref_chan, ch_num,
+                                    [&](int i) { return (ref_chan->qu_tab_idx[i] + gb.vlc(*vlc_tab)) & mask; });
         }
         break;
     }
 
-    return 0;
+    return ret;
 }
 
 /**
  * Decode code table indexes for each channel.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     num_channels  number of channels to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_code_table_indexes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                     int num_channels, AVCodecContext *avctx)
+static int decode_code_table_indexes(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                     int num_channels)
 {
     int ch_num, ret;
 
     if (!ctx->used_quant_units)
         return 0;
 
-    ctx->use_full_table = get_bits1(gb);
+    ctx->use_full_table = gb.bit();
 
     for (ch_num = 0; ch_num < num_channels; ch_num++) {
-        memset(ctx->channels[ch_num].qu_tab_idx, 0,
+        std::memset(ctx->channels[ch_num].qu_tab_idx, 0,
                sizeof(ctx->channels[ch_num].qu_tab_idx));
 
-        if ((ret = decode_channel_code_tab(gb, ctx, ch_num, avctx)) < 0)
+        if ((ret = decode_channel_code_tab(gb, ctx, ch_num)) < 0)
             return ret;
     }
 
@@ -712,14 +724,14 @@ static int decode_code_table_indexes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
  * This is a generalized version for all known coding modes.
  * Its speed can be improved by creating separate functions for each mode.
  *
- * @param[in]   gb          the GetBit context
+ * @param[in]   gb          the bit reader
  * @param[in]   tab         code table telling how to decode spectral lines
  * @param[in]   vlc_tab     ptr to the huffman table associated with the code table
  * @param[out]  out         pointer to buffer where decoded data should be stored
  * @param[in]   num_specs   number of spectral lines to decode
  */
-static void decode_qu_spectra(GetBitContext *gb, const Atrac3pSpecCodeTab *tab,
-                              VLC *vlc_tab, int16_t *out, const int num_specs)
+static void decode_qu_spectra(BitReader &gb, const Atrac3pSpecCodeTab *tab,
+                              const Vlc *vlc_tab, int16_t *out, const int num_specs)
 {
     int i, j, pos, cf;
     int group_size = tab->group_size;
@@ -729,15 +741,15 @@ static void decode_qu_spectra(GetBitContext *gb, const Atrac3pSpecCodeTab *tab,
     unsigned val;
 
     for (pos = 0; pos < num_specs;) {
-        if (group_size == 1 || get_bits1(gb)) {
+        if (group_size == 1 || gb.bit()) {
             for (j = 0; j < group_size; j++) {
-                val = get_vlc2(gb, vlc_tab->table, vlc_tab->bits, 1);
+                val = gb.vlc(*vlc_tab);
 
                 for (i = 0; i < num_coeffs; i++) {
-                    cf = av_mod_uintp2(val, bits);
+                    cf = static_cast<int>(val & ((1U << bits) - 1));
                     if (is_signed)
                         cf = sign_extend(cf, bits);
-                    else if (cf && get_bits1(gb))
+                    else if (cf && gb.bit())
                         cf = -cf;
 
                     out[pos++] = cf;
@@ -752,13 +764,12 @@ static void decode_qu_spectra(GetBitContext *gb, const Atrac3pSpecCodeTab *tab,
 /**
  * Decode huffman-coded IMDCT spectrum for all channels.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     num_channels  number of channels to process
- * @param[in]     avctx         ptr to the AVCodecContext
  */
-static void decode_spectrum(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                            int num_channels, AVCodecContext *avctx)
+static void decode_spectrum(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                            int num_channels)
 {
     int i, ch_num, qu, wordlen, codetab, tab_index, num_specs;
     const Atrac3pSpecCodeTab *tab;
@@ -767,14 +778,14 @@ static void decode_spectrum(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
     for (ch_num = 0; ch_num < num_channels; ch_num++) {
         chan = &ctx->channels[ch_num];
 
-        memset(chan->spectrum, 0, sizeof(chan->spectrum));
+        std::memset(chan->spectrum, 0, sizeof(chan->spectrum));
 
         /* set power compensation level to disabled */
-        memset(chan->power_levs, ATRAC3P_POWER_COMP_OFF, sizeof(chan->power_levs));
+        std::memset(chan->power_levs, ATRAC3P_POWER_COMP_OFF, sizeof(chan->power_levs));
 
         for (qu = 0; qu < ctx->used_quant_units; qu++) {
-            num_specs = ff_atrac3p_qu_to_spec_pos[qu + 1] -
-                        ff_atrac3p_qu_to_spec_pos[qu];
+            num_specs = qu_to_spec_pos[qu + 1] -
+                        qu_to_spec_pos[qu];
 
             wordlen = chan->qu_wordlen[qu];
             codetab = chan->qu_tab_idx[qu];
@@ -785,15 +796,15 @@ static void decode_spectrum(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                 tab_index = (chan->table_type * 8 + codetab) * 7 + wordlen - 1;
                 tab       = &atrac3p_spectra_tabs[tab_index];
 
-                decode_qu_spectra(gb, tab, &spec_vlc_tabs[tab_index],
-                                  &chan->spectrum[ff_atrac3p_qu_to_spec_pos[qu]],
+                decode_qu_spectra(gb, tab, &vlc_tables().spec[tab_index],
+                                  &chan->spectrum[qu_to_spec_pos[qu]],
                                   num_specs);
             } else if (ch_num && ctx->channels[0].qu_wordlen[qu] && !codetab) {
                 /* copy coefficients from master */
-                memcpy(&chan->spectrum[ff_atrac3p_qu_to_spec_pos[qu]],
-                       &ctx->channels[0].spectrum[ff_atrac3p_qu_to_spec_pos[qu]],
+                std::memcpy(&chan->spectrum[qu_to_spec_pos[qu]],
+                       &ctx->channels[0].spectrum[qu_to_spec_pos[qu]],
                        num_specs *
-                       sizeof(chan->spectrum[ff_atrac3p_qu_to_spec_pos[qu]]));
+                       sizeof(chan->spectrum[qu_to_spec_pos[qu]]));
                 chan->qu_wordlen[qu] = ctx->channels[0].qu_wordlen[qu];
             }
         }
@@ -805,7 +816,7 @@ static void decode_spectrum(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
         if (ctx->used_quant_units > 2) {
             num_specs = atrac3p_subband_to_num_powgrps[ctx->num_coded_subbands - 1];
             for (i = 0; i < num_specs; i++)
-                chan->power_levs[i] = get_bits(gb, 4);
+                chan->power_levs[i] = gb.bits(4);
         }
     }
 }
@@ -818,24 +829,24 @@ static void decode_spectrum(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
  * Otherwise, all necessary bits will be directly stored
  * prefixed by two signal bits = 1,1.
  *
- * @param[in]   gb              ptr to the GetBitContext
+ * @param[in]   gb              the bit reader
  * @param[out]  out             where to place decoded flags
  * @param[in]   num_flags       number of flags to process
  * @return: 0 = all flag bits are zero, 1 = there is at least one non-zero flag bit
  */
-static int get_subband_flags(GetBitContext *gb, uint8_t *out, int num_flags)
+static int get_subband_flags(BitReader &gb, uint8_t *out, int num_flags)
 {
     int i, result;
 
-    memset(out, 0, num_flags);
+    std::memset(out, 0, num_flags);
 
-    result = get_bits1(gb);
+    result = gb.bit();
     if (result) {
-        if (get_bits1(gb))
+        if (gb.bit())
             for (i = 0; i < num_flags; i++)
-                out[i] = get_bits1(gb);
+                out[i] = gb.bit();
         else
-            memset(out, 1, num_flags);
+            std::memset(out, 1, num_flags);
     }
 
     return result;
@@ -844,11 +855,11 @@ static int get_subband_flags(GetBitContext *gb, uint8_t *out, int num_flags)
 /**
  * Decode mdct window shape flags for all channels.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     num_channels  number of channels to process
  */
-static void decode_window_shape(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static void decode_window_shape(BitReader &gb, Atrac3pChanUnitCtx *ctx,
                                 int num_channels)
 {
     int ch_num;
@@ -861,46 +872,42 @@ static void decode_window_shape(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode number of gain control points.
  *
- * @param[in]     gb              the GetBit context
+ * @param[in]     gb              the bit reader
  * @param[in,out] ctx             ptr to the channel unit context
  * @param[in]     ch_num          channel to process
  * @param[in]     coded_subbands  number of subbands to process
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_gainc_npoints(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static int decode_gainc_npoints(BitReader &gb, Atrac3pChanUnitCtx *ctx,
                                 int ch_num, int coded_subbands)
 {
     int i, delta, delta_bits, min_val;
     Atrac3pChanParams *chan     = &ctx->channels[ch_num];
     Atrac3pChanParams *ref_chan = &ctx->channels[0];
 
-    switch (get_bits(gb, 2)) { /* switch according to coding mode */
+    switch (gb.bits(2)) { /* switch according to coding mode */
     case 0: /* fixed-length coding */
         for (i = 0; i < coded_subbands; i++)
-            chan->gain_data[i].num_points = get_bits(gb, 3);
+            chan->gain_data[i].num_points = gb.bits(3);
         break;
     case 1: /* variable-length coding */
         for (i = 0; i < coded_subbands; i++)
             chan->gain_data[i].num_points =
-                get_vlc2(gb, gain_vlc_tabs[0].table,
-                         gain_vlc_tabs[0].bits, 1);
+                gb.vlc(vlc_tables().gain[0]);
         break;
     case 2:
         if (ch_num) { /* VLC modulo delta to master channel */
             for (i = 0; i < coded_subbands; i++) {
-                delta = get_vlc2(gb, gain_vlc_tabs[1].table,
-                                 gain_vlc_tabs[1].bits, 1);
+                delta = gb.vlc(vlc_tables().gain[1]);
                 chan->gain_data[i].num_points =
                     (ref_chan->gain_data[i].num_points + delta) & 7;
             }
         } else { /* VLC modulo delta to previous */
             chan->gain_data[0].num_points =
-                get_vlc2(gb, gain_vlc_tabs[0].table,
-                         gain_vlc_tabs[0].bits, 1);
+                gb.vlc(vlc_tables().gain[0]);
 
             for (i = 1; i < coded_subbands; i++) {
-                delta = get_vlc2(gb, gain_vlc_tabs[1].table,
-                                 gain_vlc_tabs[1].bits, 1);
+                delta = gb.vlc(vlc_tables().gain[1]);
                 chan->gain_data[i].num_points =
                     (chan->gain_data[i - 1].num_points + delta) & 7;
             }
@@ -912,13 +919,13 @@ static int decode_gainc_npoints(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                 chan->gain_data[i].num_points =
                     ref_chan->gain_data[i].num_points;
         } else { /* shorter delta to min */
-            delta_bits = get_bits(gb, 2);
-            min_val    = get_bits(gb, 3);
+            delta_bits = gb.bits(2);
+            min_val    = gb.bits(3);
 
             for (i = 0; i < coded_subbands; i++) {
-                chan->gain_data[i].num_points = min_val + get_bitsz(gb, delta_bits);
+                chan->gain_data[i].num_points = min_val + gb.bitsz(delta_bits);
                 if (chan->gain_data[i].num_points > 7)
-                    return AVERROR_INVALIDDATA;
+                    return kInvalidData;
             }
         }
     }
@@ -943,23 +950,21 @@ static inline void gainc_level_mode3s(AtracGainInfo *dst, AtracGainInfo *ref)
 /**
  * Implements coding mode 1 (master) for gain compensation levels.
  *
- * @param[in]     gb     the GetBit context
+ * @param[in]     gb     the bit reader
  * @param[in]     ctx    ptr to the channel unit context
  * @param[out]    dst    ptr to the output array
  */
-static inline void gainc_level_mode1m(GetBitContext *gb,
-                                      Atrac3pChanUnitCtx *ctx,
+static inline void gainc_level_mode1m(BitReader &gb,
+                                      [[maybe_unused]] Atrac3pChanUnitCtx *ctx,
                                       AtracGainInfo *dst)
 {
     int i, delta;
 
     if (dst->num_points > 0)
-        dst->lev_code[0] = get_vlc2(gb, gain_vlc_tabs[2].table,
-                                    gain_vlc_tabs[2].bits, 1);
+        dst->lev_code[0] = gb.vlc(vlc_tables().gain[2]);
 
     for (i = 1; i < dst->num_points; i++) {
-        delta = get_vlc2(gb, gain_vlc_tabs[3].table,
-                         gain_vlc_tabs[3].bits, 1);
+        delta = gb.vlc(vlc_tables().gain[3]);
         dst->lev_code[i] = (dst->lev_code[i - 1] + delta) & 0xF;
     }
 }
@@ -967,31 +972,30 @@ static inline void gainc_level_mode1m(GetBitContext *gb,
 /**
  * Decode level code for each gain control point.
  *
- * @param[in]     gb              the GetBit context
+ * @param[in]     gb              the bit reader
  * @param[in,out] ctx             ptr to the channel unit context
  * @param[in]     ch_num          channel to process
  * @param[in]     coded_subbands  number of subbands to process
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_gainc_levels(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static int decode_gainc_levels(BitReader &gb, Atrac3pChanUnitCtx *ctx,
                                int ch_num, int coded_subbands)
 {
     int sb, i, delta, delta_bits, min_val, pred;
     Atrac3pChanParams *chan     = &ctx->channels[ch_num];
     Atrac3pChanParams *ref_chan = &ctx->channels[0];
 
-    switch (get_bits(gb, 2)) { /* switch according to coding mode */
+    switch (gb.bits(2)) { /* switch according to coding mode */
     case 0: /* fixed-length coding */
         for (sb = 0; sb < coded_subbands; sb++)
             for (i = 0; i < chan->gain_data[sb].num_points; i++)
-                chan->gain_data[sb].lev_code[i] = get_bits(gb, 4);
+                chan->gain_data[sb].lev_code[i] = gb.bits(4);
         break;
     case 1:
         if (ch_num) { /* VLC modulo delta to master channel */
             for (sb = 0; sb < coded_subbands; sb++)
                 for (i = 0; i < chan->gain_data[sb].num_points; i++) {
-                    delta = get_vlc2(gb, gain_vlc_tabs[5].table,
-                                     gain_vlc_tabs[5].bits, 1);
+                    delta = gb.vlc(vlc_tables().gain[5]);
                     pred = (i >= ref_chan->gain_data[sb].num_points)
                            ? 7 : ref_chan->gain_data[sb].lev_code[i];
                     chan->gain_data[sb].lev_code[i] = (pred + delta) & 0xF;
@@ -1005,7 +1009,7 @@ static int decode_gainc_levels(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
         if (ch_num) { /* VLC modulo delta to previous or clone master */
             for (sb = 0; sb < coded_subbands; sb++)
                 if (chan->gain_data[sb].num_points > 0) {
-                    if (get_bits1(gb))
+                    if (gb.bit())
                         gainc_level_mode1m(gb, ctx, &chan->gain_data[sb]);
                     else
                         gainc_level_mode3s(&chan->gain_data[sb],
@@ -1017,8 +1021,7 @@ static int decode_gainc_levels(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 
             for (sb = 1; sb < coded_subbands; sb++)
                 for (i = 0; i < chan->gain_data[sb].num_points; i++) {
-                    delta = get_vlc2(gb, gain_vlc_tabs[4].table,
-                                     gain_vlc_tabs[4].bits, 1);
+                    delta = gb.vlc(vlc_tables().gain[4]);
                     pred = (i >= chan->gain_data[sb - 1].num_points)
                            ? 7 : chan->gain_data[sb - 1].lev_code[i];
                     chan->gain_data[sb].lev_code[i] = (pred + delta) & 0xF;
@@ -1031,14 +1034,14 @@ static int decode_gainc_levels(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                 gainc_level_mode3s(&chan->gain_data[sb],
                                    &ref_chan->gain_data[sb]);
         } else { /* shorter delta to min */
-            delta_bits = get_bits(gb, 2);
-            min_val    = get_bits(gb, 4);
+            delta_bits = gb.bits(2);
+            min_val    = gb.bits(4);
 
             for (sb = 0; sb < coded_subbands; sb++)
                 for (i = 0; i < chan->gain_data[sb].num_points; i++) {
-                    chan->gain_data[sb].lev_code[i] = min_val + get_bitsz(gb, delta_bits);
+                    chan->gain_data[sb].lev_code[i] = min_val + gb.bitsz(delta_bits);
                     if (chan->gain_data[sb].lev_code[i] > 15)
-                        return AVERROR_INVALIDDATA;
+                        return kInvalidData;
                 }
         }
         break;
@@ -1050,52 +1053,52 @@ static int decode_gainc_levels(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Implements coding mode 0 for gain compensation locations.
  *
- * @param[in]     gb     the GetBit context
+ * @param[in]     gb     the bit reader
  * @param[in]     ctx    ptr to the channel unit context
  * @param[out]    dst    ptr to the output array
  * @param[in]     pos    position of the value to be processed
  */
-static inline void gainc_loc_mode0(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static inline void gainc_loc_mode0(BitReader &gb, [[maybe_unused]] Atrac3pChanUnitCtx *ctx,
                                    AtracGainInfo *dst, int pos)
 {
     int delta_bits;
 
     if (!pos || dst->loc_code[pos - 1] < 15)
-        dst->loc_code[pos] = get_bits(gb, 5);
+        dst->loc_code[pos] = gb.bits(5);
     else if (dst->loc_code[pos - 1] >= 30)
         dst->loc_code[pos] = 31;
     else {
-        delta_bits         = av_log2(30 - dst->loc_code[pos - 1]) + 1;
+        delta_bits         = log2_floor(30 - dst->loc_code[pos - 1]) + 1;
         dst->loc_code[pos] = dst->loc_code[pos - 1] +
-                             get_bits(gb, delta_bits) + 1;
+                             gb.bits(delta_bits) + 1;
     }
 }
 
 /**
  * Implements coding mode 1 for gain compensation locations.
  *
- * @param[in]     gb     the GetBit context
+ * @param[in]     gb     the bit reader
  * @param[in]     ctx    ptr to the channel unit context
  * @param[out]    dst    ptr to the output array
  */
-static inline void gainc_loc_mode1(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static inline void gainc_loc_mode1(BitReader &gb, [[maybe_unused]] Atrac3pChanUnitCtx *ctx,
                                    AtracGainInfo *dst)
 {
     int i;
-    VLC *tab;
+    const Vlc *tab;
 
     if (dst->num_points > 0) {
         /* 1st coefficient is stored directly */
-        dst->loc_code[0] = get_bits(gb, 5);
+        dst->loc_code[0] = gb.bits(5);
 
         for (i = 1; i < dst->num_points; i++) {
             /* switch VLC according to the curve direction
              * (ascending/descending) */
             tab              = (dst->lev_code[i] <= dst->lev_code[i - 1])
-                               ? &gain_vlc_tabs[7]
-                               : &gain_vlc_tabs[9];
+                               ? &vlc_tables().gain[7]
+                               : &vlc_tables().gain[9];
             dst->loc_code[i] = dst->loc_code[i - 1] +
-                               get_vlc2(gb, tab->table, tab->bits, 1);
+                               gb.vlc(*tab);
         }
     }
 }
@@ -1103,24 +1106,22 @@ static inline void gainc_loc_mode1(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode location code for each gain control point.
  *
- * @param[in]     gb              the GetBit context
+ * @param[in]     gb              the bit reader
  * @param[in,out] ctx             ptr to the channel unit context
  * @param[in]     ch_num          channel to process
  * @param[in]     coded_subbands  number of subbands to process
- * @param[in]     avctx           ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                  int ch_num, int coded_subbands,
-                                  AVCodecContext *avctx)
+static int decode_gainc_loc_codes(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                  int ch_num, int coded_subbands)
 {
     int sb, i, delta, delta_bits, min_val, pred, more_than_ref;
     AtracGainInfo *dst, *ref;
-    VLC *tab;
+    const Vlc *tab;
     Atrac3pChanParams *chan     = &ctx->channels[ch_num];
     Atrac3pChanParams *ref_chan = &ctx->channels[0];
 
-    switch (get_bits(gb, 2)) { /* switch according to coding mode */
+    switch (gb.bits(2)) { /* switch according to coding mode */
     case 0: /* sequence of numbers in ascending order */
         for (sb = 0; sb < coded_subbands; sb++)
             for (i = 0; i < chan->gain_data[sb].num_points; i++)
@@ -1135,8 +1136,7 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                 ref = &ref_chan->gain_data[sb];
 
                 /* 1st value is vlc-coded modulo delta to master */
-                delta = get_vlc2(gb, gain_vlc_tabs[10].table,
-                                 gain_vlc_tabs[10].bits, 1);
+                delta = gb.vlc(vlc_tables().gain[10]);
                 pred = ref->num_points > 0 ? ref->loc_code[0] : 0;
                 dst->loc_code[0] = (pred + delta) & 0x1F;
 
@@ -1146,19 +1146,18 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                         /* ascending curve */
                         if (more_than_ref) {
                             delta =
-                                get_vlc2(gb, gain_vlc_tabs[9].table,
-                                         gain_vlc_tabs[9].bits, 1);
+                                gb.vlc(vlc_tables().gain[9]);
                             dst->loc_code[i] = dst->loc_code[i - 1] + delta;
                         } else {
-                            if (get_bits1(gb))
+                            if (gb.bit())
                                 gainc_loc_mode0(gb, ctx, dst, i);  // direct coding
                             else
                                 dst->loc_code[i] = ref->loc_code[i];  // clone master
                         }
                     } else { /* descending curve */
-                        tab   = more_than_ref ? &gain_vlc_tabs[7]
-                                              : &gain_vlc_tabs[10];
-                        delta = get_vlc2(gb, tab->table, tab->bits, 1);
+                        tab   = more_than_ref ? &vlc_tables().gain[7]
+                                              : &vlc_tables().gain[10];
+                        delta = gb.vlc(*tab);
                         if (more_than_ref)
                             dst->loc_code[i] = dst->loc_code[i - 1] + delta;
                         else
@@ -1177,7 +1176,7 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                     continue;
                 dst = &chan->gain_data[sb];
                 ref = &ref_chan->gain_data[sb];
-                if (dst->num_points > ref->num_points || get_bits1(gb))
+                if (dst->num_points > ref->num_points || gb.bit())
                     gainc_loc_mode1(gb, ctx, dst);
                 else /* clone master for the whole subband */
                     for (i = 0; i < chan->gain_data[sb].num_points; i++)
@@ -1195,8 +1194,7 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 
                 /* 1st value is vlc-coded modulo delta to the corresponding
                  * value of the previous subband if any or zero */
-                delta = get_vlc2(gb, gain_vlc_tabs[6].table,
-                                 gain_vlc_tabs[6].bits, 1);
+                delta = gb.vlc(vlc_tables().gain[6]);
                 pred             = dst[-1].num_points > 0
                                    ? dst[-1].loc_code[0] : 0;
                 dst->loc_code[0] = (pred + delta) & 0x1F;
@@ -1205,9 +1203,9 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                     more_than_ref = i >= dst[-1].num_points;
                     /* Select VLC table according to curve direction and
                      * presence of prediction. */
-                    tab = &gain_vlc_tabs[(dst->lev_code[i] > dst->lev_code[i - 1]) *
+                    tab = &vlc_tables().gain[(dst->lev_code[i] > dst->lev_code[i - 1]) *
                                                    2 + more_than_ref + 6];
-                    delta = get_vlc2(gb, tab->table, tab->bits, 1);
+                    delta = gb.vlc(*tab);
                     if (more_than_ref)
                         dst->loc_code[i] = dst->loc_code[i - 1] + delta;
                     else
@@ -1227,13 +1225,13 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                             ref_chan->gain_data[sb].loc_code[i];
                 }
         } else { /* shorter delta to min */
-            delta_bits = get_bits(gb, 2) + 1;
-            min_val    = get_bits(gb, 5);
+            delta_bits = gb.bits(2) + 1;
+            min_val    = gb.bits(5);
 
             for (sb = 0; sb < coded_subbands; sb++)
                 for (i = 0; i < chan->gain_data[sb].num_points; i++)
                     chan->gain_data[sb].loc_code[i] = min_val + i +
-                                                      get_bits(gb, delta_bits);
+                                                      gb.bits(delta_bits);
         }
         break;
     }
@@ -1244,10 +1242,7 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
         for (i = 0; i < chan->gain_data[sb].num_points; i++) {
             if (dst->loc_code[i] < 0 || dst->loc_code[i] > 31 ||
                 (i && dst->loc_code[i] <= dst->loc_code[i - 1])) {
-                av_log(avctx, AV_LOG_ERROR,
-                       "Invalid gain location: ch=%d, sb=%d, pos=%d, val=%d\n",
-                       ch_num, sb, i, dst->loc_code[i]);
-                return AVERROR_INVALIDDATA;
+                return kInvalidData;
             }
         }
     }
@@ -1258,31 +1253,30 @@ static int decode_gainc_loc_codes(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode gain control data for all channels.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     num_channels  number of channels to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_gainc_data(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                             int num_channels, AVCodecContext *avctx)
+static int decode_gainc_data(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                             int num_channels)
 {
     int ch_num, coded_subbands, sb, ret;
 
     for (ch_num = 0; ch_num < num_channels; ch_num++) {
-        memset(ctx->channels[ch_num].gain_data, 0,
+        std::memset(ctx->channels[ch_num].gain_data, 0,
                sizeof(*ctx->channels[ch_num].gain_data) * ATRAC3P_SUBBANDS);
 
-        if (get_bits1(gb)) { /* gain control data present? */
-            coded_subbands = get_bits(gb, 4) + 1;
-            if (get_bits1(gb)) /* is high band gain data replication on? */
-                ctx->channels[ch_num].num_gain_subbands = get_bits(gb, 4) + 1;
+        if (gb.bit()) { /* gain control data present? */
+            coded_subbands = gb.bits(4) + 1;
+            if (gb.bit()) /* is high band gain data replication on? */
+                ctx->channels[ch_num].num_gain_subbands = gb.bits(4) + 1;
             else
                 ctx->channels[ch_num].num_gain_subbands = coded_subbands;
 
             if ((ret = decode_gainc_npoints(gb, ctx, ch_num, coded_subbands)) < 0 ||
                 (ret = decode_gainc_levels(gb, ctx, ch_num, coded_subbands))  < 0 ||
-                (ret = decode_gainc_loc_codes(gb, ctx, ch_num, coded_subbands, avctx)) < 0)
+                (ret = decode_gainc_loc_codes(gb, ctx, ch_num, coded_subbands)) < 0)
                 return ret;
 
             if (coded_subbands > 0) { /* propagate gain data if requested */
@@ -1301,29 +1295,29 @@ static int decode_gainc_data(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode envelope for all tones of a channel.
  *
- * @param[in]     gb                the GetBit context
+ * @param[in]     gb                the bit reader
  * @param[in,out] ctx               ptr to the channel unit context
  * @param[in]     ch_num            channel to process
  * @param[in]     band_has_tones    ptr to an array of per-band-flags:
  *                                  1 - tone data present
  */
-static void decode_tones_envelope(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static void decode_tones_envelope(BitReader &gb, Atrac3pChanUnitCtx *ctx,
                                   int ch_num, int band_has_tones[])
 {
     int sb;
     Atrac3pWavesData *dst = ctx->channels[ch_num].tones_info;
     Atrac3pWavesData *ref = ctx->channels[0].tones_info;
 
-    if (!ch_num || !get_bits1(gb)) { /* mode 0: fixed-length coding */
+    if (!ch_num || !gb.bit()) { /* mode 0: fixed-length coding */
         for (sb = 0; sb < ctx->waves_info->num_tone_bands; sb++) {
             if (!band_has_tones[sb])
                 continue;
-            dst[sb].pend_env.has_start_point = get_bits1(gb);
+            dst[sb].pend_env.has_start_point = gb.bit();
             dst[sb].pend_env.start_pos       = dst[sb].pend_env.has_start_point
-                                               ? get_bits(gb, 5) : -1;
-            dst[sb].pend_env.has_stop_point  = get_bits1(gb);
+                                               ? gb.bits(5) : -1;
+            dst[sb].pend_env.has_stop_point  = gb.bit();
             dst[sb].pend_env.stop_pos        = dst[sb].pend_env.has_stop_point
-                                               ? get_bits(gb, 5) : 32;
+                                               ? gb.bits(5) : 32;
         }
     } else { /* mode 1(slave only): copy master */
         for (sb = 0; sb < ctx->waves_info->num_tone_bands; sb++) {
@@ -1340,41 +1334,37 @@ static void decode_tones_envelope(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode number of tones for each subband of a channel.
  *
- * @param[in]     gb                the GetBit context
+ * @param[in]     gb                the bit reader
  * @param[in,out] ctx               ptr to the channel unit context
  * @param[in]     ch_num            channel to process
  * @param[in]     band_has_tones    ptr to an array of per-band-flags:
  *                                  1 - tone data present
- * @param[in]     avctx             ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_band_numwavs(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                               int ch_num, int band_has_tones[],
-                               AVCodecContext *avctx)
+static int decode_band_numwavs(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                               int ch_num, int band_has_tones[])
 {
     int mode, sb, delta;
     Atrac3pWavesData *dst = ctx->channels[ch_num].tones_info;
     Atrac3pWavesData *ref = ctx->channels[0].tones_info;
 
-    mode = get_bits(gb, ch_num + 1);
+    mode = gb.bits(ch_num + 1);
     switch (mode) {
     case 0: /** fixed-length coding */
         for (sb = 0; sb < ctx->waves_info->num_tone_bands; sb++)
             if (band_has_tones[sb])
-                dst[sb].num_wavs = get_bits(gb, 4);
+                dst[sb].num_wavs = gb.bits(4);
         break;
     case 1: /** variable-length coding */
         for (sb = 0; sb < ctx->waves_info->num_tone_bands; sb++)
             if (band_has_tones[sb])
                 dst[sb].num_wavs =
-                    get_vlc2(gb, tone_vlc_tabs[1].table,
-                             tone_vlc_tabs[1].bits, 1);
+                    gb.vlc(vlc_tables().tone[1]);
         break;
     case 2: /** VLC modulo delta to master (slave only) */
         for (sb = 0; sb < ctx->waves_info->num_tone_bands; sb++)
             if (band_has_tones[sb]) {
-                delta = get_vlc2(gb, tone_vlc_tabs[2].table,
-                                 tone_vlc_tabs[2].bits, 1);
+                delta = gb.vlc(vlc_tables().tone[2]);
                 delta = sign_extend(delta, 3);
                 dst[sb].num_wavs = (ref[sb].num_wavs + delta) & 0xF;
             }
@@ -1390,11 +1380,7 @@ static int decode_band_numwavs(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
     for (sb = 0; sb < ctx->waves_info->num_tone_bands; sb++)
         if (band_has_tones[sb]) {
             if (ctx->waves_info->tones_index + dst[sb].num_wavs > 48) {
-                av_log(avctx, AV_LOG_ERROR,
-                       "Too many tones: %d (max. 48), frame: %d!\n",
-                       ctx->waves_info->tones_index + dst[sb].num_wavs,
-                       avctx->frame_number);
-                return AVERROR_INVALIDDATA;
+                return kInvalidData;
             }
             dst[sb].start_index           = ctx->waves_info->tones_index;
             ctx->waves_info->tones_index += dst[sb].num_wavs;
@@ -1406,13 +1392,13 @@ static int decode_band_numwavs(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode frequency information for each subband of a channel.
  *
- * @param[in]     gb                the GetBit context
+ * @param[in]     gb                the bit reader
  * @param[in,out] ctx               ptr to the channel unit context
  * @param[in]     ch_num            channel to process
  * @param[in]     band_has_tones    ptr to an array of per-band-flags:
  *                                  1 - tone data present
  */
-static void decode_tones_frequency(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static void decode_tones_frequency(BitReader &gb, Atrac3pChanUnitCtx *ctx,
                                    int ch_num, int band_has_tones[])
 {
     int sb, i, direction, nbits, pred, delta;
@@ -1420,26 +1406,26 @@ static void decode_tones_frequency(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
     Atrac3pWavesData *dst = ctx->channels[ch_num].tones_info;
     Atrac3pWavesData *ref = ctx->channels[0].tones_info;
 
-    if (!ch_num || !get_bits1(gb)) { /* mode 0: fixed-length coding */
+    if (!ch_num || !gb.bit()) { /* mode 0: fixed-length coding */
         for (sb = 0; sb < ctx->waves_info->num_tone_bands; sb++) {
             if (!band_has_tones[sb] || !dst[sb].num_wavs)
                 continue;
             iwav      = &ctx->waves_info->waves[dst[sb].start_index];
-            direction = (dst[sb].num_wavs > 1) ? get_bits1(gb) : 0;
+            direction = (dst[sb].num_wavs > 1) ? gb.bit() : 0;
             if (direction) { /** packed numbers in descending order */
                 if (dst[sb].num_wavs)
-                    iwav[dst[sb].num_wavs - 1].freq_index = get_bits(gb, 10);
+                    iwav[dst[sb].num_wavs - 1].freq_index = gb.bits(10);
                 for (i = dst[sb].num_wavs - 2; i >= 0 ; i--) {
-                    nbits = av_log2(iwav[i+1].freq_index) + 1;
-                    iwav[i].freq_index = get_bits(gb, nbits);
+                    nbits = log2_floor(iwav[i+1].freq_index) + 1;
+                    iwav[i].freq_index = gb.bits(nbits);
                 }
             } else { /** packed numbers in ascending order */
                 for (i = 0; i < dst[sb].num_wavs; i++) {
                     if (!i || iwav[i - 1].freq_index < 512)
-                        iwav[i].freq_index = get_bits(gb, 10);
+                        iwav[i].freq_index = gb.bits(10);
                     else {
-                        nbits = av_log2(1023 - iwav[i - 1].freq_index) + 1;
-                        iwav[i].freq_index = get_bits(gb, nbits) +
+                        nbits = log2_floor(1023 - iwav[i - 1].freq_index) + 1;
+                        iwav[i].freq_index = gb.bits(nbits) +
                                              1024 - (1 << nbits);
                     }
                 }
@@ -1452,8 +1438,7 @@ static void decode_tones_frequency(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
             iwav = &ctx->waves_info->waves[ref[sb].start_index];
             owav = &ctx->waves_info->waves[dst[sb].start_index];
             for (i = 0; i < dst[sb].num_wavs; i++) {
-                delta = get_vlc2(gb, tone_vlc_tabs[6].table,
-                                 tone_vlc_tabs[6].bits, 1);
+                delta = gb.vlc(vlc_tables().tone[6]);
                 delta = sign_extend(delta, 8);
                 pred  = (i < ref[sb].num_wavs) ? iwav[i].freq_index :
                         (ref[sb].num_wavs ? iwav[ref[sb].num_wavs - 1].freq_index : 0);
@@ -1466,13 +1451,13 @@ static void decode_tones_frequency(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode amplitude information for each subband of a channel.
  *
- * @param[in]     gb                the GetBit context
+ * @param[in]     gb                the bit reader
  * @param[in,out] ctx               ptr to the channel unit context
  * @param[in]     ch_num            channel to process
  * @param[in]     band_has_tones    ptr to an array of per-band-flags:
  *                                  1 - tone data present
  */
-static void decode_tones_amplitude(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static void decode_tones_amplitude(BitReader &gb, Atrac3pChanUnitCtx *ctx,
                                    int ch_num, int band_has_tones[])
 {
     int mode, sb, j, i, diff, maxdiff, fi, delta, pred;
@@ -1489,7 +1474,7 @@ static void decode_tones_amplitude(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
             wref = &ctx->waves_info->waves[ref[sb].start_index];
             for (j = 0; j < dst[sb].num_wavs; j++) {
                 for (i = 0, fi = 0, maxdiff = 1024; i < ref[sb].num_wavs; i++) {
-                    diff = FFABS(wsrc[j].freq_index - wref[i].freq_index);
+                    diff = std::abs(wsrc[j].freq_index - wref[i].freq_index);
                     if (diff < maxdiff) {
                         maxdiff = diff;
                         fi      = i;
@@ -1506,7 +1491,7 @@ static void decode_tones_amplitude(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
         }
     }
 
-    mode = get_bits(gb, ch_num + 1);
+    mode = gb.bits(ch_num + 1);
 
     switch (mode) {
     case 0: /** fixed-length coding */
@@ -1515,9 +1500,9 @@ static void decode_tones_amplitude(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                 continue;
             if (ctx->waves_info->amplitude_mode)
                 for (i = 0; i < dst[sb].num_wavs; i++)
-                    ctx->waves_info->waves[dst[sb].start_index + i].amp_sf = get_bits(gb, 6);
+                    ctx->waves_info->waves[dst[sb].start_index + i].amp_sf = gb.bits(6);
             else
-                ctx->waves_info->waves[dst[sb].start_index].amp_sf = get_bits(gb, 6);
+                ctx->waves_info->waves[dst[sb].start_index].amp_sf = gb.bits(6);
         }
         break;
     case 1: /** min + VLC delta */
@@ -1527,12 +1512,10 @@ static void decode_tones_amplitude(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
             if (ctx->waves_info->amplitude_mode)
                 for (i = 0; i < dst[sb].num_wavs; i++)
                     ctx->waves_info->waves[dst[sb].start_index + i].amp_sf =
-                        get_vlc2(gb, tone_vlc_tabs[3].table,
-                                 tone_vlc_tabs[3].bits, 1) + 20;
+                        gb.vlc(vlc_tables().tone[3]) + 20;
             else
                 ctx->waves_info->waves[dst[sb].start_index].amp_sf =
-                    get_vlc2(gb, tone_vlc_tabs[4].table,
-                             tone_vlc_tabs[4].bits, 1) + 24;
+                    gb.vlc(vlc_tables().tone[4]) + 24;
         }
         break;
     case 2: /** VLC modulo delta to master (slave only) */
@@ -1540,8 +1523,7 @@ static void decode_tones_amplitude(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
             if (!band_has_tones[sb] || !dst[sb].num_wavs)
                 continue;
             for (i = 0; i < dst[sb].num_wavs; i++) {
-                delta = get_vlc2(gb, tone_vlc_tabs[5].table,
-                                 tone_vlc_tabs[5].bits, 1);
+                delta = gb.vlc(vlc_tables().tone[5]);
                 delta = sign_extend(delta, 5);
                 pred  = refwaves[dst[sb].start_index + i] >= 0 ?
                         ctx->waves_info->waves[refwaves[dst[sb].start_index + i]].amp_sf : 34;
@@ -1566,13 +1548,13 @@ static void decode_tones_amplitude(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 /**
  * Decode phase information for each subband of a channel.
  *
- * @param[in]     gb                the GetBit context
+ * @param[in]     gb                the bit reader
  * @param[in,out] ctx               ptr to the channel unit context
  * @param[in]     ch_num            channel to process
  * @param[in]     band_has_tones    ptr to an array of per-band-flags:
  *                                  1 - tone data present
  */
-static void decode_tones_phase(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
+static void decode_tones_phase(BitReader &gb, Atrac3pChanUnitCtx *ctx,
                                int ch_num, int band_has_tones[])
 {
     int sb, i;
@@ -1584,44 +1566,41 @@ static void decode_tones_phase(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
             continue;
         wparam = &ctx->waves_info->waves[dst[sb].start_index];
         for (i = 0; i < dst[sb].num_wavs; i++)
-            wparam[i].phase_index = get_bits(gb, 5);
+            wparam[i].phase_index = gb.bits(5);
     }
 }
 
 /**
  * Decode tones info for all channels.
  *
- * @param[in]     gb            the GetBit context
+ * @param[in]     gb            the bit reader
  * @param[in,out] ctx           ptr to the channel unit context
  * @param[in]     num_channels  number of channels to process
- * @param[in]     avctx         ptr to the AVCodecContext
  * @return result code: 0 = OK, otherwise - error code
  */
-static int decode_tones_info(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                             int num_channels, AVCodecContext *avctx)
+static int decode_tones_info(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                             int num_channels)
 {
     int ch_num, i, ret;
     int band_has_tones[16];
 
     for (ch_num = 0; ch_num < num_channels; ch_num++)
-        memset(ctx->channels[ch_num].tones_info, 0,
+        std::memset(ctx->channels[ch_num].tones_info, 0,
                sizeof(*ctx->channels[ch_num].tones_info) * ATRAC3P_SUBBANDS);
 
-    ctx->waves_info->tones_present = get_bits1(gb);
+    ctx->waves_info->tones_present = gb.bit();
     if (!ctx->waves_info->tones_present)
         return 0;
 
-    memset(ctx->waves_info->waves, 0, sizeof(ctx->waves_info->waves));
+    std::memset(ctx->waves_info->waves, 0, sizeof(ctx->waves_info->waves));
 
-    ctx->waves_info->amplitude_mode = get_bits1(gb);
+    ctx->waves_info->amplitude_mode = gb.bit();
     if (!ctx->waves_info->amplitude_mode) {
-        avpriv_report_missing_feature(avctx, "GHA amplitude mode 0");
-        return AVERROR_PATCHWELCOME;
+        return kUnsupported;
     }
 
     ctx->waves_info->num_tone_bands =
-        get_vlc2(gb, tone_vlc_tabs[0].table,
-                 tone_vlc_tabs[0].bits, 1) + 1;
+        gb.vlc(vlc_tables().tone[0]) + 1;
 
     if (num_channels == 2) {
         get_subband_flags(gb, ctx->waves_info->tone_sharing, ctx->waves_info->num_tone_bands);
@@ -1636,8 +1615,7 @@ static int decode_tones_info(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
             band_has_tones[i] = !ch_num ? 1 : !ctx->waves_info->tone_sharing[i];
 
         decode_tones_envelope(gb, ctx, ch_num, band_has_tones);
-        if ((ret = decode_band_numwavs(gb, ctx, ch_num, band_has_tones,
-                                       avctx)) < 0)
+        if ((ret = decode_band_numwavs(gb, ctx, ch_num, band_has_tones)) < 0)
             return ret;
 
         decode_tones_frequency(gb, ctx, ch_num, band_has_tones);
@@ -1651,32 +1629,28 @@ static int decode_tones_info(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                 ctx->channels[1].tones_info[i] = ctx->channels[0].tones_info[i];
 
             if (ctx->waves_info->tone_master[i])
-                FFSWAP(Atrac3pWavesData, ctx->channels[0].tones_info[i],
-                       ctx->channels[1].tones_info[i]);
+                std::swap(ctx->channels[0].tones_info[i], ctx->channels[1].tones_info[i]);
         }
     }
 
     return 0;
 }
 
-int ff_atrac3p_decode_channel_unit(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
-                                   int num_channels, AVCodecContext *avctx)
+int decode_channel_unit(BitReader &gb, Atrac3pChanUnitCtx *ctx,
+                                   int num_channels)
 {
     int ret;
 
     /* parse sound header */
-    ctx->num_quant_units = get_bits(gb, 5) + 1;
+    ctx->num_quant_units = gb.bits(5) + 1;
     if (ctx->num_quant_units > 28 && ctx->num_quant_units < 32) {
-        av_log(avctx, AV_LOG_ERROR,
-               "Invalid number of quantization units: %d!\n",
-               ctx->num_quant_units);
-        return AVERROR_INVALIDDATA;
+        return kInvalidData;
     }
 
-    ctx->mute_flag = get_bits1(gb);
+    ctx->mute_flag = gb.bit();
 
     /* decode various sound parameters */
-    if ((ret = decode_quant_wordlen(gb, ctx, num_channels, avctx)) < 0)
+    if ((ret = decode_quant_wordlen(gb, ctx, num_channels)) < 0)
         return ret;
 
     ctx->num_subbands       = atrac3p_qu_to_subband[ctx->num_quant_units - 1] + 1;
@@ -1684,13 +1658,13 @@ int ff_atrac3p_decode_channel_unit(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
                               ? atrac3p_qu_to_subband[ctx->used_quant_units - 1] + 1
                               : 0;
 
-    if ((ret = decode_scale_factors(gb, ctx, num_channels, avctx)) < 0)
+    if ((ret = decode_scale_factors(gb, ctx, num_channels)) < 0)
         return ret;
 
-    if ((ret = decode_code_table_indexes(gb, ctx, num_channels, avctx)) < 0)
+    if ((ret = decode_code_table_indexes(gb, ctx, num_channels)) < 0)
         return ret;
 
-    decode_spectrum(gb, ctx, num_channels, avctx);
+    decode_spectrum(gb, ctx, num_channels);
 
     if (num_channels == 2) {
         get_subband_flags(gb, ctx->swap_channels, ctx->num_coded_subbands);
@@ -1699,18 +1673,20 @@ int ff_atrac3p_decode_channel_unit(GetBitContext *gb, Atrac3pChanUnitCtx *ctx,
 
     decode_window_shape(gb, ctx, num_channels);
 
-    if ((ret = decode_gainc_data(gb, ctx, num_channels, avctx)) < 0)
+    if ((ret = decode_gainc_data(gb, ctx, num_channels)) < 0)
         return ret;
 
-    if ((ret = decode_tones_info(gb, ctx, num_channels, avctx)) < 0)
+    if ((ret = decode_tones_info(gb, ctx, num_channels)) < 0)
         return ret;
 
     /* decode global noise info */
-    ctx->noise_present = get_bits1(gb);
+    ctx->noise_present = gb.bit();
     if (ctx->noise_present) {
-        ctx->noise_level_index = get_bits(gb, 4);
-        ctx->noise_table_index = get_bits(gb, 4);
+        ctx->noise_level_index = gb.bits(4);
+        ctx->noise_table_index = gb.bits(4);
     }
 
     return 0;
 }
+
+} // namespace p3p3ds::atrac3plus

@@ -230,7 +230,7 @@ Reaches the title screen in about 45 s and prints the stop reason. Two runs with
 
 ## License
 
-The P3P3DS code and documentation are under the [MIT License](LICENSE). `recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia and keeps its MIT license and original copyright notice ([`recomp/PSPRecomp/LICENSE`](recomp/PSPRecomp/LICENSE)); upstream's unused GTA: Vice City Stories profile is not included. Third-party code here keeps its own license: `p3p/p3p-patches` (community CWCheat list) and [`third_party/atrac3plus`](third_party/atrac3plus/README.md), FFmpeg's ATRAC3plus decoder for the movie sound, which is under the **GNU LGPL 2.1 or later** ([`COPYING.LGPLv2.1`](third_party/atrac3plus/COPYING.LGPLv2.1)); P3P3DS links it statically, and the release ships its licence and keeps it a separate library so it can be relinked. Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
+The P3P3DS code and documentation are under the [MIT License](LICENSE). `recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia and keeps its MIT license and original copyright notice ([`recomp/PSPRecomp/LICENSE`](recomp/PSPRecomp/LICENSE)); upstream's unused GTA: Vice City Stories profile is not included. Third-party code here keeps its own license: `p3p/p3p-patches` (community CWCheat list) and [`third_party/atrac3plus`](third_party/atrac3plus/README.md), a C++ port of FFmpeg's ATRAC3plus decoder for the movie sound, which is under the **GNU LGPL 2.1 or later** ([`COPYING.LGPLv2.1`](third_party/atrac3plus/COPYING.LGPLv2.1)); P3P3DS links it statically, and the release ships its licence and keeps it a separate library so it can be relinked. Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
 
 ## Legal notice
 
@@ -251,7 +251,7 @@ P3P3DS stands on many open projects. Full inventory with licences and how each i
 
 **Media**
 
-- [FFmpeg](https://ffmpeg.org) — the ATRAC3plus decoder by Maxim Poliakovski (`third_party/atrac3plus`, LGPL-2.1-or-later), and the reference decode the movie tools compare against.
+- [FFmpeg](https://ffmpeg.org) — the ATRAC3plus decoder by Maxim Poliakovski, ported to C++ in `third_party/atrac3plus` (LGPL-2.1-or-later), and the reference decode the movie tools compare against.
 
 **PSP behaviour and hardware**
 

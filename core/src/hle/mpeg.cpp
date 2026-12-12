@@ -6,12 +6,11 @@
 #include "psprecomp/guest_memory.hpp"
 #include "psprecomp/runtime.hpp"
 
-#include "p3p_atrac3plus.h"
+#include "p3p3ds/atrac3plus.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <memory>
-#include <mutex>
 
 namespace p3p3ds::hle {
 
@@ -168,11 +167,11 @@ void BlankMpegDecoder::decode_audio(const MpegAccessUnit &, psprecomp::GuestMemo
 
 // ---- ATRAC3plus ------------------------------------------------------------------------
 
-Atrac3plusAuDecoder::~Atrac3plusAuDecoder() { reset(); }
+Atrac3plusAuDecoder::Atrac3plusAuDecoder() = default;
+Atrac3plusAuDecoder::~Atrac3plusAuDecoder() = default;
 
 void Atrac3plusAuDecoder::reset() {
-    p3p_atrac3plus_close(decoder_);
-    decoder_ = nullptr;
+    decoder_.reset();
     channels_ = frame_size_ = 0;
 }
 
@@ -189,15 +188,13 @@ bool Atrac3plusAuDecoder::decode(std::span<const std::uint8_t> au, std::span<std
     if (channels == 0 || au.size() < 8u + static_cast<std::size_t>(frame_size)) return false;
     if (decoder_ == nullptr || channels != channels_ || frame_size != frame_size_) {
         reset();
-        static std::mutex open_lock; // the first open builds static tables
-        std::lock_guard lock(open_lock);
-        decoder_ = p3p_atrac3plus_open(channels, frame_size);
+        decoder_ = atrac3plus::Decoder::create(channels, frame_size);
         if (decoder_ == nullptr) return false;
         channels_ = channels;
         frame_size_ = frame_size;
     }
     std::int16_t pcm[kSamples * 8];
-    if (p3p_atrac3plus_decode(decoder_, au.data() + 8, frame_size, pcm) < 0) return false;
+    if (decoder_->decode(au.subspan(8, static_cast<std::size_t>(frame_size)), pcm) < 0) return false;
     for (std::size_t i = 0; i < kSamples; ++i) {
         const std::int16_t *frame = pcm + i * static_cast<std::size_t>(channels);
         out[i * 2] = frame[0];
