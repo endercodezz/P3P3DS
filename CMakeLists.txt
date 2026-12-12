@@ -397,7 +397,8 @@ target_link_libraries(test_ge_renderer PRIVATE p3p3ds_core)
 add_test(NAME p3p_ge_renderer COMMAND test_ge_renderer)
 # Builder (ISO -> .3dsx) pieces that run on the host and are unit-tested here.
 add_library(p3p3ds_builder_core STATIC platform/pc/builder/psp_eboot.cpp platform/pc/builder/game_prep.cpp
-            platform/pc/builder/update_check.cpp platform/pc/builder/save_import.cpp)
+            platform/pc/builder/update_check.cpp platform/pc/builder/save_import.cpp
+            platform/pc/builder/progress_json.cpp)
 target_include_directories(p3p3ds_builder_core PUBLIC platform/pc/builder profiles/p3p/config)
 target_link_libraries(p3p3ds_builder_core PUBLIC p3p3ds_core)
 # The Builder's version lives in one place, builder.rc (release.yml checks
@@ -441,6 +442,9 @@ endif()
 add_executable(test_update_check tests/test_update_check.cpp)
 target_link_libraries(test_update_check PRIVATE p3p3ds_builder_core)
 add_test(NAME p3p_update_check COMMAND test_update_check "${P3P3DS_BUILDER_VERSION}")
+add_executable(test_progress_json tests/test_progress_json.cpp)
+target_link_libraries(test_progress_json PRIVATE p3p3ds_builder_core)
+add_test(NAME p3p_progress_json COMMAND test_progress_json)
 add_executable(test_save_import tests/test_save_import.cpp)
 target_link_libraries(test_save_import PRIVATE p3p3ds_builder_core)
 add_test(NAME p3p_save_import COMMAND test_save_import)
@@ -476,6 +480,13 @@ add_test(NAME p3p_builder_update_notice
                  --builder $<TARGET_FILE:p3p3ds_builder> --version "${P3P3DS_BUILDER_VERSION}"
                  --scratch "${CMAKE_CURRENT_BINARY_DIR}/builder_update_notice")
 set_tests_properties(p3p_builder_update_notice PROPERTIES SKIP_RETURN_CODE 77)
+# --progress-json (#173) through the real Builder: every mode that needs no game
+# data or devkitPro, each stdout line parsed as JSON, start ... done checked.
+add_test(NAME p3p_builder_progress_json
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_progress_json.py"
+                 --builder $<TARGET_FILE:p3p3ds_builder> --version "${P3P3DS_BUILDER_VERSION}"
+                 --texpack "${CMAKE_CURRENT_SOURCE_DIR}/build/texpack/release/p3p-texpack${_tool_exe}"
+                 --scratch "${CMAKE_CURRENT_BINARY_DIR}/builder_progress_json")
 if(P3P_CARGO)
     set_tests_properties(p3p_builder_mod_tools PROPERTIES FIXTURES_REQUIRED texpack_roundtrip_packs)
 endif()
