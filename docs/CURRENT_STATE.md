@@ -2,6 +2,29 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Probe build with C++ ATRAC3plus (#198, 2026-12-12)
+
+- [VERIFIED] devkitARM Release built `p3p_mvd_probe_3dsx` with `p3p_atrac3plus`. The RomFS copy matches all 173,946 bytes of `P3OPMV_P3P/luma.framecrc`. On PC, `tools/movie_reference.py` produced luma checksums for both movies (2,997 and 2,800 pictures) and measured a maximum PCM difference of 1 LSB for each against FFmpeg 7.1.1. CTest passed 49 tests and skipped `p3p_builder_update_notice`.
+- [UNVERIFIED] The next step for #19 is to run the probe on hardware to measure `mvd:STD` access, picture accuracy and timing.
+
+## ATRAC3plus module ported to C++ (#202, 2026-12-12, PC runner)
+
+- `third_party/atrac3plus/` has no C left: FFmpeg's decoder files and the C glue (`ffmpeg/`, `compat/`, `p3p_compat.c`, `p3p_atrac3plus.c`, `include/p3p_atrac3plus.h`) are replaced by a C++20 port in `src/` behind `p3p3ds::atrac3plus::Decoder` (`include/p3p3ds/atrac3plus.hpp`). Same algorithm, tables and float arithmetic; FFmpeg's codec framework is gone. Still LGPL-2.1-or-later as a derivative work (module README, AGENTS.md section 5). The root project is `LANGUAGES CXX` again. `Atrac3plusAuDecoder` holds a `std::unique_ptr<Decoder>`; the tables are function-local statics, so the open lock is gone.
+- [VERIFIED] `decoded.wav` of both movies (`tools/movie_reference.py`, `p3p_mpeg_dump`) has the same SHA-256 as with the C files: `P3OPMV_P3P` `39d8e7702bd1e275...`, `P3OPMV_P3PB` `a174bdcd70c7bba6...`; so the FFmpeg 7.1.1 comparison of #200 holds unchanged. The same under trap-mode UBSan (MinGW), and `test_atrac3plus` passes there.
+- [VERIFIED] PC runner, 20M dispatches, two runs: events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, identical to each other and to #200; `[AUDIO] buffers=51837 frames=6354114 nonzero=5478117 peak=31762 late=0 clipped=0`; stop: dispatch limit at `0x08A87150`. `--verify-bootstrap`: PASS. CTest 47/48 pass, `p3p_builder_update_notice` skipped.
+- [VERIFIED] The 3DS build (devkitARM) compiles the module as C++ and the Builder-style link of the ELF with `libp3p_atrac3plus.a` succeeds.
+- Next: unchanged, the H.264 path for #19 (`mvd:STD` probe, #198, waiting for a hardware run).
+
+## Movie sound: ATRAC3plus decoder (#200, 2026-12-12, PC runner)
+
+- `third_party/atrac3plus/`: FFmpeg n5.1.6's ATRAC3plus decoder (Maxim Poliakovski), byte-identical (ported to C++ in #202, above), under the LGPL-2.1-or-later, the one module not under MIT (maintainer decision; AGENTS.md section 5, README "License"). Our glue replaces the rest of FFmpeg: bit reader, single-level VLC tables, plain C float DSP, sine windows, and an inverse MDCT with FFmpeg's rotations around an own radix-2 FFT. `Atrac3plusAuDecoder` (`core/src/hle/mpeg.cpp`) reads the PSMF AU header (channel id and frame size as in FFmpeg's OMA demuxer) and feeds `MovieMpegDecoder`, now the default `MpegDecoder`: black pictures still, decoded sound. Releases ship `COPYING.LGPLv2.1.txt` and `sdk/lib/libp3p_atrac3plus.a`, which the Builder links.
+- [VERIFIED] Against FFmpeg 7.1.1 (`tools/movie_reference.py`, `decoded.wav` from `p3p_mpeg_dump` vs `reference.wav`): `P3OPMV_P3P.pmsf` 2,156/2,156 AUs decode, 8,830,976 samples, 3,730 differ by 1 and none by more, SNR 108.6 dB; `P3OPMV_P3PB.pmsf` 2,014/2,014, 8,249,344 samples, 3,747 differ by 1, 109.6 dB. FFmpeg 7.1.1 computes the IMDCT with `av_tx`, we with a radix-2 FFT, hence the last bit. The same decode under trap-mode UBSan (MinGW) runs to the end; contexts are 64-byte aligned, as FFmpeg's `av_malloc` makes them.
+- [VERIFIED] PC runner, 20M dispatches, the usual inputs: the game's audio output contains our decoded movie PCM byte for byte and in order (blocks 100, 500, 1000, 1500, 2000 of `decoded.wav` found in `run.wav`; between blocks 1000 and 1500 every 2048-sample block follows the previous one). RMS per 10 s from 10 to 100 s is 3,500-7,700 (silent before). Two runs: events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, identical; `[AUDIO] buffers=51837 frames=6354114 nonzero=5478117 peak=31762 late=0 clipped=0`; stop: dispatch limit at `0x08A87150`. `--verify-bootstrap`: PASS.
+- [VERIFIED] Observation, cause [UNVERIFIED]: the runner's WAV carries one extra sample after about every 250 movie AUs (blocks 1124 and 1374 start 2,049 samples after the previous block). Every block itself is verbatim, so it comes from the output path, not the decoder.
+- [VERIFIED] A link of the 3DS ELF as the Builder does it (`pipeline.cpp` response file, devkitARM) succeeds with `libp3p_atrac3plus.a` and fails with 9 undefined references without it. The 3DS build (`platform/3ds`) compiles the module.
+- [UNVERIFIED] Decode time on the New 3DS (ARM11, float). The 3DS decodes the movie sound only when *Play the opening movie* is on.
+- Next: the H.264 path for #19 (`mvd:STD` probe, #198, waiting for a hardware run).
+
 ## Movie: a probe for the New 3DS hardware H.264 decoder (#198, 2026-12-12)
 
 - `p3p_mvd_probe.3dsx` (`platform/3ds/mvd_probe.cpp`) reads the opening movie (`profiles/p3p/config/movie.hpp`) from the user's ISO on the SD card through `vfs::IsoFileSystem` and `PsDemuxer`, feeds every NAL unit to `mvd:STD` with YUYV422 output, as `3ds-examples/mvd` does, and shows the verdict on the screen: time per picture against 33.4 ms and the luma match against FFmpeg's `luma.framecrc` (which `tools/movie_reference.py` now writes), built in by a local build that has it. Per-picture details and four raw pictures go to `sdmc:/p3p3ds/mvd_probe/`; `tools/mvd_probe_check.py` reads them on the PC. CI builds it without the checksums. Procedure: `docs/NEXT_STEPS.md`.

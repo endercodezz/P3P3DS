@@ -2,7 +2,7 @@
 
 This document contains a structured inventory of all repositories currently integrated into the **P3P3DS** research/development workspace, as well as an evaluation of evaluated and rejected candidate projects.
 
-Since 2026-10-03 the research sources are not tracked in git (`.gitignore`): `references/`, `psp/`, `3ds/`, `p3p/Persona-3-Portable-Mod-Menu`, every recompiler in `recomp/` except PSPRecomp, and the asset tools in `tools/<project>/`. `python tools/fetch_references.py` clones them (shallow, default branch) into the paths below. Tracked: `recomp/PSPRecomp`, P3P3DS's fork of PSPRecomp by Jessica Natalia (developed here since 2026-12-10, original MIT license and copyright kept, #153), and the third-party `p3p/p3p-patches` (CWCheat list).
+Since 2026-10-03 the research sources are not tracked in git (`.gitignore`): `references/`, `psp/`, `3ds/`, `p3p/Persona-3-Portable-Mod-Menu`, every recompiler in `recomp/` except PSPRecomp, and the asset tools in `tools/<project>/`. `python tools/fetch_references.py` clones them (shallow, default branch) into the paths below. Tracked: `recomp/PSPRecomp`, P3P3DS's fork of PSPRecomp by Jessica Natalia (developed here since 2026-12-10, original MIT license and copyright kept, #153), the third-party `p3p/p3p-patches` (CWCheat list) and `third_party/atrac3plus`, a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder by Maxim Poliakovski, under the LGPL-2.1-or-later (#200, #202; origin and the hashes of the upstream files in its README).
 
 ---
 

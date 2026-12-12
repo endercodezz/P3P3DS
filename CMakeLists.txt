@@ -145,9 +145,13 @@ target_include_directories(p3p3ds_core PUBLIC
     recomp/PSPRecomp/include
 )
 
+# ATRAC3plus decoder, a separately licensed module (LGPL-2.1-or-later).
+include("${CMAKE_CURRENT_SOURCE_DIR}/third_party/atrac3plus/atrac3plus.cmake")
+
 target_link_libraries(p3p3ds_core PUBLIC
     psprecomp_core
 )
+target_link_libraries(p3p3ds_core PRIVATE p3p_atrac3plus)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(p3p3ds_core PRIVATE -Wall -Wextra)
@@ -527,6 +531,10 @@ add_executable(test_mpeg tests/test_mpeg.cpp)
 target_link_libraries(test_mpeg PRIVATE p3p3ds_core)
 target_compile_definitions(test_mpeg PRIVATE P3P_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME p3p_mpeg COMMAND test_mpeg)
+add_executable(test_atrac3plus tests/test_atrac3plus.cpp)
+target_link_libraries(test_atrac3plus PRIVATE p3p3ds_core p3p_atrac3plus)
+target_include_directories(test_atrac3plus PRIVATE third_party/atrac3plus)
+add_test(NAME p3p_atrac3plus COMMAND test_atrac3plus)
 # The movie reference on pspautotests test.pmf; skipped (77) without an FFmpeg on PATH or in P3P_FFMPEG.
 set(_test_pmf "${CMAKE_CURRENT_SOURCE_DIR}/references/pspautotests/tests/video/mpeg/test.pmf")
 if(EXISTS "${_test_pmf}")

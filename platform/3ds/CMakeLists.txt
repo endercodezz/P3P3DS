@@ -119,6 +119,9 @@ endif()
 add_library(p3p3ds_core STATIC ${P3P3DS_CORE_SOURCES})
 target_include_directories(p3p3ds_core PUBLIC "${P3P_ROOT}/core/include" "${P3P_ROOT}/profiles/p3p/config")
 target_link_libraries(p3p3ds_core PUBLIC psprecomp_runtime)
+# ATRAC3plus decoder, a separately licensed module (LGPL-2.1-or-later).
+include("${P3P_ROOT}/third_party/atrac3plus/atrac3plus.cmake")
+target_link_libraries(p3p3ds_core PRIVATE p3p_atrac3plus)
 
 execute_process(COMMAND git -C "${P3P_ROOT}" rev-parse --short HEAD
                 OUTPUT_VARIABLE P3P_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)

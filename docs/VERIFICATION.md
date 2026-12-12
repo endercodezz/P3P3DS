@@ -6,6 +6,20 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## ATRAC3plus decoder in C++ (#202, 2026-12-12)
+
+- [VERIFIED] The C++ port decodes both P3P movies to the same bytes as the FFmpeg C files with P3P3DS glue it replaced: `decoded.wav` SHA-256 `39d8e7702bd1e275...` (`P3OPMV_P3P.pmsf`) and `a174bdcd70c7bba6...` (`P3OPMV_P3PB.pmsf`), full hashes in `third_party/atrac3plus/README.md`; also under trap-mode UBSan. The #200 claims against FFmpeg 7.1.1 below therefore hold for the port.
+- [VERIFIED] PC runner events and WAV of a 20M-dispatch run are unchanged from #200 (`docs/CURRENT_STATE.md`).
+
+## ATRAC3plus decoder (#200, 2026-12-12)
+
+- [VERIFIED] `third_party/atrac3plus/ffmpeg/*` were byte-identical to FFmpeg n5.1.6 `libavcodec/` (SHA-256 list in `third_party/atrac3plus/README.md`). Replaced by the C++ port in #202 (entry above).
+- [VERIFIED] Our decode of both P3P movies is within 1 LSB of FFmpeg 7.1.1, SNR 108.6 / 109.6 dB, every AU decoded (`tools/movie_reference.py`, `decoded_vs_reference`).
+- [VERIFIED] The module's inverse MDCT equals FFmpeg's algorithm computed with a direct DFT (max error 4e-10 for N = 32 and 2e-6 for N = 256, against peaks 0.005 and 59) and, for N = 256 with scale -1, the closed form `sum_k X[k] cos(2 pi / N (n + 1/2 + N/4)(k + 1/2))` (`tests/test_atrac3plus.cpp`).
+- [VERIFIED] PSMF ATRAC3plus AU header bytes 2-3 are the codec parameters FFmpeg's OMA demuxer reads (channel id in bits 10-12, frame size (bits 0-9) * 8 + 8): 0x285C gives stereo and 744 bytes on both movies, and the frames decode against FFmpeg. Replaces the earlier [INFERRED] reading of byte 2 alone.
+- [VERIFIED] On the PC runner the game outputs our decoded PCM unchanged (byte-identical blocks in the run's WAV).
+- [UNVERIFIED] Decode cost on the New 3DS; output on real hardware.
+
 ## mvd:STD probe (#198, 2026-12-12)
 
 - [VERIFIED] `ffmpeg -vf extractplanes=y -f framecrc` writes adler32 seeded with 0 over the 130,560 bytes of each Y plane (three frames recomputed with `zlib.adler32(data, 0)`; FFmpeg `libavformat/framecrcenc.c`).
@@ -17,7 +31,7 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 - [VERIFIED] Stream parameters from FFmpeg 7.1.1 `-bsf:v trace_headers` over every SPS, PPS and slice header of both movies of the local ULUS-10512 ISO: `profile_idc` 77, `level_idc` 21, `entropy_coding_mode_flag` 1, `pic_width_in_mbs_minus1` 29, `pic_height_in_map_units_minus1` 16, `frame_mbs_only_flag` 1, `frame_cropping_flag` 0, `max_num_ref_frames` 1, `slice_type` only 5 (P) and 7 (I), `weighted_pred_flag` 1 in 1 and 5 PPS.
 - [VERIFIED] `aus.csv` against `ffprobe -show_entries packet=size,pts` on the same PS stream: equal count and sizes, equal PTS wherever ours is set (`tools/movie_reference.py`, `video_split_vs_ffprobe`).
-- [INFERRED] PSMF ATRAC3plus AU header byte 2 = 0x24 means mono (PPSSPP `MediaEngine::getAudioSamples`); both movies have 0x28 and decode as stereo.
+- [INFERRED] PSMF ATRAC3plus AU header byte 2 = 0x24 means mono (PPSSPP `MediaEngine::getAudioSamples`); both movies have 0x28 and decode as stereo. Superseded by the #200 entry above (codec parameters, channel id).
 - [UNVERIFIED] Whether the New 3DS `mvd:STD` decodes Main/CABAC at this level fast enough (libctru defines `MVD_H264_LEVEL_2_1`).
 
 ## Save export (#20, 2026-12-12)

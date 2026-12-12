@@ -410,7 +410,8 @@ void Pipeline::link_and_package() {
         for (const auto &e : fs::directory_iterator(obj_))
             if (e.path().extension() == ".o") r << rsp_path(e.path()) << "\n";
         r << "-o " << rsp_path(s_.work / "p3p3ds.elf") << "\n";
-        r << rsp_path(lib / "libp3p3ds_core.a") << " -lcitro3d " << rsp_path(lib / "libpsprecomp_runtime.a") << " -lctru -lm\n";
+        r << rsp_path(lib / "libp3p3ds_core.a") << " " << rsp_path(lib / "libp3p_atrac3plus.a") << " -lcitro3d "
+          << rsp_path(lib / "libpsprecomp_runtime.a") << " -lctru -lm\n";
         write_text(rsp, r.str());
     }
     const fs::path link_log = s_.work / "link.log";

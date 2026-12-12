@@ -36,6 +36,7 @@ RUNTIME_OBJECTS = {
     "ge_shbin.o": BUILD3DS / "CMakeFiles/p3p_ge_shader_bin.dir/.dkp-generated/p3p_ge_shader_bin/ge_shbin.o",
     "libp3p3ds_core.a": BUILD3DS / "libp3p3ds_core.a",
     "libpsprecomp_runtime.a": BUILD3DS / "libpsprecomp_runtime.a",
+    "libp3p_atrac3plus.a": BUILD3DS / "libp3p_atrac3plus.a",  # LGPL-2.1-or-later, COPYING.LGPLv2.1.txt
 }
 
 README_WINDOWS = """P3P3DS Builder {version}
@@ -80,6 +81,11 @@ keep it to yourself, do not share it.
 State of the port: see README.md on GitHub (saves work, no sound yet).
 
 P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
+The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,
+under the GNU LGPL 2.1 or later (COPYING.LGPLv2.1.txt). It is linked into
+p3p3ds.3dsx from sdk/lib/libp3p_atrac3plus.a; its source, and the source of
+all of P3P3DS, is at github.com/endercodezz/P3P3DS (third_party/atrac3plus),
+so you can rebuild it with a changed decoder.
 Persona 3 Portable is (c) ATLUS. This project is not affiliated with ATLUS or SEGA.
 """
 
@@ -128,6 +134,11 @@ keep it to yourself, do not share it.
 State of the port: see README.md on GitHub (saves work, no sound yet).
 
 P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
+The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,
+under the GNU LGPL 2.1 or later (COPYING.LGPLv2.1.txt). It is linked into
+p3p3ds.3dsx from sdk/lib/libp3p_atrac3plus.a; its source, and the source of
+all of P3P3DS, is at github.com/endercodezz/P3P3DS (third_party/atrac3plus),
+so you can rebuild it with a changed decoder.
 Persona 3 Portable is (c) ATLUS. This project is not affiliated with ATLUS or SEGA.
 """
 
@@ -180,6 +191,7 @@ def main() -> int:
     shutil.copytree(ROOT / "recomp/PSPRecomp/include/psprecomp", sdk / "include" / "psprecomp")
     (sdk / "VERSION").write_text(f"{args.version} {git_version()}\n", encoding="utf-8", newline="\n")
     shutil.copy2(ROOT / "LICENSE", out / "LICENSE.txt")
+    shutil.copy2(ROOT / "third_party/atrac3plus/COPYING.LGPLv2.1", out / "COPYING.LGPLv2.1.txt")
     readme = README_WINDOWS if WINDOWS else README_LINUX
     (out / "README.txt").write_text(readme.format(version=args.version), encoding="utf-8", newline="\r\n" if WINDOWS else "\n")
 
