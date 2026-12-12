@@ -8,9 +8,12 @@ This document consolidates all technical reverse engineering data, executable st
 
 | Region | Product Code / Title ID | Internal Disc ID | Notes |
 | :--- | :--- | :--- | :--- |
-| **North America (US)** | **ULUS-10512** | `ULUS-10512` | **Primary target for P3P3DS.** All existing modding tools (Aemulus), mod menus, English patches, and Russian fan translations (e.g. by The Miracle / DniweTamp) anchor to this release. |
+| **North America (US)** | **ULUS-10512** | `ULUS-10512` | **Primary target for P3P3DS.** All existing modding tools (Aemulus), mod menus, English patches, and the Russian, Spanish and Brazilian Portuguese fan translations anchor to this release (section 6.4). |
 | **Japan (JP)** | **ULJM-05500** | `ULJM-05500` | Original release (Nov 1, 2009). Different EBOOT layout and symbol offsets. |
 | **Europe (EU)** | **ULES-01523** | `ULES-01523` | European English release. Similar to US, but memory addresses shift by several kilobytes. |
+| **Korea (KR)** | **UCKS-45140** | `UCKS-45140` | Official Korean release by SCE Korea, February 2010 `[INFERRED]` ([ZDNet Korea](https://zdnet.co.kr/view/?no=20100205181901), [b4r0k0v/psp-p3p-kr-mod](https://github.com/b4r0k0v/psp-p3p-kr-mod) targets `UCKS45140` v1.00). Out of scope. |
+
+Official languages of the PSP game: English, Japanese and Korean `[INFERRED]`. French, German, Italian and Spanish text exists only in the 2023 remaster, not on the PSP; other languages come from fan translations (section 6.4).
 
 *Recommendation:* Target **ULUS-10512** exclusively for the initial static recompilation profile (`profiles/p3p_ulus10512`).
 
@@ -136,10 +139,10 @@ In **P3P3DS**, the HLE `IoFileMgr` subsystem will intercept all game file reques
 
 ### 6.2. Russification & Font Handling
 Russian fan translations for Persona 3 Portable (such as the translation by Kotone Team, measured in `docs/CURRENT_STATE.md`):
-1. **Text Encoding:** `[UNVERIFIED]` expected to map Cyrillic onto a custom 1-byte table used by the replaced font; the real translation package has not been examined.
+1. **Text Encoding:** `[INFERRED]` Cyrillic is drawn by a replaced font on Latin character codes (the v0.8.3 EBOOT patch holds transliterated strings such as `Kluwka dlq lakrossa`; `docs/CURRENT_STATE.md`, #80).
 2. **Font Textures:** `[INFERRED]` modifies the game font; `umd0.cpk` contains exactly one `.fnt` file (CPK listing via `experiments/cpk-check`).
 3. **Dialogue Scripts:** `[INFERRED]` modified `.bf` (1,272 in `umd0.cpk`, flow scripts with embedded messages) and `.bmd` files.
-4. **Potential Executable Patches:** May require EBOOT-level binary hooks for glyph spacing, line wrapping, or proportional font widths (`[UNVERIFIED]` - requires empirical test against translated assets).
+4. **Executable Patches:** `[VERIFIED]` v0.8.3 ships `rus_eboot_patch_v0.8.2.xdelta` against the decrypted EBOOT: 47,707 bytes in `.rodata`/`.data` (menu text) and 2 bytes in `.text` (`addiu` immediates for moved strings), so the AOT code must be generated from the patched EBOOT (`docs/CURRENT_STATE.md`, #80, #87). Glyph spacing or line-wrap hooks: none seen.
 
 **Architectural Requirement for P3P3DS:**
 The runtime must remain language-agnostic. While dialogue assets and textures resolve cleanly through the VFS (`SD:/p3p3ds/mods/mod.cpk` or `SD:/p3p3ds/mods/bind/`), any necessary executable-level font or spacing patches must be modularly supported via profile hook tables in `profiles/p3p/config/` without hardcoding language-specific logic into the core engine.
@@ -150,4 +153,20 @@ Search of the decrypted EBOOT for strings seen on the first-day screens:
 - **Not in the EBOOT:** dialogue such as "You are tired today..." and "Welcome to the world of P3P." (archive scripts/messages, i.e. a CPK/`bind/` mod). `[VERIFIED]`
 - **Neither:** "PRESS ANY BUTTON", "LOAD GAME" — drawn from textures, so a translation replaces images. `[INFERRED]`
 
-Consequence for P3P3DS: assets of a translation work unchanged through the mod chain (`--mods`, VFS verified with a CPK). EBOOT changes split in two kinds: pure data (string bytes, tables) can be applied to guest memory at load because AOT code reads data at run time; any change to instructions (including `lui`/`addiu` pairs that build string addresses, which is how MIPS code references data) must reach the code generator. Today `profiles/p3p/config/cwcheat_patches.txt` patches are applied before AOT generation (`apply_generated_patches`), so a code-patching translation means a rebuild per patch set — unless patched code ranges are routed to the interpreter fallback at run time (interpreter: ~29 M instructions/s on the PC host, measured with `p3p_autotest`; 3DS speed `[UNVERIFIED]`). Which kind the Russian translation needs is `[UNVERIFIED]` until its package is examined.
+Consequence for P3P3DS: assets of a translation work unchanged through the mod chain (`--mods`, VFS verified with a CPK). EBOOT changes split in two kinds: pure data (string bytes, tables) can be applied to guest memory at load because AOT code reads data at run time; any change to instructions (including `lui`/`addiu` pairs that build string addresses, which is how MIPS code references data) must reach the code generator. Today `profiles/p3p/config/cwcheat_patches.txt` patches are applied before AOT generation (`apply_generated_patches`), so a code-patching translation means a rebuild per patch set — unless patched code ranges are routed to the interpreter fallback at run time (interpreter: ~29 M instructions/s on the PC host, measured with `p3p_autotest`; 3DS speed `[UNVERIFIED]`). The Russian translation v0.8.3 needs the code kind: its EBOOT patch changes 2 `.text` bytes besides data (`[VERIFIED]`, section 6.2).
+
+### 6.4. Known fan translations of the PSP release (2026-12-12)
+Web search of translators' pages and catalogs; only the Russian package was examined here. The rest is `[INFERRED]` from the teams' own descriptions until a package is checked.
+
+| Language | Team / source | Base | Form | State |
+| :--- | :--- | :--- | :--- | :--- |
+| Russian | Kotone Team, [GameBanana 449730](https://gamebanana.com/mods/449730); [RGdb RUS-06235](https://rgdb.info/games/playstation-portable-psp/persona-3-portable) | ULUS-10512 | Aemulus package + `texture_override` + EBOOT xdelta | `[VERIFIED]` v0.8.3 examined and run on the PC runner and in Azahar (`docs/CURRENT_STATE.md`); RGdb lists beta v5 |
+| Spanish | HxCannon, [p3pespanol](https://p3pespanol.wordpress.com/) | ULUS-10512 | `[UNVERIFIED]` patch or patched ISO; normal and undub | complete per the team |
+| Portuguese (BR) | Equipe Atlantis, [Hinrong/P3P-Traduzido-PSP](https://github.com/Hinrong/P3P-Traduzido-PSP) | ULUS-10512 (clean ISO) | whole-ISO xdelta, `p3p-normal-patch` / `p3p-undub-patch` | beta, ~99 %, project paused |
+| Simplified Chinese | 扑家汉化组 ([Tieba](https://tieba.baidu.com/p/3919695370)) | ULJM-05500 | patcher for the Japanese ISO | v1.1, 2015; out of scope (JP base) |
+| Italian | P3PITA | — | — | announced in 2020, no public patch found |
+
+No French, German, Turkish or Indonesian PSP translation was found. [Localization Fixes (PSP)](https://gamebanana.com/mods/440588) edits the English text.
+
+### 6.5. Planned: language choice in the Builder ([#180](https://github.com/endercodezz/P3P3DS/issues/180))
+The user picks a language in the Builder (later the launcher, #174); the Builder checks the translation package by hash and applies it by its form: a whole-ISO xdelta to a copy of the ISO, an EBOOT xdelta before AOT generation, assets through `p3p-cpk bind` into `sdmc:/p3p3ds/mods/bind/`. A code-patching translation therefore means a rebuild of the `.3dsx` per language. The catalog of translations lives in `profiles/p3p/config/` (AGENTS.md §8), the Builder ships no translation files, and the runtime stays language-neutral (§9). `[UNVERIFIED]` until implemented and tested end to end.

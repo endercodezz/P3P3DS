@@ -165,6 +165,8 @@ Local ULUS-10512 ISO, Windows, Zig 0.17.1 `-Doptimize=safe`, oracle `experiments
 | P3P is 100% viable for static recompilation | `[INFERRED]` | Clean relocation handling + entry point execution milestone | Bootstrap and entry point succeed; viability of remaining complex subsystems (VFPU, overlays, indirect jumps) requires incremental verification. |
 | A new PSP thread starts with VFPU source/target prefixes `0xE4` and destination prefix 0 | `[VERIFIED]` | pspautotests `cpu/vfpu/{callout,convert_scaled,minmax}.expected` match exactly only with this initial state (`tests/autotest_baseline.txt`, 2026-10-08) | Before: all-zero `vfpu_ctrl`, every lane read X on a thread's first prefixed VFPU op. |
 | Russian fan translation is 100% asset-only with no EBOOT patches | `[WRONG]`: v0.8.3 ships an EBOOT xdelta patch for the menu text (#80) | Community packaging analysis | While scripts (`.bmd`) and fonts are asset-level, potential EBOOT localization patches (character spacing, glyph width) need empirical testing. |
+| The PSP game exists only in Japanese and English | `[WRONG]`: an official Korean release exists, UCKS-45140 (2010) | Korean press and a Korean-version mod (`docs/P3P_RESEARCH.md` section 1) | Out of scope (AGENTS.md §8); fan translations of ULUS-10512 are listed in `P3P_RESEARCH.md` section 6.4. |
+| The Russian translation is by The Miracle / DniweTamp | `[WRONG]` | GameBanana 449730 and RGdb RUS-06235 name Kotone Team; DniweTamp made the mod menu (`docs/REPOSITORIES.md`) | Corrected in `P3P_RESEARCH.md` section 1 (2026-12-12). |
 
 ---
 
