@@ -6,6 +6,17 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## PSPRecomp fuzzing (#191, 2026-12-12)
+
+WSL Ubuntu 24.04; libFuzzer targets built with clang 18 `-fsanitize=fuzzer,address,undefined`, drivers with GCC 14 `-fsanitize=address,undefined -fno-sanitize-recover=all`, `detect_leaks=1`:
+
+- [VERIFIED] One finding: UBSan `null pointer passed as argument 1` at `recomp/PSPRecomp/src/elf32.cpp:219` (`apply_relocations`, a PSP relocation section of size 0), from the deterministic driver's mutations of a synthetic relocation PRX. Fixed by skipping empty sections; `relocation_sites` has the same shape but its loop never runs for 0 records.
+- [VERIFIED] After the fix, 15 minutes of libFuzzer: ELF input path 354,997 inputs in 8 processes (2,718 edges, 1,126 corpus files, seeds: synthetic test PRX files and one game PRX), deflate 56,183 inputs in 3 (256 edges): no crash, sanitizer report, leak, timeout or out-of-memory, and no exception other than `psprecomp::Error`.
+- [VERIFIED] Both corpora replayed through the GCC drivers, and the decrypted EBOOT before and after the Russian translation's patch: clean, about 3.5 s per EBOOT.
+- [VERIFIED] 1,000 mutants of the decrypted EBOOT that change only its structures (ELF header, program and section headers, `.rodata.sceModuleInfo`, `.lib.stub`, `.rodata.sceNid`, `.lib.ent`, PSP relocation sections; 1-4 edits each) through the GCC driver: no failure. The mutants and the corpora (derived from game files) were deleted afterwards.
+- [VERIFIED] Windows (MinGW, no sanitizers): `psprecomp_fuzz_elf` and `psprecomp_fuzz_deflate` pass in CTest, 7 s and 5 s.
+- [INFERRED] Not covered: the code generator's output stage (`tools/codegen_main.cpp` writing C++) and inputs above 64 KiB in libFuzzer; the EBOOT mutants exercise the large-file path.
+
 ## `p3p-bindiff` in Rust (#189, 2026-12-12)
 
 Windows; the Zig 0.17.1 build (`-Doptimize=safe`) and the Rust 1.98.0 release build run on the same inputs (`.tmp/bdeq/compare.py`, not tracked):

@@ -213,6 +213,9 @@ RelocationStats Elf32Image::apply_relocations(GuestMemory &memory, std::uint32_t
         if ((section.size % sizeof(Rel32)) != 0u) throw Error("Malformed PSP relocation section " + section.name);
         const std::size_t count = section.size / sizeof(Rel32);
         const auto raw = checked_span(section.offset, section.size);
+        // P3P3DS: an empty section has no records; memcpy into an empty vector's
+        // null data() is undefined even for 0 bytes (UBSan, found by fuzz_elf).
+        if (count == 0u) continue;
         std::vector<Rel32> rels(count);
         std::vector<std::uint32_t> original_ops(count);
         std::vector<bool> valid(count, true);

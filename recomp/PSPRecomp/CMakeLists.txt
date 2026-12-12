@@ -120,6 +120,16 @@ if(PSPRECOMP_BUILD_TESTS)
     target_compile_definitions(psprecomp_tests PRIVATE
         PSPRECOMP_CODEGEN_PATH="$<TARGET_FILE:psp_recomp>")
     add_test(NAME psprecomp_tests COMMAND psprecomp_tests)
+    # P3P3DS: deterministic mutation runs of tests/fuzz_elf.cpp (the ELF input
+    # path of psp_recomp, and raw deflate); the Sanitizers CI job runs them
+    # under ASan/UBSan. The same file builds as a libFuzzer target.
+    add_executable(psprecomp_fuzz_elf tests/fuzz_elf.cpp)
+    target_link_libraries(psprecomp_fuzz_elf PRIVATE psprecomp_core)
+    add_test(NAME psprecomp_fuzz_elf COMMAND psprecomp_fuzz_elf)
+    add_executable(psprecomp_fuzz_deflate tests/fuzz_elf.cpp)
+    target_link_libraries(psprecomp_fuzz_deflate PRIVATE psprecomp_core)
+    target_compile_definitions(psprecomp_fuzz_deflate PRIVATE FUZZ_DEFLATE)
+    add_test(NAME psprecomp_fuzz_deflate COMMAND psprecomp_fuzz_deflate)
 endif()
 
 if(NOT PSPRECOMP_PROFILE STREQUAL "")
