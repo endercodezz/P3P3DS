@@ -647,6 +647,11 @@ void boot_log(const std::string &line) {
 
 std::string tr(std::string_view key, std::string_view fallback) { return g_bottom.ui->tr(key, fallback); }
 
+// "by <author> & contributors", the same on the boot screen and in Credits.
+std::string by_line(std::string_view by_key) {
+    return tr(by_key, "by") + " " + kAuthor + " " + tr("credits.contributors", "& contributors");
+}
+
 void bottom_settings() {
     std::vector<p3p3ds::ui::SettingItem> items;
     for (const auto &s : kSettings) {
@@ -664,7 +669,7 @@ void bottom_settings() {
 void bottom_credits() {
     g_bottom.ui->set_credits({
         tr("credits.subtitle", "Persona 3 Portable static recompilation"),
-        tr("credits.by", "by") + " " + kAuthor + " " + tr("credits.contributors", "& contributors"),
+        by_line("credits.by"),
         "",
         "PSPRecomp: Jessica Natalia",
         "CWCheat patches: zarroboogs/p3p-patches",
@@ -1601,7 +1606,7 @@ int main(int argc, char **argv) {
     Stats stats;
     Autotest autotest;
     stats.start_ms = stats.last_report_ms = stats.last_fps_ms = osGetTime();
-    boot_log(tr("boot.by", "by") + " " + kAuthor + "\nbuild " + P3P3DS_BUILD_ID + "\n\n" + tr("boot.loading", "Loading..."));
+    boot_log(by_line("boot.by") + "\nbuild " + P3P3DS_BUILD_ID + "\n\n" + tr("boot.loading", "Loading..."));
     stats.cores = probe_cores();
     boot_log("cores: " + stats.cores);
 
