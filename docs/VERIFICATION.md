@@ -6,6 +6,13 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## mvd:STD probe (#198, 2026-12-12)
+
+- [VERIFIED] `ffmpeg -vf extractplanes=y -f framecrc` writes adler32 seeded with 0 over the 130,560 bytes of each Y plane (three frames recomputed with `zlib.adler32(data, 0)`; FFmpeg `libavformat/framecrcenc.c`).
+- [VERIFIED] libctru `services/mvd.h`: `MVD_OUTPUT_YUYV422`, `MVD_DEFAULT_WORKBUF_SIZE` 0x9006C8, status `MVD_STATUS_FRAMEREADY` 0x17003 and `MVD_STATUS_PARAMSET` 0x17001; the probe follows `3ds-examples/mvd/source/main.c` (NAL units with a 3-byte start code, render after each non-parameter-set unit).
+- [VERIFIED] Azahar (`references/azahar/src/core/hle/service/mvd/mvd_std.cpp`) registers every `mvd:std` command with a null handler.
+- [UNVERIFIED] Which byte lane of MVD's YUYV422 output is Y, whether MVD outputs a picture late, its speed, and `mvd:STD` access from the Homebrew Launcher: the probe's hardware run answers them.
+
 ## Movie streams and reference decode (#196, 2026-12-12)
 
 - [VERIFIED] Stream parameters from FFmpeg 7.1.1 `-bsf:v trace_headers` over every SPS, PPS and slice header of both movies of the local ULUS-10512 ISO: `profile_idc` 77, `level_idc` 21, `entropy_coding_mode_flag` 1, `pic_width_in_mbs_minus1` 29, `pic_height_in_map_units_minus1` 16, `frame_mbs_only_flag` 1, `frame_cropping_flag` 0, `max_num_ref_frames` 1, `slice_type` only 5 (P) and 7 (I), `weighted_pred_flag` 1 in 1 and 5 PPS.

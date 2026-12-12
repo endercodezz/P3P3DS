@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Movie: a probe for the New 3DS hardware H.264 decoder (#198, 2026-12-12)
+
+- `p3p_mvd_probe.3dsx` (`platform/3ds/mvd_probe.cpp`, built with the 3DS runtime, no game data inside) feeds every NAL unit of `sdmc:/p3p3ds/mvd_probe/video.h264` to `mvd:STD` with YUYV422 output, as `3ds-examples/mvd` does, and writes per picture the decode and render time, MVD's status and the adler32 of both byte lanes, plus four raw pictures. `tools/mvd_probe_check.py` compares that with `luma.framecrc`, which `tools/movie_reference.py` now writes (FFmpeg `framecrc` of the Y plane). Procedure: `docs/NEXT_STEPS.md`.
+- [VERIFIED] FFmpeg's `framecrc` is adler32 seeded with 0 (frames 0, 1000 and 1199 of the movie: `zlib.adler32(y, 0)` equals the file, seed 1 does not); the probe computes the same.
+- [VERIFIED] The probe's Annex B reader (`platform/3ds/annexb.hpp`) on the PC splits the movie's `video.h264` into 2,997 slices (2,946 P, 51 IDR), 2,997 access unit delimiters, 3,099 SEI, 51 SPS and 53 PPS; the largest NAL unit is 54,307 bytes (the probe's input buffer holds 1 MiB). `test_annexb` and `test_mvd_probe_check.py` are new CTests.
+- [VERIFIED] Builds with devkitARM (`-Wall -Wextra` clean). [UNVERIFIED] Everything on hardware: whether a Homebrew Launcher `.3dsx` may open `mvd:STD`, whether MVD decodes this Main/CABAC stream bit-exactly, and how fast. Azahar cannot answer it: its `mvd:std` has no handlers.
+
 ## Movie groundwork: stream facts and a reference decode (#196, 2026-12-12)
 
 - `demux_psmf` (`core/src/hle/mpeg.cpp`) runs a whole PSMF file through `PsDemuxer`. `p3p_mpeg_dump` (`platform/pc/mpeg_dump.cpp`) writes its streams: `video.h264`, the ATRAC3plus frames in a RIFF/WAV FFmpeg decodes, and `aus.csv`. `tools/movie_reference.py` adds an external FFmpeg's decode (`video.framemd5`, `reference.wav`) and checks our split against ffprobe. No runtime change; nothing from the game is committed.

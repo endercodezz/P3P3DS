@@ -147,3 +147,12 @@ if(P3P_HAVE_GAME)
         AUTHOR "enderlit aka endercodezz")
     ctr_create_3dsx(p3p3ds SMDH "${CMAKE_BINARY_DIR}/p3p3ds.smdh" ROMFS "${ROMFS_DIR}")
 endif()
+
+# mvd:STD probe (#198): game-independent, reads the user's video.h264 from the SD card.
+add_executable(p3p_mvd_probe mvd_probe.cpp)
+target_link_libraries(p3p_mvd_probe PRIVATE ctru)
+ctr_generate_smdh(OUTPUT "${CMAKE_BINARY_DIR}/p3p_mvd_probe.smdh"
+    NAME "P3P3DS MVD probe"
+    DESCRIPTION "Hardware H.264 decoder measurement"
+    AUTHOR "enderlit aka endercodezz")
+ctr_create_3dsx(p3p_mvd_probe SMDH "${CMAKE_BINARY_DIR}/p3p_mvd_probe.smdh")
