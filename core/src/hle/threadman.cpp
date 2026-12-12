@@ -114,6 +114,27 @@ std::int32_t ThreadManager::init_root_thread(std::string_view name, std::uint32_
     return uid;
 }
 
+void ThreadManager::init_thread_stack(psprecomp::GuestMemory &memory, std::int32_t uid, std::uint32_t attributes,
+                                      std::uint32_t stack_base, std::uint32_t stack_size) {
+    const std::uint32_t stack_top = stack_base + stack_size;
+    // Fill stack with 0xFF unless PSP_THREAD_ATTR_NO_FILLSTACK is set
+    if ((attributes & kThreadAttrNoFillStack) == 0u) {
+        for (std::uint32_t offset = 0u; offset < stack_size; offset += 4u) {
+            memory.store32(stack_base + offset, 0xFFFFFFFFu);
+        }
+    }
+
+    // Zero out top 256-byte k0 section
+    memory.zero(stack_top - 256u, 256u);
+
+    // Write thread UID at base of stack and in k0 section
+    memory.store32(stack_base, static_cast<std::uint32_t>(uid));
+    memory.store32(stack_top - 256u + 0xC0u, static_cast<std::uint32_t>(uid));
+    memory.store32(stack_top - 256u + 0xC8u, stack_base);
+    memory.store32(stack_top - 256u + 0xF8u, 0xFFFFFFFFu);
+    memory.store32(stack_top - 256u + 0xFCu, 0xFFFFFFFFu);
+}
+
 std::int32_t ThreadManager::create_thread(std::string_view name, std::uint32_t entry_pc, std::int32_t init_priority,
                                           std::uint32_t stack_size, std::uint32_t attributes,
                                           std::uint32_t option_address, psprecomp::GuestMemory &memory) {
@@ -129,24 +150,8 @@ std::int32_t ThreadManager::create_thread(std::string_view name, std::uint32_t e
     const std::uint32_t stack_base = *reserved;
     const std::uint32_t stack_top = stack_base + aligned_stack_size;
 
-    // Fill stack with 0xFF unless PSP_THREAD_ATTR_NO_FILLSTACK is set
-    if ((attributes & kThreadAttrNoFillStack) == 0u) {
-        for (std::uint32_t offset = 0u; offset < aligned_stack_size; offset += 4u) {
-            memory.store32(stack_base + offset, 0xFFFFFFFFu);
-        }
-    }
-
-    // Zero out top 256-byte k0 section
-    memory.zero(stack_top - 256u, 256u);
-
     const std::int32_t uid = next_uid_++;
-
-    // Write thread UID at base of stack and in k0 section
-    memory.store32(stack_base, static_cast<std::uint32_t>(uid));
-    memory.store32(stack_top - 256u + 0xC0u, static_cast<std::uint32_t>(uid));
-    memory.store32(stack_top - 256u + 0xC8u, stack_base);
-    memory.store32(stack_top - 256u + 0xF8u, 0xFFFFFFFFu);
-    memory.store32(stack_top - 256u + 0xFCu, 0xFFFFFFFFu);
+    init_thread_stack(memory, uid, attributes, stack_base, aligned_stack_size);
 
     ThreadControlBlock tcb{};
     tcb.uid = uid;
@@ -190,6 +195,13 @@ std::int32_t ThreadManager::start_thread(std::int32_t thid, std::uint32_t arg_si
     if (required_bytes >= target->stack_size || target->stack_top - required_bytes < target->stack_address) {
         return SCE_KERNEL_ERROR_NO_MEMORY;
     }
+
+    // A restarted thread gets a fresh stack, as at creation (issue #100). [INFERRED]
+    // PPSSPP __KernelResetThread -> FillStack and JPCSP hleKernelStartThread ->
+    // SceKernelThreadInfo::reset both do it on every start; no uOFW code or
+    // pspautotests case covers it. A first start keeps the stack create_thread wrote.
+    if (target->started)
+        init_thread_stack(memory, target->uid, target->attributes, target->stack_address, target->stack_size);
 
     target->context = psprecomp::AllegrexContext{};
     target->context.pc = target->entry_pc;
