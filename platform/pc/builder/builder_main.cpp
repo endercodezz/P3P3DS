@@ -1112,7 +1112,13 @@ std::string curl_get(const std::string &url) {
     // Close-on-exec, so tools the Builder starts meanwhile do not keep the
     // pipe open; dup2 onto curl's stdout clears the flag there.
     int out[2];
+#ifdef __APPLE__ // no pipe2
+    if (pipe(out) != 0) return {};
+    fcntl(out[0], F_SETFD, FD_CLOEXEC);
+    fcntl(out[1], F_SETFD, FD_CLOEXEC);
+#else
     if (pipe2(out, O_CLOEXEC) != 0) return {};
+#endif
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);

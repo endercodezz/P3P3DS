@@ -1554,7 +1554,8 @@ std::string find_iso() {
     for (const auto &e : std::filesystem::directory_iterator(kBase, ec)) {
         auto ext = e.path().extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (e.is_regular_file(ec) && ext == ".iso") return e.path().string();
+        // macOS leaves a "._name.iso" metadata file next to a copied image on FAT cards.
+        if (e.is_regular_file(ec) && ext == ".iso" && !e.path().filename().string().starts_with("._")) return e.path().string();
     }
     return {};
 }
