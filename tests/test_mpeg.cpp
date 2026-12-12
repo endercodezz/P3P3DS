@@ -5,11 +5,15 @@
 //    The guest read callback is a host function at a fake guest address that
 //    is reached through ThreadManager::call_guest like real guest code.
 // 2. ringbuffer/{memsize,construct,avail,destruct}.expected value tables.
+// 3. demux_psmf (#196) on a synthetic PSMF, and on test.pmf against the access
+//    units FFmpeg 7.1.1's ffprobe reports for its video stream (190 packets,
+//    same sizes; tools/movie_reference.py).
 #include "p3p3ds/hle/hle_modules.hpp"
 #include "p3p3ds/hle/mpeg.hpp"
 #include "p3p3ds/kernel_state.hpp"
 #include "psprecomp/runtime.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -216,14 +220,57 @@ void test_ringbuffer_tables() {
     CHECK(env.call(0xB5F6DC87u, {kRingbuffer}) == 0x1FFu);
 }
 
+// A PSMF with one pack: two AVC AUs (the first with a PTS) and one ATRAC3plus AU.
+void test_demux_psmf_synthetic() {
+    std::vector<std::uint8_t> file(2048, 0), pack;
+    std::copy_n("PSMF0015", 8, file.begin());
+    file[10] = 0x08; // stream offset 0x800, big endian
+    file[14] = 0x08; // stream size 0x800
+    const std::uint8_t pack_header[14] = {0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 0x01, 0x89, 0xC3, 0xF8};
+    pack.insert(pack.end(), std::begin(pack_header), std::end(pack_header));
+    const std::uint8_t avc[] = {0, 0, 0, 1, 9, 0xF0, 0, 0, 0, 1, 0x65, 0xAA, 0, 0, 0, 1, 9, 0xF0, 0, 0, 0, 1, 0x41, 0xBB};
+    const std::uint8_t pts[5] = {0x21, 0x00, 0x05, 0xBF, 0x21}; // 90000
+    pack.insert(pack.end(), {0, 0, 1, 0xE0, 0, static_cast<std::uint8_t>(3 + 5 + sizeof avc), 0x81, 0x80, 5});
+    pack.insert(pack.end(), std::begin(pts), std::end(pts));
+    pack.insert(pack.end(), std::begin(avc), std::end(avc));
+    std::vector<std::uint8_t> atrac = {0x0F, 0xD0, 0x28, 0x01, 0, 0, 0, 0};
+    atrac.resize(24, 0x5A); // 8-byte header + (1 * 8 + 8)
+    pack.insert(pack.end(), {0, 0, 1, 0xBD, 0, static_cast<std::uint8_t>(3 + 4 + atrac.size()), 0x81, 0x00, 0, 0x00, 0xFF, 0, 1});
+    pack.insert(pack.end(), atrac.begin(), atrac.end());
+    pack.resize(2048, 0xFF);
+    file.insert(file.end(), pack.begin(), pack.end());
+
+    const auto streams = p3p3ds::hle::demux_psmf(file);
+    CHECK(streams && streams->video.size() == 2u && streams->audio.size() == 1u);
+    if (!streams || streams->video.size() != 2u || streams->audio.size() != 1u) return;
+    CHECK(streams->video[0].data == std::vector<std::uint8_t>(avc, avc + 12) && streams->video[0].pts == 90000);
+    CHECK(streams->video[1].data == std::vector<std::uint8_t>(avc + 12, avc + sizeof avc) && streams->video[1].pts == -1);
+    CHECK(streams->audio[0].data == atrac);
+    CHECK(!p3p3ds::hle::demux_psmf(std::vector<std::uint8_t>(64, 0)));
+    file[9] = 0x10; // stream offset 0x100800: past the end
+    CHECK(!p3p3ds::hle::demux_psmf(file));
+}
+
+void test_demux_psmf_pmf(const std::vector<std::uint8_t> &pmf) {
+    const auto streams = p3p3ds::hle::demux_psmf(pmf);
+    CHECK(streams && streams->video.size() == 190u && streams->audio.empty());
+    if (!streams) return;
+    std::size_t bytes = 0;
+    for (const auto &au : streams->video) bytes += au.data.size();
+    CHECK(bytes == 256088u);
+    CHECK(streams->video[0].pts == 90000 && streams->video[0].dts == 86997);
+}
+
 } // namespace
 
 int main() {
     test_ringbuffer_tables();
+    test_demux_psmf_synthetic();
     const std::string dir = std::string(P3P_SOURCE_DIR) + "/references/pspautotests/tests/video/mpeg/";
     std::ifstream pmf_file(dir + "test.pmf", std::ios::binary);
     if (!pmf_file) { std::cout << "SKIP: test.pmf not found\n"; return failures ? 1 : 77; }
     const std::vector<std::uint8_t> pmf((std::istreambuf_iterator<char>(pmf_file)), std::istreambuf_iterator<char>());
+    test_demux_psmf_pmf(pmf);
     const auto got = run_basic(pmf);
     const auto want = expected_lines(dir + "basic.expected");
     std::size_t mismatches = 0;

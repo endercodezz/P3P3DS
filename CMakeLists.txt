@@ -515,10 +515,21 @@ add_test(NAME p3p_sfo COMMAND test_sfo)
 add_executable(test_ge_geometry tests/test_ge_geometry.cpp)
 target_link_libraries(test_ge_geometry PRIVATE p3p3ds_core Threads::Threads)
 add_test(NAME p3p_ge_geometry COMMAND test_ge_geometry)
+# PSMF movie -> video.h264, audio.wav (ATRAC3plus), aus.csv for tools/movie_reference.py (#196).
+add_executable(p3p_mpeg_dump platform/pc/mpeg_dump.cpp)
+target_link_libraries(p3p_mpeg_dump PRIVATE p3p3ds_core)
 add_executable(test_mpeg tests/test_mpeg.cpp)
 target_link_libraries(test_mpeg PRIVATE p3p3ds_core)
 target_compile_definitions(test_mpeg PRIVATE P3P_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME p3p_mpeg COMMAND test_mpeg)
+# The movie reference on pspautotests test.pmf; skipped (77) without an FFmpeg on PATH or in P3P_FFMPEG.
+set(_test_pmf "${CMAKE_CURRENT_SOURCE_DIR}/references/pspautotests/tests/video/mpeg/test.pmf")
+if(EXISTS "${_test_pmf}")
+    add_test(NAME p3p_movie_reference
+             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/movie_reference.py" "${_test_pmf}"
+                     --dumper $<TARGET_FILE:p3p_mpeg_dump> --out "${CMAKE_CURRENT_BINARY_DIR}/movie_reference_test")
+    set_tests_properties(p3p_movie_reference PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
 set_tests_properties(p3p_mpeg PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_misc_hle tests/test_misc_hle.cpp)
 target_link_libraries(test_misc_hle PRIVATE p3p3ds_core)

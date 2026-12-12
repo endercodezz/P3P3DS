@@ -6,6 +6,13 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Movie streams and reference decode (#196, 2026-12-12)
+
+- [VERIFIED] Stream parameters from FFmpeg 7.1.1 `-bsf:v trace_headers` over every SPS, PPS and slice header of both movies of the local ULUS-10512 ISO: `profile_idc` 77, `level_idc` 21, `entropy_coding_mode_flag` 1, `pic_width_in_mbs_minus1` 29, `pic_height_in_map_units_minus1` 16, `frame_mbs_only_flag` 1, `frame_cropping_flag` 0, `max_num_ref_frames` 1, `slice_type` only 5 (P) and 7 (I), `weighted_pred_flag` 1 in 1 and 5 PPS.
+- [VERIFIED] `aus.csv` against `ffprobe -show_entries packet=size,pts` on the same PS stream: equal count and sizes, equal PTS wherever ours is set (`tools/movie_reference.py`, `video_split_vs_ffprobe`).
+- [INFERRED] PSMF ATRAC3plus AU header byte 2 = 0x24 means mono (PPSSPP `MediaEngine::getAudioSamples`); both movies have 0x28 and decode as stereo.
+- [UNVERIFIED] Whether the New 3DS `mvd:STD` decodes Main/CABAC at this level fast enough (libctru defines `MVD_H264_LEVEL_2_1`).
+
 ## Save export (#20, 2026-12-12)
 
 - [VERIFIED] Mode 5 encryption is the inverse of the decryption verified in #111: two real PPSSPP saves (ULUS10512DATA00 and 01, 88,516 bytes, `SAVEDATA_PARAMS` 0x41) re-encrypt byte for byte with their own header, checksum included; the committed PPSSPP test vector too (`tests/test_save_import.cpp`).

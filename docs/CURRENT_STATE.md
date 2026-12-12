@@ -2,6 +2,15 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Movie groundwork: stream facts and a reference decode (#196, 2026-12-12)
+
+- `demux_psmf` (`core/src/hle/mpeg.cpp`) runs a whole PSMF file through `PsDemuxer`. `p3p_mpeg_dump` (`platform/pc/mpeg_dump.cpp`) writes its streams: `video.h264`, the ATRAC3plus frames in a RIFF/WAV FFmpeg decodes, and `aus.csv`. `tools/movie_reference.py` adds an external FFmpeg's decode (`video.framemd5`, `reference.wav`) and checks our split against ffprobe. No runtime change; nothing from the game is committed.
+- [VERIFIED] Both movies are H.264 Main, CABAC, level 2.1, 480x272, I/P only, one reference frame; ATRAC3plus stereo 44.1 kHz, 744-byte frames (`docs/NEXT_STEPS.md`).
+- [VERIFIED] FFmpeg 7.1.1, `P3OPMV_P3P.pmsf`: 2,997 AUs -> 2,997 decoded pictures (`framemd5` SHA-256 `6c8359f5165ded48...`); 2,156 audio AUs -> 4,415,488 samples = 2,156 x 2048 (WAV SHA-256 `bbc16aecdeb2e785...`, RMS 4,400-9,300 per 10 s after the first second). `P3OPMV_P3PB.pmsf`: 2,800 pictures (`8bebf2770789fb7f...`), 2,014 x 2048 samples (`da0dc0ce345e779e...`). A second run gives the same hashes.
+- [VERIFIED] Our video split equals ffprobe's on all three movies: 2,997, 2,800 and 190 (pspautotests `test.pmf`) AUs of the same sizes; each PTS we attach (57, 70, 4: only where a PES payload starts, as `basic.expected` needs) equals ffprobe's.
+- [VERIFIED] New checks: `test_mpeg` (synthetic PSMF; `test.pmf` gives 190 AUs, 256,088 bytes) and CTest `p3p_movie_reference` (skipped without FFmpeg).
+- Next: measure `mvd:STD` on the New 3DS with these AUs (Main/CABAC support and speed), then choose the decoder path.
+
 ## Builder exports saves to a PSP or PPSSPP (#20, 2026-12-12)
 
 - `platform/pc/builder/save_import.cpp` now works both ways. `export_save` encrypts a P3P3DS `P3PSAVE.BIN` in mode 5 (what P3P writes on a PSP), with P3P's key and a random 16-byte header, and writes a PSP `PARAM.SFO`: the save's entries, `SAVEDATA_FILE_LIST` with the file's checksum, `SAVEDATA_PARAMS` byte 0 = 0x41 and the mode 5 (+0x70) and mode 1 (+0x10) hashes, as PPSSPP's `UpdateHash` orders them. Console: `--export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]`; the Windows tab is now **Saves**, with a direction choice. `sfo::write` writes binary entries (format 0x0004).
