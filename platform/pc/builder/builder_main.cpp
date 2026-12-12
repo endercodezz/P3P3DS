@@ -43,6 +43,9 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 extern char **environ;
 #endif
 
@@ -1176,9 +1179,19 @@ private:
 } // namespace
 
 int main(int argc, char **argv) {
+    // The Builder's own path, symlinks resolved: sdk/ and tools/ are next to it.
     std::error_code ec;
+#ifdef __APPLE__
+    fs::path self;
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size); // reports the size needed
+    std::string exe(size, '\0');
+    if (_NSGetExecutablePath(exe.data(), &size) == 0) self = fs::canonical(exe.c_str(), ec);
+    else ec = std::make_error_code(std::errc::filename_too_long);
+#else
     fs::path self = fs::read_symlink("/proc/self/exe", ec); // Linux; elsewhere fall back to argv[0]
-    if (ec) self = fs::absolute(argv[0]);
+#endif
+    if (ec || self.empty()) self = fs::absolute(argv[0]);
     Settings s = default_settings(self.parent_path());
     fs::path save, sd, exported, to;
     bool import = false, replace = false, export_ = false;

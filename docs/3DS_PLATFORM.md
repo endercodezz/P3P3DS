@@ -158,7 +158,8 @@ Since #162 (contributed by jaidynemma) the game's sound plays through NDSP. The 
 - On the 3DS the virtual clock also has a lower bound, real time minus the pacing offset and 33 ms (`ThreadManager::set_time_floor`, polled every 64 HLE returns; section 3.1), so the game's audio thread keeps running through long stretches of guest code. The PC runner does not set it and stays purely virtual.
 - `audio = 0` in `config.ini` (or an empty `no_audio.txt`) turns it off; the Debug report shows `audio  :` with buffers, underruns and drops.
 - [VERIFIED] `test_hle_audio`: virtual-clock release, soft limiting, late frames, ring wrap-around and the 80 ms catch-up.
-- [UNVERIFIED] how it sounds on a New 3DS; the ATRAC3plus movie sound is still silent (no decoder, #19).
+- [VERIFIED] By the maintainer on a New 2DS XL (0.4.0, `docs/CURRENT_STATE.md` #175): sound without crackle or desync (#14 closed).
+- The opening movie's ATRAC3plus sound is decoded by `third_party/atrac3plus` (#200, #202); the movie's picture is still black (H.264, #19). [UNVERIFIED] Decode time and sound of the movie on the console.
 
 ---
 

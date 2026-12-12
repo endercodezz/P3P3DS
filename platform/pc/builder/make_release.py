@@ -78,7 +78,8 @@ Mods
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.
 
-State of the port: see README.md on GitHub (saves work, no sound yet).
+State of the port: see README.md on GitHub (sound and saves work, no
+opening movie yet).
 
 P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
 The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,
@@ -131,7 +132,8 @@ Mods (texture packs made for PPSSPP, mods as a folder with data/ or a .cpk):
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.
 
-State of the port: see README.md on GitHub (saves work, no sound yet).
+State of the port: see README.md on GitHub (sound and saves work, no
+opening movie yet).
 
 P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
 The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,

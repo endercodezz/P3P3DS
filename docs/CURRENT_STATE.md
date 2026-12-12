@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Builder on macOS: free memory and its own path (refs #53, 2026-12-13)
+
+- `Pipeline::automatic_jobs` reads free memory on macOS from `host_statistics64` (free, speculative, inactive and purgeable pages; close to Linux `MemAvailable` [INFERRED]) instead of falling back to the core count; `tools/build_mac.sh` no longer passes `--jobs` and leaves the count to the Builder. The Builder finds itself with `_NSGetExecutablePath` and `fs::canonical`, so `sdk/` and `tools/` are found when it is started through a symlink or a relative path.
+- [VERIFIED] `zig c++` 0.17.1 (clang, libc++, darwin headers) compiles all eight Builder sources for `aarch64-macos` and `x86_64-macos`, before and after this change; the whole Builder with the core links to a `Mach-O 64-bit arm64 executable` without undefined symbols. Host Release CTest unchanged on Windows.
+- [UNVERIFIED] Running on macOS: Apple clang, the memory figures and the path lookup were not executed on a Mac.
+
 ## macOS build script follows the Builder package (#204, refs #53, 2026-12-13)
 
 - [VERIFIED] `tools/build_mac.sh` (contributed in #204) now fills every `@NAME@` of `aot_layout.hpp.in` from `aot_layout.cmake` (output equal to CMake's `configure_file`), ships `native_leaves.txt` and the profile headers through `make_release.py::package_native_profile`, and limits the Builder's jobs by memory. `--sdk-only` builds `psp_recomp` and `sdk/` without an ISO.
