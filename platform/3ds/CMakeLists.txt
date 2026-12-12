@@ -148,11 +148,24 @@ if(P3P_HAVE_GAME)
     ctr_create_3dsx(p3p3ds SMDH "${CMAKE_BINARY_DIR}/p3p3ds.smdh" ROMFS "${ROMFS_DIR}")
 endif()
 
-# mvd:STD probe (#198): game-independent, reads the user's video.h264 from the SD card.
+# mvd:STD probe (#198): reads the opening movie from the user's ISO on the SD card.
+# A local build that has the FFmpeg reference of tools/movie_reference.py builds
+# its luma checksums into romfs, so the probe judges the pictures on the console
+# (the checksums come from the game's movie: such a .3dsx is for personal testing).
+set(P3P_MVD_REFERENCE "${P3P_ROOT}/.tmp/movie-reference/P3OPMV_P3P/luma.framecrc" CACHE FILEPATH
+    "luma.framecrc built into p3p_mvd_probe.3dsx when it exists (reconfigure after making it)")
 add_executable(p3p_mvd_probe mvd_probe.cpp)
-target_link_libraries(p3p_mvd_probe PRIVATE ctru)
+target_link_libraries(p3p_mvd_probe PRIVATE p3p3ds_core)
 ctr_generate_smdh(OUTPUT "${CMAKE_BINARY_DIR}/p3p_mvd_probe.smdh"
     NAME "P3P3DS MVD probe"
     DESCRIPTION "Hardware H.264 decoder measurement"
     AUTHOR "enderlit aka endercodezz")
-ctr_create_3dsx(p3p_mvd_probe SMDH "${CMAKE_BINARY_DIR}/p3p_mvd_probe.smdh")
+if(EXISTS "${P3P_MVD_REFERENCE}")
+    set(_mvd_romfs "${CMAKE_BINARY_DIR}/mvd_probe_romfs")
+    file(MAKE_DIRECTORY "${_mvd_romfs}")
+    configure_file("${P3P_MVD_REFERENCE}" "${_mvd_romfs}/luma.framecrc" COPYONLY)
+    message(STATUS "p3p_mvd_probe: reference built in (${P3P_MVD_REFERENCE})")
+    ctr_create_3dsx(p3p_mvd_probe SMDH "${CMAKE_BINARY_DIR}/p3p_mvd_probe.smdh" ROMFS "${_mvd_romfs}")
+else()
+    ctr_create_3dsx(p3p_mvd_probe SMDH "${CMAKE_BINARY_DIR}/p3p_mvd_probe.smdh")
+endif()
