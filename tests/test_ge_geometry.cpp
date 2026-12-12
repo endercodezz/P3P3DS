@@ -5,6 +5,7 @@
 #include "p3p3ds/ge/async_renderer.hpp"
 #include "p3p3ds/ge/geometry.hpp"
 #include "p3p3ds/ge/model_batch.hpp"
+#include "p3p3ds/ge/texture_cache.hpp"
 #include "p3p3ds/ge/vertex_cache.hpp"
 #include "psprecomp/guest_memory.hpp"
 
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 using namespace p3p3ds::ge;
@@ -91,6 +93,64 @@ void pica_case(psprecomp::GuestMemory &m, std::uint32_t format, std::uint32_t cl
     check(ok && same, what);
 }
 } // namespace
+
+void texture_cache_checks() {
+    struct Entry {
+        unsigned id, bytes;
+        std::uint64_t last_frame;
+    };
+    std::unordered_map<unsigned, Entry> cache;
+    for (unsigned trial = 0; trial < 512; ++trial) {
+        cache.clear();
+        TextureCacheStats stats;
+        const unsigned count = trial < 2 ? 256u : trial % 65u;
+        for (unsigned id = 0; id < count; ++id) {
+            const unsigned bytes = trial == 0 ? 1u : 1u + rng() % 64u;
+            cache.emplace(id, Entry{id, bytes, trial == 0 ? 1u : rng() % 8u});
+            stats.active += bytes;
+        }
+        const unsigned budget = stats.active;
+        const unsigned needed = trial == 0 ? 128u : trial == 1 ? 1u : rng() % (budget + 2u);
+        const unsigned protected_from = trial % 2 ? 6u : 7u; // frame 7, with and without overlap
+
+        // Stable sorting gives the former minimum search order. Use this map's
+        // iteration order for equal frames (a copied map can reorder ties).
+        std::vector<Entry> candidates;
+        for (const auto &[id, entry] : cache)
+            if (entry.last_frame < protected_from) candidates.push_back(entry);
+        std::stable_sort(candidates.begin(), candidates.end(), [](const Entry &a, const Entry &b) {
+            return a.last_frame < b.last_frame;
+        });
+        std::vector<unsigned> expected, actual;
+        unsigned left = budget;
+        for (const auto &entry : candidates) {
+            if (left + needed <= budget) break;
+            expected.push_back(entry.id);
+            left -= entry.bytes;
+        }
+        evict_textures(cache, stats, budget, needed, protected_from, [&](const Entry &e) { actual.push_back(e.id); });
+        check(actual == expected && stats.active == left && stats.evictions == expected.size() &&
+              cache.size() + actual.size() == count, "texture eviction: order, protection and bytes");
+        if (trial == 0) check(stats.visits <= 2 * count, "texture eviction: one group needs at most two passes");
+        if (actual.size() == 1 && left + needed <= budget)
+            check(stats.visits == count, "texture eviction: a single victim needs one pass");
+        if (!needed) check(stats.visits == 0, "texture eviction: no scan when the upload fits");
+    }
+
+    TextureCacheStats stats;
+    DeferredTextures<unsigned> slots[2];
+    unsigned releases = 0;
+    auto release = [&](unsigned *id) { check(*id == releases++, "texture retirement: release in slot order"); };
+    for (unsigned i = 0; i < 4096; ++i) {
+        auto &slot = slots[i % 2];
+        slot.drain(stats, release);
+        slot.drain(stats, release);
+        slot.add(i, 256, stats);
+        check(stats.deferred == (i ? 512u : 256u), "texture retirement: only two slots retained");
+    }
+    for (auto &slot : slots) slot.drain(stats, release);
+    check(releases == 4096 && !stats.deferred && stats.peak_deferred == 512, "texture retirement: no outstanding payload");
+}
 
 // VertexCache: reuse only for identical guest bytes, volatile sources left
 // uncached, budget with eviction of sources not used recently, and the cached
@@ -545,6 +605,7 @@ int main() {
         check(matches_reference(0x041FFFFCu), "through vertices match across an EDRAM mirror");
     }
 
+    texture_cache_checks();
     vertex_cache_checks(m);
     model_run_checks();
     async_renderer_checks(m);

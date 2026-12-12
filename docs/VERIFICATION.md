@@ -2,6 +2,8 @@
 
 This registry tracks the verification status of all technical claims, hardware parameters, memory addresses, and architectural assumptions in the P3P3DS project, adhering to the `MEASURE FIRST` engineering principle.
 
+[VERIFIED] #205, synthetic cache pressure (`tests/test_ge_geometry.cpp::texture_cache_checks`, trial 0). For 256 one-byte entries last used in one frame, evicting 128 used 383 entry visits in the host run. The previous loop in `e3c183a:platform/3ds/gpu_renderer.cpp::evict_textures` visited 256 + ... + 129 = 24,640 entries. [INFERRED] Distinct last-use frames can still require a full search per victim. This measures lookup work only.
+
 Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md). Earlier milestone/decoder rows below record historical observations and must not be read as the latest frontier or current lowering coverage.
 
 ---
