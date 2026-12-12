@@ -8,6 +8,11 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## PSPRecomp GPR emission (#207, 2026-12-13)
+
+- [VERIFIED] Compared Release `psp_recomp` before (f4313c1) and after changing `tools/codegen_main.cpp::gpr_write` in the fork. ULUS-10512, `--auto <out> 0x08804000 16384 build/3ds/generated/patches.txt`. Diagnostic used `--native-leaves profiles/p3p/config/native_leaves.txt`, Builder used `--no-transfer-records`, and 3DS CMake used both. Each pair matched byte for byte across all 237 unit sources, the registry and the header. The comparison is within each mode. Builder and 3DS CMake still differ (#208).
+- [VERIFIED] Local Windows host, same populated output directory, 3DS CMake arguments above. Four runs per executable in ABBA BAAB order (A = f4313c1), with a PC replay running concurrently. Wall times in seconds, A 9.760, 10.163, 9.545, 9.676 and B 9.000, 8.735, 9.019, 9.106. Median 9.718 to 9.010 s. Median process CPU time 9.461 to 8.672 s. This covers generation and comparison against existing output only. [UNVERIFIED] Effect on a full clean build.
+
 ## ATRAC3plus decoder in C++ (#202, 2026-12-12)
 
 - [VERIFIED] The C++ port decodes both P3P movies to the same bytes as the FFmpeg C files with P3P3DS glue it replaced: `decoded.wav` SHA-256 `39d8e7702bd1e275...` (`P3OPMV_P3P.pmsf`) and `a174bdcd70c7bba6...` (`P3OPMV_P3PB.pmsf`), full hashes in `third_party/atrac3plus/README.md`; also under trap-mode UBSan. The #200 claims against FFmpeg 7.1.1 below therefore hold for the port.

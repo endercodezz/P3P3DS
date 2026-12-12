@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## PSPRecomp emits GPR destinations directly (#207, part of #148, 2026-12-13)
+
+- [VERIFIED] `recomp/PSPRecomp/tools/codegen_main.cpp::gpr_write` selects the destination from the decoded register. The generator no longer parses whole units to find register writes. Manual output keeps checked writes. `test_automatic_cfg_and_codegen` covers a discarded load, conditional MOVZ and JAL link visibility in the delay slot. All 239 generated files matched the baseline in each of three configurations (VERIFICATION.md #207).
+- [VERIFIED] Host Release CTest passed 47 tests and skipped `p3p_builder_update_notice`. Bootstrap passed. Two 20M PC replays stopped at the dispatch limit at `0x08A87150` with identical events (`633053b2d3845a5c...`) and WAV (`ac9ddd172ca7a9f3...`).
+- Next, #208 tracks the different native profiles used by Builder and 3DS CMake. [UNVERIFIED] The performance impact of that difference on hardware.
+
 ## 3DS texture cache under pressure (#205, part of #179, 2026-12-12)
 
 - [VERIFIED] `ge::evict_textures` batches victims with the same last-use frame. `tests/test_ge_geometry.cpp::texture_cache_checks` checks 512 cases against stable oldest-first order and 4,096 deferred releases across two slots. The devkitARM Release build produced the 3DSX. Host Release CTest passed 47 tests and skipped `p3p_builder_update_notice`. Bootstrap passed. Two 20M PC replays matched (events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, dispatch limit at `0x08A87150`). PC replay does not exercise citro3d.
