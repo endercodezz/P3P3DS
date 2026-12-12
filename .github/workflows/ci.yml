@@ -1,7 +1,7 @@
 # Build and test without the game: CI has no EBOOT/ISO, so the AOT code, the
 # PC runner and the tests that execute game code are left out by CMake
 # (P3P_HAVE_GAME). What is built: the runtime, tools, P3P3DS Builder and the
-# host tests (Linux and Windows), and the New 3DS runtime the Builder ships
+# host tests (Linux, Windows and macOS), and the New 3DS runtime the Builder ships
 # (devkitPro container). See README.md, "Continuous integration".
 name: CI
 
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04, windows-2022, macos-14]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -88,6 +88,24 @@ jobs:
         run: cmake --build build -j4
       - name: Test
         run: ctest --test-dir build -j4 --output-on-failure
+
+  macos:
+    # Apple silicon; the release's macOS package is built the same way (release.yml).
+    name: macOS host build + tests
+    runs-on: macos-14
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j3
+      - name: Test
+        run: ctest --test-dir build -j3 --output-on-failure
 
   n3ds:
     name: New 3DS runtime (devkitARM)

@@ -29,7 +29,7 @@ There is **no download of the game**: the `.3dsx` contains code generated from t
 You need:
 - a New 3DS / New 3DS XL / New 2DS XL with custom firmware and the Homebrew Launcher;
 - your own *Persona 3 Portable* `ULUS-10512` ISO;
-- Windows 10/11 or Linux x86-64 with [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its **3DS Development** component (`dkp-pacman -S 3ds-dev` on Linux).
+- Windows 10/11, Linux x86-64 or macOS 13+ on Apple silicon with [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its **3DS Development** component (`dkp-pacman -S 3ds-dev` on Linux and macOS).
 
 ### With the P3P3DS Builder
 
@@ -40,7 +40,7 @@ You need:
 
 The Builder package contains no game data: the prebuilt 3DS runtime, the code generator, the community CWCheat patch list and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
 
-On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On Windows `--cli` runs the same build without the window. The Linux Builder asks GitHub for the latest release through the system's `curl` while it works and prints **Update: P3P3DS Builder X.Y.Z is available: <release page>** at the end of the run when there is one; without `curl` or offline it says nothing. `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
+On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On a Mac with Apple silicon the same console Builder comes as `P3P3DS-Builder-<version>-macos.tar.gz`; it is not notarized, so run `xattr -dr com.apple.quarantine .` once in its folder. On Windows `--cli` runs the same build without the window. The Linux Builder asks GitHub for the latest release through the system's `curl` while it works and prints **Update: P3P3DS Builder X.Y.Z is available: <release page>** at the end of the run when there is one; without `curl` or offline it says nothing. `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
 
 ### Move a save between a PSP or PPSSPP and P3P3DS
 
@@ -181,9 +181,9 @@ make -C build/3ds -j10
 
 The result, `build/3ds/p3p3ds.3dsx`, embeds code from your game executable: for your own use only.
 
-### New 3DS build on macOS (experimental)
+### New 3DS build on macOS without CMake (experimental)
 
-No CMake and no prebuilt Builder release needed: the Xcode command line tools, Python 3 and devkitPro's `3ds-dev`. No macOS machine checks this script in CI; CTest `p3p_build_mac_script` only compares its flags and file lists with CMake.
+The release has a macOS Builder (above); this script builds everything from source instead, with no CMake: the Xcode command line tools, Python 3 and devkitPro's `3ds-dev`. CI does not run this script; CTest `p3p_build_mac_script` compares its flags and file lists with CMake.
 
 ```bash
 tools/build_mac.sh "/path/to/Persona 3 Portable.iso"
@@ -200,11 +200,11 @@ cmake --build build --target p3p3ds_builder
 python platform/pc/builder/make_release.py --version <x.y.z> --devkitpro <devkitPro folder>
 ```
 
-`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux). Normally CI does this: bump `FileVersion` in `platform/pc/builder/builder.rc` in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds and publishes the release.
+`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux, macOS). Normally CI does this: bump `FileVersion` in `platform/pc/builder/builder.rc` in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds and publishes the release.
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request and push to `master`, without game data: Linux (GCC 14) and Windows (MSYS2 UCRT64) host build + CTest, the New 3DS runtime in the `devkitpro/devkitarm` container, `tools/texpack`, and `tools/cpk` on both systems. `.github/workflows/bindiff.yml` checks the developer tool `tools/bindiff` on both systems only when it changes. `master` takes changes only through pull requests; the maintainer's are merged automatically when these checks pass (`.github/workflows/automerge.yml`).
+`.github/workflows/ci.yml` runs on every pull request and push to `master`, without game data: Linux (GCC 14), Windows (MSYS2 UCRT64) and macOS (Apple clang, Apple silicon) host build + CTest, the New 3DS runtime in the `devkitpro/devkitarm` container, `tools/texpack`, and `tools/cpk` on all three systems. `.github/workflows/bindiff.yml` checks the developer tool `tools/bindiff` on both systems only when it changes. `master` takes changes only through pull requests; the maintainer's are merged automatically when these checks pass (`.github/workflows/automerge.yml`).
 
 ### Run the game on PC
 

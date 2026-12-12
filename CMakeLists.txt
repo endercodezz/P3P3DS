@@ -26,7 +26,8 @@ if(P3P_SANITIZE)
     endif()
 endif()
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT (P3P_SANITIZE AND NOT MINGW))
+# macOS links libc++ and libSystem dynamically: Apple's linker has no fully static mode.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE AND NOT (P3P_SANITIZE AND NOT MINGW))
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static -static-libgcc -static-libstdc++")
 endif()
 
@@ -431,7 +432,7 @@ if(WIN32)
         target_link_options(p3p3ds_builder PRIVATE -municode -static)
     endif()
 else()
-    # Console builder for Linux (statically linked like every host target above).
+    # Console builder for Linux (statically linked like every host target above) and macOS.
     add_executable(p3p3ds_builder platform/pc/builder/builder_main.cpp platform/pc/builder/pipeline.cpp
                    platform/pc/builder/mod_tools.cpp)
     target_link_libraries(p3p3ds_builder PRIVATE p3p3ds_builder_core p3p3ds_core)
