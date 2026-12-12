@@ -231,9 +231,10 @@ int main() {
     check(out_file.size() == profile::kSaveSize + 16 && read(out / "ICON0.PNG") == bytes("icon"), "export: files");
     const auto params = value_of(out_sfo, "SAVEDATA_PARAMS"), list = value_of(out_sfo, "SAVEDATA_FILE_LIST");
     check(params.size() == 128 && params[0] == 0x41, "export: SAVEDATA_PARAMS says mode 5");
-    check(params.size() == 128 && std::any_of(&params[0x10], &params[0x20], [](auto b) { return b; }) &&
-              std::all_of(&params[0x20], &params[0x30], [](auto b) { return !b; }) &&
-              std::any_of(&params[0x70], &params[0x80], [](auto b) { return b; }), "export: PARAM.SFO hashes");
+    // 16 bytes of SAVEDATA_PARAMS from `at`: iterators, so the last field ends at end() (#194).
+    auto field = [&](std::size_t at) { return std::pair(params.begin() + static_cast<std::ptrdiff_t>(at), params.begin() + static_cast<std::ptrdiff_t>(at + 16)); };
+    auto any_set = [&](std::size_t at) { const auto [b, e] = field(at); return std::any_of(b, e, [](auto x) { return x != 0; }); };
+    check(params.size() == 128 && any_set(0x10) && !any_set(0x20) && any_set(0x70), "export: PARAM.SFO hashes");
     check(list.size() == 99 * 32 && std::strcmp(reinterpret_cast<const char *>(list.data()), profile::kSaveFile) == 0, "export: file list");
     check(list.size() == 99 * 32 && decrypt_save(out_file, profile::kSaveKey, &list[13]) == plain, "export: the file decrypts to the save");
     const auto strings = sfo::strings(out_sfo);
