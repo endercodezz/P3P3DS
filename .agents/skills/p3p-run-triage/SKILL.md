@@ -62,7 +62,7 @@ Finding an in-game route (menus, map cursor) is iterative: change the input scri
 
 Then open the PNG with the Read tool. Known milestones: ATLUS logo ≈ frames 70-140, CRIWARE ≈ 150-220, opening movie (black: no H.264 decoder) until ≈ 3240, title "PRESS ANY BUTTON" ≈ 3300-3840, then the attract loop repeats.
 
-Audio: `[AUDIO] buffers= frames= nonzero= peak= late= clipped=`. `late` or `clipped` > 0 is a bug signal. Silence before ≈ 115 s is expected (movie ATRAC3plus has no decoder). Claims that audio "sounds right" stay `[UNVERIFIED]` until a human listens.
+Audio: `[AUDIO] buffers= frames= nonzero= peak= late= clipped=`. `late` or `clipped` > 0 is a bug signal. From ≈ 10 s to ≈ 110 s the opening movie's ATRAC3plus sound plays (#200), then the title music. Claims that audio "sounds right" stay `[UNVERIFIED]` until a human listens.
 
 ## 5. Prove determinism
 

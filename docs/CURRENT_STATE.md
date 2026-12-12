@@ -2,6 +2,16 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Movie sound: ATRAC3plus decoder (#200, 2026-12-12, PC runner)
+
+- `third_party/atrac3plus/`: FFmpeg n5.1.6's ATRAC3plus decoder (Maxim Poliakovski), byte-identical, under the LGPL-2.1-or-later, the one module not under MIT (maintainer decision; AGENTS.md section 5, README "License"). Our glue replaces the rest of FFmpeg: bit reader, single-level VLC tables, plain C float DSP, sine windows, and an inverse MDCT with FFmpeg's rotations around an own radix-2 FFT. `Atrac3plusAuDecoder` (`core/src/hle/mpeg.cpp`) reads the PSMF AU header (channel id and frame size as in FFmpeg's OMA demuxer) and feeds `MovieMpegDecoder`, now the default `MpegDecoder`: black pictures still, decoded sound. Releases ship `COPYING.LGPLv2.1.txt` and `sdk/lib/libp3p_atrac3plus.a`, which the Builder links.
+- [VERIFIED] Against FFmpeg 7.1.1 (`tools/movie_reference.py`, `decoded.wav` from `p3p_mpeg_dump` vs `reference.wav`): `P3OPMV_P3P.pmsf` 2,156/2,156 AUs decode, 8,830,976 samples, 3,730 differ by 1 and none by more, SNR 108.6 dB; `P3OPMV_P3PB.pmsf` 2,014/2,014, 8,249,344 samples, 3,747 differ by 1, 109.6 dB. FFmpeg 7.1.1 computes the IMDCT with `av_tx`, we with a radix-2 FFT, hence the last bit. The same decode under trap-mode UBSan (MinGW) runs to the end; contexts are 64-byte aligned, as FFmpeg's `av_malloc` makes them.
+- [VERIFIED] PC runner, 20M dispatches, the usual inputs: the game's audio output contains our decoded movie PCM byte for byte and in order (blocks 100, 500, 1000, 1500, 2000 of `decoded.wav` found in `run.wav`; between blocks 1000 and 1500 every 2048-sample block follows the previous one). RMS per 10 s from 10 to 100 s is 3,500-7,700 (silent before). Two runs: events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, identical; `[AUDIO] buffers=51837 frames=6354114 nonzero=5478117 peak=31762 late=0 clipped=0`; stop: dispatch limit at `0x08A87150`. `--verify-bootstrap`: PASS.
+- [VERIFIED] Observation, cause [UNVERIFIED]: the runner's WAV carries one extra sample after about every 250 movie AUs (blocks 1124 and 1374 start 2,049 samples after the previous block). Every block itself is verbatim, so it comes from the output path, not the decoder.
+- [VERIFIED] A link of the 3DS ELF as the Builder does it (`pipeline.cpp` response file, devkitARM) succeeds with `libp3p_atrac3plus.a` and fails with 9 undefined references without it. The 3DS build (`platform/3ds`) compiles the module.
+- [UNVERIFIED] Decode time on the New 3DS (ARM11, float). The 3DS decodes the movie sound only when *Play the opening movie* is on.
+- Next: the H.264 path for #19 (`mvd:STD` probe, #198, waiting for a hardware run).
+
 ## Movie groundwork: stream facts and a reference decode (#196, 2026-12-12)
 
 - `demux_psmf` (`core/src/hle/mpeg.cpp`) runs a whole PSMF file through `PsDemuxer`. `p3p_mpeg_dump` (`platform/pc/mpeg_dump.cpp`) writes its streams: `video.h264`, the ATRAC3plus frames in a RIFF/WAV FFmpeg decodes, and `aus.csv`. `tools/movie_reference.py` adds an external FFmpeg's decode (`video.framemd5`, `reference.wav`) and checks our split against ffprobe. No runtime change; nothing from the game is committed.

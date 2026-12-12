@@ -6,10 +6,11 @@
 // (hardware), psp/pspsdk/src/mpeg/pspmpeg.h (signatures). uOFW has no MPEG
 // sources. tests/test_mpeg.cpp replays basic.c against basic.expected.
 //
-// Decoding is behind MpegDecoder: no H.264 / ATRAC3plus decoder exists in
-// the workspace, so the default decoder outputs black frames and silence
-// while every container-level value (AU sizes, timestamps, ringbuffer
-// accounting) follows the stream.
+// Decoding is behind MpegDecoder. The default, MovieMpegDecoder, decodes the
+// ATRAC3plus sound with third_party/atrac3plus (FFmpeg's decoder, LGPL-2.1)
+// and still outputs black pictures (no H.264 decoder yet, #19); every
+// container-level value (AU sizes, timestamps, ringbuffer accounting) follows
+// the stream.
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -19,6 +20,7 @@
 #include <vector>
 
 namespace psprecomp { class Runtime; class GuestMemory; }
+struct P3pAtrac3plus;
 namespace p3p3ds { class KernelState; }
 
 namespace p3p3ds::hle {
@@ -100,6 +102,30 @@ public:
                               std::uint32_t stride, std::uint32_t format) = 0;
     // Decodes one ATRAC3plus AU to 2048 stereo S16 samples at `dest`.
     virtual void decode_audio(const MpegAccessUnit &au, psprecomp::GuestMemory &memory, std::uint32_t dest) = 0;
+    // A stream starts or restarts (sceMpegCreate, sceMpegDelete,
+    // sceMpegFlushAllStream): forget the decoders' history.
+    virtual void reset() {}
+};
+
+// One ATRAC3plus AU of a PSMF stream: an 8-byte header (0F D0, then the
+// codec parameters as in FFmpeg's OMA demuxer: sample rate code, channel id,
+// frame size) and one frame. The decoder is opened on the first AU and again
+// when the parameters change.
+class Atrac3plusAuDecoder {
+public:
+    static constexpr std::size_t kSamples = 2048;
+    Atrac3plusAuDecoder() = default;
+    Atrac3plusAuDecoder(const Atrac3plusAuDecoder &) = delete;
+    Atrac3plusAuDecoder &operator=(const Atrac3plusAuDecoder &) = delete;
+    ~Atrac3plusAuDecoder();
+    // Writes kSamples stereo S16 frames (a mono stream on both sides);
+    // false, with `out` silent, when the AU is malformed or does not decode.
+    bool decode(std::span<const std::uint8_t> au, std::span<std::int16_t, kSamples * 2> out);
+    void reset();
+
+private:
+    P3pAtrac3plus *decoder_{};
+    int channels_{}, frame_size_{};
 };
 
 // Placeholder decoder: black pictures, silent audio. [UNVERIFIED] substitute
@@ -109,6 +135,19 @@ public:
     bool decode_video(const MpegAccessUnit &, psprecomp::GuestMemory &memory, std::uint32_t dest,
                       std::uint32_t stride, std::uint32_t format) override;
     void decode_audio(const MpegAccessUnit &, psprecomp::GuestMemory &memory, std::uint32_t dest) override;
+};
+
+// Black pictures (BlankMpegDecoder) and decoded ATRAC3plus sound.
+class MovieMpegDecoder final : public MpegDecoder {
+public:
+    bool decode_video(const MpegAccessUnit &au, psprecomp::GuestMemory &memory, std::uint32_t dest,
+                      std::uint32_t stride, std::uint32_t format) override;
+    void decode_audio(const MpegAccessUnit &au, psprecomp::GuestMemory &memory, std::uint32_t dest) override;
+    void reset() override { audio_.reset(); }
+
+private:
+    BlankMpegDecoder video_;
+    Atrac3plusAuDecoder audio_;
 };
 
 struct MpegInstance {
@@ -125,7 +164,7 @@ struct MpegInstance {
 struct MpegState {
     bool initialized{};
     std::map<std::uint32_t, MpegInstance> instances; // keyed by handle (the mpeg data address)
-    std::unique_ptr<MpegDecoder> decoder = std::make_unique<BlankMpegDecoder>();
+    std::unique_ptr<MpegDecoder> decoder = std::make_unique<MovieMpegDecoder>();
     MpegInstance *find(std::uint32_t handle) {
         auto it = instances.find(handle);
         return it == instances.end() ? nullptr : &it->second;
