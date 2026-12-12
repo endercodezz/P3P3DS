@@ -13,7 +13,7 @@ All issues are tracked on [GitHub Issues](https://github.com/endercodezz/P3P3DS/
 
 | Issue | State |
 |---|---|
-| Opening movie skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)) | no H.264 decoder (the ATRAC3plus sound decodes) |
+| Opening movie skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)) | always skipped on the 3DS ([#218](https://github.com/endercodezz/P3P3DS/issues/218)); no H.264 decoder yet (the ATRAC3plus sound decodes) |
 | Speed in later dungeons and large battles ([#16](https://github.com/endercodezz/P3P3DS/issues/16), [#17](https://github.com/endercodezz/P3P3DS/issues/17)) | 30 fps measured in the first battle and the field; later parts not measured yet |
 | Saves are stored without the PSP's encryption ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | PSP and PPSSPP saves can be [imported](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves |
 | Old 3DS / 2DS: "Out of memory" at start ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | not supported: needs about 100 MB and the New 3DS CPU; the Old 3DS has at most 96 MB and 268 MHz without L2 cache |
