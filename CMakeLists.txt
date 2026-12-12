@@ -461,7 +461,7 @@ endif()
 set_tests_properties(p3p_psp_eboot PROPERTIES SKIP_RETURN_CODE 77)
 # Mods tab back end (#125): the Builder's --install-texture-pack / --install-mod
 # with the real tools where they are built (p3p-texpack by the cargo tests above,
-# p3p-cpk by python tools/cpk/check.py); a missing tool's part is skipped.
+# p3p-cpk by python tools/cpk/check.py, both cargo); a missing tool's part is skipped.
 set(_tool_exe "")
 if(WIN32)
     set(_tool_exe ".exe")
@@ -470,7 +470,7 @@ add_test(NAME p3p_builder_mod_tools
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_mod_tools.py"
                  --builder $<TARGET_FILE:p3p3ds_builder>
                  --texpack "${CMAKE_CURRENT_SOURCE_DIR}/build/texpack/release/p3p-texpack${_tool_exe}"
-                 --cpk "${CMAKE_CURRENT_SOURCE_DIR}/build/cpk/bin/p3p-cpk${_tool_exe}"
+                 --cpk "${CMAKE_CURRENT_SOURCE_DIR}/build/cpk/release/p3p-cpk${_tool_exe}"
                  --scratch "${CMAKE_CURRENT_BINARY_DIR}/builder_mod_tools")
 set_tests_properties(p3p_builder_mod_tools PROPERTIES SKIP_RETURN_CODE 77)
 # Linux console update notice (#171): --check-update through curl against

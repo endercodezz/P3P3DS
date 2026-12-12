@@ -141,7 +141,7 @@ references/ psp/ 3ds/   (not in git) research sources from tools/fetch_reference
 
 ## Building from source
 
-Requirements: CMake 3.20+, Ninja, a C++20 compiler (tested with GCC 16.1 / MinGW-w64), Python 3.10+, about 5 GB of RAM (a clean build of the generated code takes about 11 minutes on 12 threads). Optional: Zig 0.17.1 for `tools/cpk` and `tools/bindiff`, Rust for `tools/texpack`, devkitPro `3ds-dev` for the 3DS build.
+Requirements: CMake 3.20+, Ninja, a C++20 compiler (tested with GCC 16.1 / MinGW-w64), Python 3.10+, about 5 GB of RAM (a clean build of the generated code takes about 11 minutes on 12 threads). Optional: Rust for `tools/cpk` and `tools/texpack`, Zig 0.17.1 for `tools/bindiff`, devkitPro `3ds-dev` for the 3DS build.
 
 ### Game files
 

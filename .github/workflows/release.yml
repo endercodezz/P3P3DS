@@ -95,15 +95,15 @@ jobs:
           ref: ${{ env.REF }}
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14
-      - name: Build the mod tools (p3p-texpack static for musl, p3p-cpk)
-        # Before CTest, so p3p_builder_mod_tools finds p3p-cpk in build/cpk/bin.
+      - name: Build the mod tools (p3p-texpack and p3p-cpk static for musl)
         run: |
-          cd tools/texpack
-          cargo --version  # installs the toolchain pinned in rust-toolchain.toml
-          rustup target add x86_64-unknown-linux-musl
-          cargo build --release --locked --target x86_64-unknown-linux-musl
-          cd ../..
-          python3 tools/cpk/check.py --download
+          for tool in texpack cpk; do
+            cd tools/$tool
+            cargo --version  # installs the toolchain pinned in rust-toolchain.toml
+            rustup target add x86_64-unknown-linux-musl
+            cargo build --release --locked --target x86_64-unknown-linux-musl
+            cd ../..
+          done
       - name: Build host tools and tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14
@@ -117,7 +117,8 @@ jobs:
       - name: Package
         run: |
           python3 platform/pc/builder/make_release.py --version "${{ needs.check.outputs.version }}" \
-            --texpack build/texpack/x86_64-unknown-linux-musl/release/p3p-texpack
+            --texpack build/texpack/x86_64-unknown-linux-musl/release/p3p-texpack \
+            --cpk build/cpk/x86_64-unknown-linux-musl/release/p3p-cpk
       - name: Mods tab back end with the packaged tools
         run: |
           pkg=$(ls -d out/P3P3DS-Builder-*/)
@@ -155,16 +156,17 @@ jobs:
         with:
           python-version: '3.13'
       - name: Build the mod tools (p3p-texpack with a static CRT, p3p-cpk)
-        # The runner's rustup (MSVC) and Zig 0.17.1, as in ci.yml; before CTest.
+        # The runner's rustup (MSVC), as in ci.yml; before CTest.
         shell: pwsh
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          Push-Location tools/texpack
-          cargo build --release --locked
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Pop-Location
-          python tools/cpk/check.py --download
+          foreach ($tool in 'texpack', 'cpk') {
+            Push-Location tools/$tool
+            cargo build --release --locked
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Pop-Location
+          }
       - name: Build host tools and tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

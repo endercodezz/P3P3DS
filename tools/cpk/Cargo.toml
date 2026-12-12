@@ -1,0 +1,13 @@
+[package]
+name = "p3p-cpk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Lists, extracts and compares CRI CPK archives of P3P (host tool)"
+publish = false
+
+[[bin]]
+name = "p3p-cpk"
+path = "src/main.rs"
+
+[dependencies]
