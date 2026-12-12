@@ -2,6 +2,11 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## `p3p-cpk` rewritten in Rust (#187, 2026-12-12)
+
+- `tools/cpk` is a Rust crate without dependencies (the toolchain pinned like `tools/texpack`); the Zig sources, `zig-version` and the Zig download in `check.py` are gone. Same commands, output, files and exit codes; a folder given as the archive is now `IsDir`. The executable is `build/cpk/release/p3p-cpk`; `release.yml` builds it static (musl on Linux, `+crt-static` on Windows) as it does `p3p-texpack`. CI job: `CPK tool (Rust, <os>)`. Zig is now needed only for the developer tool `tools/bindiff`.
+- [VERIFIED] Equivalence with the Zig build on the local ISO and the Russian translation: `docs/VERIFICATION.md`.
+
 ## ThreadMan: a restarted thread gets a fresh stack (#100, 2026-12-12)
 
 - `ThreadManager::start_thread` now fills the stack of a thread that has run before with `0xFF` (unless `PSP_THREAD_ATTR_NO_FILLSTACK`) and rewrites the UID at its base and the `$k0` block, as `create_thread` does. A first start keeps the stack `create_thread` wrote. [INFERRED] PSP behaviour: PPSSPP (`__KernelResetThread` -> `FillStack`) and JPCSP (`hleKernelStartThread` -> `SceKernelThreadInfo::reset`) both do it on every start; uOFW has no code and pspautotests no case for it.

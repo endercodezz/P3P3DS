@@ -18,7 +18,7 @@ concurrency:
 jobs:
   # tools/bindiff (developer-only, not shipped) runs in bindiff.yml, only when it changes (#185).
   cpk:
-    name: CPK tool (Zig 0.17.1, ${{ matrix.os }})
+    name: CPK tool (Rust, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -29,8 +29,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Download verified Zig 0.17.1, build and test
-        run: python tools/cpk/check.py --download
+      - name: Clippy, unit tests, release build and CLI tests
+        # The runner's rustup installs the toolchain pinned in tools/cpk/rust-toolchain.toml.
+        run: python tools/cpk/check.py
 
   linux:
     name: Linux host build + tests

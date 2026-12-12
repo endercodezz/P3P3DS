@@ -7,7 +7,7 @@ Windows: out/P3P3DS-Builder-<version>/ + .zip. Linux: out/P3P3DS-Builder-<versio
 Prerequisites (maintainer machine): the host build in build/ (P3P3DS-Builder,
 psp_recomp), the New 3DS build in build/3ds/ (runtime objects) and the mod
 tools: tools/texpack (`cargo build --release --locked`, build/texpack/release)
-and tools/cpk (`python tools/cpk/check.py`, build/cpk/bin). Nothing derived
+and tools/cpk (the same, build/cpk/release). Nothing derived
 from the game goes into the package: sdk/ holds only the prebuilt P3P3DS
 runtime for the 3DS, the code generator, its headers and the CWCheat patch
 list, tools/ the two mod tools (#125), which are all project code or community
@@ -143,7 +143,8 @@ def main() -> int:
     parser.add_argument("--devkitpro", default="", help="devkitPro folder: strips debug info from the runtime objects")
     parser.add_argument("--texpack", type=Path, default=BUILD / "texpack/release" / f"p3p-texpack{EXE}",
                         help="p3p-texpack executable (release.yml: the static musl build on Linux)")
-    parser.add_argument("--cpk", type=Path, default=BUILD / "cpk/bin" / f"p3p-cpk{EXE}", help="p3p-cpk executable")
+    parser.add_argument("--cpk", type=Path, default=BUILD / "cpk/release" / f"p3p-cpk{EXE}",
+                        help="p3p-cpk executable (release.yml: the static musl build on Linux)")
     args = parser.parse_args()
 
     builder, recomp = f"P3P3DS-Builder{EXE}", f"psp_recomp{EXE}"

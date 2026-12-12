@@ -1,17 +1,16 @@
 # p3p-cpk
 
-Host-only CLI (Zig 0.17.1) that reads CPK archives straight from the ISO, or a loose `.cpk` such as a `mod.cpk`, without the .NET SDK. The Builder package ships it in `tools/`.
+Host-only CLI (Rust, no dependencies) that reads CPK archives straight from the ISO, or a loose `.cpk` such as a `mod.cpk`, without the .NET SDK. The Builder package ships it in `tools/`.
 
 ## Build and test
 
 From the repository root, with Python 3.12+:
 
 ```bash
-python tools/cpk/check.py              # format check, Debug/safe unit tests, safe build, CLI tests
-python tools/cpk/check.py --download   # download the pinned Zig (SHA-256 checked) first
+python tools/cpk/check.py   # Clippy, unit tests, release build, CLI tests
 ```
 
-`--zig <path>` picks an existing compiler. Downloads and caches stay in `.cache/`, fixtures in `.tmp/`, the executable in `build/cpk/bin/` (`p3p-cpk.exe` on Windows). The Zig version is pinned in `tools/cpk/zig-version`.
+`rustup` installs the Rust version pinned in `tools/cpk/rust-toolchain.toml` on first use. Fixtures stay in `.tmp/`, the executable in `build/cpk/release/` (`p3p-cpk.exe` on Windows). The tool was written in Zig before #187; the Rust version gives the same output, files and exit codes, except that a folder given as an archive is `IsDir`.
 
 ## Commands
 

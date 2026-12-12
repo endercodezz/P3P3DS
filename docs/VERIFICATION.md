@@ -6,6 +6,15 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## `p3p-cpk` in Rust (#187, 2026-12-12)
+
+Local ULUS-10512 ISO, Windows; the Zig 0.17.1 build (`-Doptimize=safe`, master `6b2b529`) and the Rust 1.98.0 release build run on the same inputs (`.tmp/cpkeq/compare.py`, not tracked):
+
+- [VERIFIED] 38 of 39 cases give byte-identical stdout, stderr and exit codes, and identical written trees: `list` of `umd0.cpk`, `umd1.cpk`, a filter, the Russian translation's `rus.cpk` and a small `mod.cpk`; `extract` of all of `umd0.cpk` (5,860 files), `umd1.cpk` (338), a filter (960) and `rus.cpk` (1,705); `diff` and `bind` of the translation as a `.cpk` and as an Aemulus folder (1,552 and 1,678 files written), and of `mod.cpk`; `patch` of the translation's EBOOT xdelta; `check-trace` of a good and a damaged `--io-trace`; 20 usage and input errors.
+- [VERIFIED] The remaining case is deliberate: a folder given as the archive was `ExpectedCpkPathOnImage` (Zig, Windows: the folder opens as a 0-byte file); it is now `IsDir` on every system.
+- [VERIFIED] `python tools/cpk/check.py`: Clippy `-D warnings` clean, 12 unit tests (the Zig tests, ported), the unchanged 41 CLI tests of `test_cli.py`, including the asynchronous Windows pipe and the damaged archive, mod and patch fuzzing.
+- [INFERRED] Speed: full `extract` of `umd0.cpk` 32 s (Rust) against 59 s (Zig) in one run, `diff` of the translation folder 0.12 s against 17 s; small extracts vary 1-7 s with the run order on this disk, so they are not a measured difference.
+
 ## Contributed scheduler and native-code changes (#163, reviewed in #166, 2026-12-11)
 
 - [INFERRED] (#163) The PSP does not switch threads while the running thread has interrupts suspended (`sceKernelCpuSuspendIntr`), so `ThreadManager` defers a pending preemption until they are resumed. No uOFW or hardware-test citation yet.
