@@ -7,7 +7,9 @@
    demultiplexer: video.h264, audio.wav (ATRAC3plus), aus.csv.
 2. An external FFmpeg (installed by the user; never vendored, see
    docs/NEXT_STEPS.md) decodes them: video.framemd5 (MD5 of every decoded
-   picture, yuv420p) and reference.wav (S16 stereo PCM).
+   picture, yuv420p), luma.framecrc (adler32 of every picture's Y plane, for
+   decoders with another chroma layout such as the New 3DS MVD, #198) and
+   reference.wav (S16 stereo PCM).
 3. ffprobe demultiplexes the original movie on its own; our video access units
    must have the same sizes, and every PTS we attach must equal ffprobe's.
 4. Our ATRAC3plus decode (decoded.wav from p3p_mpeg_dump, #200) is compared
@@ -142,13 +144,19 @@ def main():
 
     summary = {"movie": Path(args.movie).name, "ffmpeg": run([ffmpeg, "-version"], text=True).stdout.splitlines()[0]}
     ok = True
-    md5 = run([ffmpeg, "-v", "error", "-i", out / "video.h264", "-pix_fmt", "yuv420p", "-f", "framemd5", out / "video.framemd5"], text=True)
+    md5 = run([ffmpeg, "-v", "error", "-y", "-i", out / "video.h264", "-pix_fmt", "yuv420p", "-f", "framemd5", out / "video.framemd5"], text=True)
     if md5.returncode:
         print(md5.stderr, file=sys.stderr)
         return 1
+    luma = run([ffmpeg, "-v", "error", "-y", "-i", out / "video.h264", "-vf", "extractplanes=y", "-f", "framecrc", out / "luma.framecrc"],
+               text=True)
+    if luma.returncode:
+        print(luma.stderr, file=sys.stderr)
+        return 1
     frames = sum(1 for line in open(out / "video.framemd5") if line and not line.startswith("#"))
     summary["video"] = {"access_units": sum(1 for r in aus if r["stream"] == "video"), "decoded_frames": frames,
-                        "framemd5": "video.framemd5", "framemd5_sha256": sha256(out / "video.framemd5")}
+                        "framemd5": "video.framemd5", "framemd5_sha256": sha256(out / "video.framemd5"),
+                        "luma_framecrc": "luma.framecrc", "luma_framecrc_sha256": sha256(out / "luma.framecrc")}
     ok &= frames == summary["video"]["access_units"]
 
     if (out / "audio.wav").is_file():
