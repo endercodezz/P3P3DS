@@ -81,6 +81,16 @@ private:
     std::uint32_t video_id_{0xE0u}, audio_id_{0u};
 };
 
+// A whole PSMF file demultiplexed with PsDemuxer, for developer tools and tests
+// (platform/pc/mpeg_dump.cpp): its AVC and ATRAC3plus AUs in stream order.
+// Header: "PSMF", version, big-endian stream offset at 8 and size at 12. Empty
+// when the file is not a PSMF.
+struct PsmfStreams {
+    std::vector<MpegAccessUnit> video, audio;
+};
+std::optional<PsmfStreams> demux_psmf(std::span<const std::uint8_t> file, std::uint32_t video_channel = 0,
+                                      std::uint32_t audio_channel = 0);
+
 class MpegDecoder {
 public:
     virtual ~MpegDecoder() = default;

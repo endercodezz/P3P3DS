@@ -108,6 +108,29 @@ std::uint32_t PsDemuxer::release_packets(bool track_video, bool track_audio) {
     return released;
 }
 
+std::optional<PsmfStreams> demux_psmf(std::span<const std::uint8_t> file, std::uint32_t video_channel, std::uint32_t audio_channel) {
+    if (file.size() < 16u || std::memcmp(file.data(), "PSMF", 4) != 0) return std::nullopt;
+    auto be32 = [&](std::size_t i) {
+        return static_cast<std::uint32_t>(file[i] << 24 | file[i + 1] << 16 | file[i + 2] << 8 | file[i + 3]);
+    };
+    const std::uint64_t offset = be32(8), size = be32(12);
+    if (offset > file.size()) return std::nullopt;
+    const auto end = std::min<std::uint64_t>(file.size(), offset + size);
+    PsDemuxer demux;
+    demux.configure(video_channel, audio_channel);
+    PsmfStreams out;
+    auto drain = [&](bool end_of_stream) {
+        while (auto au = demux.next_video_au(end_of_stream)) out.video.push_back(std::move(*au));
+        while (auto au = demux.next_audio_au(end_of_stream)) out.audio.push_back(std::move(*au));
+    };
+    for (std::uint64_t at = offset; at < end; at += kPacketSize) {
+        demux.push_packet(file.subspan(static_cast<std::size_t>(at), static_cast<std::size_t>(std::min<std::uint64_t>(kPacketSize, end - at))));
+        drain(false);
+    }
+    drain(true);
+    return out;
+}
+
 void PsDemuxer::reset() {
     const auto video = video_id_, audio = audio_id_;
     *this = PsDemuxer{};
