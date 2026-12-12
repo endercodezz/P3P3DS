@@ -334,6 +334,52 @@ void failed_module_start_can_be_repeated() {
     CHECK(env.start(uid, 0u) == uid);
 }
 
+// #98: module_start ends, another thread deletes SceModmgrStart before the
+// caller runs again; the caller still gets the exit status (uOFW _StartModule
+// takes it from sceKernelWaitThreadEnd).
+void deleted_start_thread_still_reports_status() {
+    for (const auto status : {0u, 1u}) {
+        ModuleEnv env;
+        const auto uid = env.load("host0:/mod.prx");
+        const auto loaded = env.max_free();
+        env.mm(kStartModule, {uid, 0u, 0u, kScratch, 0u});
+        const auto start_thread = env.k.threads().current_thread_id();
+        CHECK(start_thread != env.root && env.rt.cpu().pc == kBase);
+        env.tm(0xAA73C935u, {status});                               // module_start returns
+        CHECK(env.k.threads().current_thread_id() == env.root && env.rt.cpu().pc == kStub);
+        CHECK(env.k.threads().delete_thread(start_thread) == 0);    // as another thread would
+        const auto result = env.mm(kStartModule, {uid, 0u, 0u, kScratch, 0u});
+        CHECK(env.rt.memory().load32(kScratch) == status);
+        if (status == 0u) {
+            CHECK(result == uid);
+            CHECK(env.mm(kStartModule, {uid, 0u, 0u, 0u, 0u}) == 0x80020001u); // already started
+            CHECK(env.max_free() == loaded);
+        } else {
+            CHECK(result == 0u);                                     // NO_RESIDENT: unloaded
+            CHECK(env.mm(kStartModule, {uid, 0u, 0u, 0u, 0u}) == 0x8002012Eu);
+        }
+        CHECK(!env.rt.stopped());
+    }
+}
+
+// #98: when the start thread cannot be started (argument block larger than its
+// stack), uOFW _StartModule keeps SCE_KERNEL_START_SUCCESS: the module counts as
+// started, module_start never ran and the thread is gone.
+void unstartable_start_thread_counts_as_started() {
+    ModuleEnv env;
+    const auto uid = env.load("host0:/mod.prx");
+    const auto loaded = env.max_free();
+    const auto threads = env.k.threads().thread_count();
+    env.rt.memory().store32(kScratch, 0xDEADBEEFu);
+    CHECK(env.mm(kStartModule, {uid, 0x40000u, 0x08900000u, kScratch, 0u}) == uid);
+    CHECK(env.k.threads().current_thread_id() == env.root);
+    CHECK(env.rt.memory().load32(kScratch) == 0u);
+    CHECK(env.k.threads().thread_count() == threads && env.max_free() == loaded);
+    CHECK(env.mm(kStartModule, {uid, 0u, 0u, 0u, 0u}) == 0x80020001u);
+    // Bad pointers are refused before the module is looked at, as in uOFW sceKernelStartModule.
+    CHECK(env.mm(kStartModule, {0x7777u, 0u, 0u, 0xDEADBEEFu, 0u}) == 0x800200D3u);
+}
+
 void module_size_does_not_wrap() {
     ModuleEnv env;
     CHECK(env.load("host0:/huge.prx") == kAllocFailed);
@@ -353,6 +399,8 @@ int main() {
         {"random_allocations", random_allocations},
         {"module_memory_is_returned", module_memory_is_returned},
         {"failed_module_start_can_be_repeated", failed_module_start_can_be_repeated},
+        {"deleted_start_thread_still_reports_status", deleted_start_thread_still_reports_status},
+        {"unstartable_start_thread_counts_as_started", unstartable_start_thread_counts_as_started},
         {"module_size_does_not_wrap", module_size_does_not_wrap},
     };
     std::cout.setstate(std::ios::failbit); // the HLE logs every thread

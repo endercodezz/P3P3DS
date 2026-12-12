@@ -25,6 +25,7 @@ struct LoadedModule {
     std::uint32_t base{}, size{}, gp{}, module_start{};
     std::int32_t memory_block{};
     std::int32_t start_thread{};  // thread running module_start while starting
+    std::int32_t start_caller{};  // thread waiting in sceKernelStartModule for it
     bool started{};
     std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> exports; // (library, nid) -> address
 };

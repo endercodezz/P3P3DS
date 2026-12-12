@@ -163,9 +163,17 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
     // RESIDENT (0) returns the module id, NO_RESIDENT (1) returns 0.
     reg(0x50F0C1ECu, [&kernel](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
         const auto uid = static_cast<std::int32_t>(ctx.gpr[4]);
+        const auto arg_size = ctx.gpr[5], arg_ptr = ctx.gpr[6];
         const auto status_ptr = ctx.gpr[7];
         auto &mm = kernel.modules();
         auto &tm = kernel.threads();
+        // uOFW sceKernelStartModule checks the argument block and the status
+        // pointer before it looks at the module.
+        if ((arg_ptr != 0u && !rt.memory().contains(arg_ptr, arg_size)) ||
+            (status_ptr != 0u && !rt.memory().contains(status_ptr, 4u))) {
+            ctx.set_gpr(2, static_cast<std::uint32_t>(SCE_KERNEL_ERROR_ILLEGAL_ADDR));
+            return;
+        }
         const auto it = mm.modules.find(uid);
         if (it == mm.modules.end()) { ctx.set_gpr(2, kUnknownModule); return; }
         auto &module = it->second;
@@ -184,10 +192,21 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         }
         if (module.start_thread != 0) {
             const auto *thread = tm.get_thread(module.start_thread);
-            if (thread == nullptr || thread->status != InternalThreadState::Stopped) { ctx.set_gpr(2, 0x80020001u); return; }
-            const auto status = thread->exit_status;
-            (void)tm.delete_thread(module.start_thread);
+            std::int32_t status = 0;
+            if (thread != nullptr && thread->status == InternalThreadState::Stopped) {
+                status = thread->exit_status;
+                (void)tm.delete_thread(module.start_thread);
+            } else if (thread == nullptr && tm.current_thread_id() == module.start_caller) {
+                // Another thread deleted the ended start thread before the caller
+                // ran again (#98). uOFW _StartModule takes the status from
+                // sceKernelWaitThreadEnd: the wake left it in $v0.
+                status = static_cast<std::int32_t>(ctx.gpr[2]);
+            } else {
+                ctx.set_gpr(2, 0x80020001u); // SCE_ERROR_KERNEL_ERROR: still starting
+                return;
+            }
             module.start_thread = 0;
+            module.start_caller = 0;
             write_status(status);
             rt.event("module_start", {{"uid", static_cast<std::uint32_t>(uid)}, {"status", static_cast<std::uint32_t>(status)}}, module.name);
             if (status == 0) { module.started = true; ctx.set_gpr(2, static_cast<std::uint32_t>(uid)); return; }
@@ -200,13 +219,23 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         const auto thid = tm.create_thread("SceModmgrStart", module.module_start, 0x20, 0x40000u, 0x80000000u, 0u, rt.memory());
         if (thid < 0) { ctx.set_gpr(2, static_cast<std::uint32_t>(thid)); return; }
         auto caller = ctx;
-        const auto started = tm.start_thread(thid, ctx.gpr[5], ctx.gpr[6], rt.memory(), caller, false, module.gp);
+        const auto started = tm.start_thread(thid, arg_size, arg_ptr, rt.memory(), caller, false, module.gp);
         if (started < 0) {
+            // [INFERRED] uOFW _StartModule: when sceKernelStartThread fails,
+            // module_start never runs, the thread is deleted and the status stays
+            // SCE_KERNEL_START_SUCCESS, so the module counts as started (#98).
+            // No hardware transcript covers it (pspautotests threads/threads/start.c:
+            // an argument block larger than the stack seems to crash the PSP).
             (void)tm.delete_thread(thid);
-            ctx.set_gpr(2, static_cast<std::uint32_t>(started));
+            module.started = true;
+            write_status(0);
+            rt.event("module_start", {{"uid", static_cast<std::uint32_t>(uid)}, {"status", 0u},
+                {"thread_start", static_cast<std::uint32_t>(started)}}, module.name);
+            ctx.set_gpr(2, static_cast<std::uint32_t>(uid));
             return;
         }
         module.start_thread = thid;
+        module.start_caller = tm.current_thread_id();
         WaitInfo wait{WaitType::ThreadEnd, thid};
         wait.retry = true;
         tm.block_current(rt, ctx, wait);
