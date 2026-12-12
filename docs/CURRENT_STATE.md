@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Builder generates the same code as 3DS CMake (#208, part of #148, 2026-12-13)
+
+- [VERIFIED] The P3P3DS Builder ran `psp_recomp` without `--native-leaves`, so release builds lacked the native walk and attack leaves of the CMake build (20 of 237 units differed on f4313c1). `platform/pc/builder/pipeline.cpp::generate` now passes `sdk/native_leaves.txt`; `make_release.py::package_native_profile` ships it with the ten `profiles/p3p/config/p3p_*.hpp` headers the generated code includes (CTest `p3p_builder_profile`). A Builder packaged from this tree generated all 239 `generated_*` files byte for byte equal to `build/3ds/generated/auto`.
+- [VERIFIED] Cache: the generation stamp hashes `psp_recomp`, `patches.txt`, `native_leaves.txt` and `VERSION`; object stamps add a hash of `sdk/include`. Equal inputs: 3 s, `Compiling 0 of 238`. An edited header recompiles without regenerating; an edited `native_leaves.txt` regenerates; after a cancel the rebuilt `.3dsx` matched the uncancelled one byte for byte (VERIFICATION.md #208).
+- [VERIFIED] AOT optimization flags come from `profiles/p3p/config/aot_layout.cmake` on both paths. Host Release CTest passed 48 tests and skipped `p3p_builder_update_notice`. Bootstrap passed. Two 20M PC replays matched the #207 hashes (events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, dispatch limit at `0x08A87150`). [UNVERIFIED] Walk and battle speed of a Builder-made `.3dsx` on hardware.
+
 ## PSPRecomp emits GPR destinations directly (#207, part of #148, 2026-12-13)
 
 - [VERIFIED] `recomp/PSPRecomp/tools/codegen_main.cpp::gpr_write` selects the destination from the decoded register. The generator no longer parses whole units to find register writes. Manual output keeps checked writes. `test_automatic_cfg_and_codegen` covers a discarded load, conditional MOVZ and JAL link visibility in the delay slot. All 239 generated files matched the baseline in each of three configurations (VERIFICATION.md #207).
