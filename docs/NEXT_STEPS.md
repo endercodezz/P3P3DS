@@ -56,6 +56,7 @@ Read through `core/`, `platform/3ds`, `platform/pc` and the Builder for resource
 - **Opening movie**: H.264 + ATRAC3plus decoding ([#19](https://github.com/endercodezz/P3P3DS/issues/19), plan below); until then the movie is skipped.
 - **`.cia` packaging** from the Builder ([#21](https://github.com/endercodezz/P3P3DS/issues/21)).
 - **Mods**: mods from `p3p-cpk bind` run in Azahar; still open are a hardware test, `.spr` files, EBOOT patches in the Builder and texture replacement ([#23](https://github.com/endercodezz/P3P3DS/issues/23)); a 60 fps patch only as a separate mod (the game paces itself with `WaitVblankStartMultiCB(2)` and its logic is per frame [INFERRED]).
+- **Language choice in the Builder** ([#180](https://github.com/endercodezz/P3P3DS/issues/180)): pick a translation, the Builder checks its package and applies it (whole-ISO or EBOOT xdelta before AOT generation, assets through `p3p-cpk bind`), then builds. To be verified with Russian v0.8.3 end to end on the PC runner and in Azahar, with identical event dumps from two runs. Known translations: [`P3P_RESEARCH.md`](P3P_RESEARCH.md) section 6.4.
 - Builder: detection of devkitPro installs in other places ([#22](https://github.com/endercodezz/P3P3DS/issues/22)).
 
 ## Planned, but not soon: Old 3DS / 2DS — [#24](https://github.com/endercodezz/P3P3DS/issues/24)
