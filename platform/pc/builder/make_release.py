@@ -2,7 +2,7 @@
 """Assemble the P3P3DS Builder release package for the host platform.
 
 Windows: out/P3P3DS-Builder-<version>/ + .zip. Linux: out/P3P3DS-Builder-<version>-linux/
-+ .tar.gz (keeps the executable bits).
++ .tar.gz (keeps the executable bits). macOS: out/P3P3DS-Builder-<version>-macos/ + .tar.gz.
 
 Prerequisites (maintainer machine): the host build in build/ (P3P3DS-Builder,
 psp_recomp), the New 3DS build in build/3ds/ (runtime objects) and the mod
@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build"
 BUILD3DS = BUILD / "3ds"
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 EXE = ".exe" if WINDOWS else ""
 
 RUNTIME_OBJECTS = {
@@ -144,6 +145,24 @@ so you can rebuild it with a changed decoder.
 Persona 3 Portable is (c) ATLUS. This project is not affiliated with ATLUS or SEGA.
 """
 
+# macOS: the same console Builder as on Linux; only what differs is replaced.
+README_MACOS = README_LINUX.replace(
+    """P3P3DS Builder {version} (Linux x86-64)
+========================================""",
+    """P3P3DS Builder {version} (macOS, Apple silicon)
+================================================""").replace(
+    """  * Linux x86-64 (the builder and its code generator are static binaries)""",
+    """  * a Mac with Apple silicon (M1 or later), macOS 13 or newer
+  * macOS blocks programs downloaded from the internet that are not notarized.
+    Once, in Terminal, in this folder:
+      xattr -dr com.apple.quarantine .""").replace(
+    """  * devkitPro with the 3DS packages (https://devkitpro.org/wiki/devkitPro_pacman:
+    `sudo dkp-pacman -S 3ds-dev`); found in $DEVKITPRO or /opt/devkitpro.
+    NixOS: devkitPro's binaries need an FHS environment (see shell.nix, p3p-3ds).""",
+    """  * devkitPro with the 3DS packages (https://devkitpro.org/wiki/devkitPro_pacman:
+    the macOS installer, then `sudo dkp-pacman -S 3ds-dev`); found in
+    $DEVKITPRO or /opt/devkitpro.""")
+
 
 def git_version() -> str:
     try:
@@ -191,7 +210,7 @@ def main() -> int:
         print("missing build outputs: " + ", ".join(missing), file=sys.stderr)
         return 1
 
-    name = f"P3P3DS-Builder-{args.version}" + ("" if WINDOWS else "-linux")
+    name = f"P3P3DS-Builder-{args.version}" + ("" if WINDOWS else "-macos" if MACOS else "-linux")
     out = ROOT / "out" / name
     if out.exists():
         shutil.rmtree(out)
@@ -214,7 +233,7 @@ def main() -> int:
     (sdk / "VERSION").write_text(f"{args.version} {git_version()}\n", encoding="utf-8", newline="\n")
     shutil.copy2(ROOT / "LICENSE", out / "LICENSE.txt")
     shutil.copy2(ROOT / "third_party/atrac3plus/COPYING.LGPLv2.1", out / "COPYING.LGPLv2.1.txt")
-    readme = README_WINDOWS if WINDOWS else README_LINUX
+    readme = README_WINDOWS if WINDOWS else README_MACOS if MACOS else README_LINUX
     (out / "README.txt").write_text(readme.format(version=args.version), encoding="utf-8", newline="\r\n" if WINDOWS else "\n")
 
     if WINDOWS:
