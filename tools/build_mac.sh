@@ -30,15 +30,6 @@ ARM=$DKP/devkitARM/bin/arm-none-eabi
 [ -x "$ARM-g++" ] || { echo "devkitARM not found in $DKP (install devkitPro's 3ds-dev)" >&2; exit 1; }
 HOSTCXX=${CXX:-clang++}
 JOBS=$(sysctl -n hw.ncpu 2>/dev/null || nproc)
-# The Builder's compilers peak at about 521 MiB each (platform/pc/builder/
-# pipeline.cpp::automatic_jobs); keep 1.5 GiB for the system.
-MEM_MIB=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))
-GAME_JOBS=$JOBS
-if [ "$MEM_MIB" -gt 0 ]; then
-    BY_MEM=$(( (MEM_MIB - 1536) / 550 ))
-    [ "$BY_MEM" -ge 1 ] || BY_MEM=1
-    [ "$BY_MEM" -ge "$GAME_JOBS" ] || GAME_JOBS=$BY_MEM
-fi
 cd "$ROOT"
 
 # A 3DS card has a "Nintendo 3DS" folder. Asked before the build, copied after it.
@@ -130,7 +121,9 @@ rm -rf "$GEN"
 if [ -n "$SDK_ONLY" ]; then echo "SDK ready: $SDK"; exit 0; fi
 
 echo "== Building the game"
-"$OUT/P3P3DS-Builder" --iso "$ISO" --devkitpro "$DKP" --jobs "$GAME_JOBS" --no-update-check
+# Without --jobs the Builder picks the count from cores and free memory
+# (pipeline.cpp::automatic_jobs, host_statistics64 on macOS).
+"$OUT/P3P3DS-Builder" --iso "$ISO" --devkitpro "$DKP" --no-update-check
 ls -l "$OUT/output/p3p3ds.3dsx"
 
 if [ -n "$SD" ]; then

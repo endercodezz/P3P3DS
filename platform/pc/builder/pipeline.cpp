@@ -18,6 +18,9 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 extern char **environ;
 #endif
 
@@ -264,11 +267,26 @@ unsigned Pipeline::automatic_jobs() {
     const auto avail_mib = static_cast<long long>(mem.ullAvailPhys / (1024 * 1024));
 #else
     const unsigned cores = std::max<unsigned>(1, std::thread::hardware_concurrency());
-    // MemAvailable counts reclaimable page cache, like ullAvailPhys on Windows.
     long long avail_mib = -1;
+#ifdef __APPLE__
+    // No /proc/meminfo. Free, speculative, inactive and purgeable pages can be
+    // handed out without swapping, close to MemAvailable [INFERRED].
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    vm_size_t page = 0;
+    const mach_port_t host = mach_host_self();
+    if (host_page_size(host, &page) == KERN_SUCCESS &&
+        host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS) {
+        const std::uint64_t pages = std::uint64_t{vm.free_count} + vm.speculative_count + vm.inactive_count + vm.purgeable_count;
+        avail_mib = static_cast<long long>(pages * page / (1024 * 1024));
+    }
+    mach_port_deallocate(mach_task_self(), host);
+#else
+    // MemAvailable counts reclaimable page cache, like ullAvailPhys on Windows.
     std::ifstream meminfo("/proc/meminfo");
     for (std::string line; avail_mib < 0 && std::getline(meminfo, line);)
         if (line.rfind("MemAvailable:", 0) == 0) avail_mib = std::atoll(line.c_str() + 13) / 1024;
+#endif
     if (avail_mib < 0) return cores;
 #endif
     // Measured: 521 MiB peak working set per compiler with -O2, 505 MiB with
