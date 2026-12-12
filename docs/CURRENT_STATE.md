@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Release 0.4.1 prepared (#221, 2026-12-13)
+
+- `platform/pc/builder/builder.rc` goes to 0.4.1; the tag `v0.4.1` is set by the maintainer after the merge. 0.5.0 waits for #198 and #179 (maintainer decision).
+- Contents since `v0.4.0`: Builder output equal to the 3DS CMake build (#215), the opening movie always skipped and "& contributors" on the boot screen and in Credits (#219, #220), save export (#193), `--progress-json` (#184), batched texture evictions (#206), thread start fixes (#182, #183), the experimental macOS build script (#204, #216, #217), the Rust CPK and BinDiff tools (#188, #190) and the ATRAC3plus module for the movie sound (#201, #203; on the 3DS the movie is skipped). The release ships `COPYING.LGPLv2.1.txt` and `sdk/native_leaves.txt`.
+- [UNVERIFIED] 0.4.1 on hardware: the speed of a Builder-made `.3dsx` with the native leaves, and the Credits line with the console font.
+
 ## 3DS: the opening movie is always skipped (#218, 2026-12-13)
 
 - Maintainer decision: the movie is neither verified nor optimized on the console (black picture, #19; ATRAC3plus decode time [UNVERIFIED], #200). *Play the opening movie* is gone from the bottom-screen Settings; `play_movies` in `config.ini` and `play_movies.txt` are ignored, so the runner always presses START through it. Credits read "by enderlit aka endercodezz & contributors" (`credits.contributors`, translatable).
