@@ -877,7 +877,12 @@ std::string gpu_text() {
                   static_cast<unsigned long long>(c.hits / 1000u), static_cast<unsigned long long>(c.misses / 1000u),
                   static_cast<unsigned long long>(c.volatile_skips / 1000u), static_cast<unsigned long long>(c.full / 1000u),
                   static_cast<unsigned long long>(g.run_draws / 1000u), static_cast<unsigned long long>(g.model_runs / 1000u));
-    return std::string(buf) + vc;
+    char cache[160];
+    std::snprintf(cache, sizeof cache, "tex B  : active %lu deferred %lu peak deferred %lu evicted %llu visits %llu\n",
+                  static_cast<unsigned long>(g.cache.active), static_cast<unsigned long>(g.cache.deferred),
+                  static_cast<unsigned long>(g.cache.peak_deferred), static_cast<unsigned long long>(g.cache.evictions),
+                  static_cast<unsigned long long>(g.cache.visits));
+    return std::string(buf) + vc + cache;
 }
 
 TimeSample time_sample(const Stats &s, std::uint64_t guest_us) {
@@ -1264,7 +1269,7 @@ void write_upload_log(u64 run_start, std::uint64_t vblank) {
                      static_cast<unsigned>(r.path), static_cast<unsigned>(r.changed), static_cast<unsigned long>(r.bytes),
                      static_cast<unsigned long long>(r.hash), ms(r.hash_ticks), ms(r.decode_ticks), ms(r.tile_ticks),
                      static_cast<unsigned long>(r.cached_textures), static_cast<unsigned long>(r.cached_bytes / 1024u),
-                     static_cast<unsigned long long>(g_gpu->gpu_stats().evicted_textures));
+                     static_cast<unsigned long long>(g_gpu->gpu_stats().cache.evictions));
 }
 
 // One stalls.csv line for a vblank period whose non-sleep time reached 34 ms
@@ -1403,8 +1408,7 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         "cores  : %s\n"
         "%s"
         "iso    : %s\n"
-        "stop   : %s\n"
-        "%s",
+        "stop   : %s\n",
         kAuthor, P3P3DS_BUILD_ID, static_cast<unsigned long>(g_report_writes.load(std::memory_order_relaxed)),
         static_cast<unsigned long>(g_snapshot_writes.load(std::memory_order_relaxed)),
         s.status.c_str(), s.fps, s.vblank_rate, wall > 0 ? 100.0 * guest / wall : 0.0, guest, wall,
@@ -1420,8 +1424,8 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         static_cast<unsigned long>((s.linear_lowest == 0xFFFFFFFFu ? s.linear_now : s.linear_lowest) / 1024u),
         static_cast<unsigned long>(g_report_write_max_ms.load(std::memory_order_relaxed)), s.cores.c_str(),
         audio_summary_line().c_str(), s.iso.c_str(),
-        rt.stopped() ? rt.stop_reason().c_str() : "-", profile_text(s).c_str());
-    return buf;
+        rt.stopped() ? rt.stop_reason().c_str() : "-");
+    return std::string(buf) + profile_text(s);
 }
 
 // Settings changed in the Settings tab (a small file, written by the report

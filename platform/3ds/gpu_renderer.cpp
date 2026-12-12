@@ -406,7 +406,7 @@ GpuRenderer::~GpuRenderer() {
     if (in_frame_) end_frame();
     if (pipe_) pipe_leave();
     for (auto &[key, t] : textures_) C3D_TexDelete(&t.tex);
-    for (auto &t : deferred_free_) C3D_TexDelete(&t);
+    deferred_free_.drain(gpu_stats_.cache, C3D_TexDelete);
     for (auto &t : targets_) { C3D_RenderTargetDelete(t.rt); C3D_TexDelete(&t.tex); }
     if (trace_) std::fclose(trace_);
     release();
@@ -469,8 +469,7 @@ void GpuRenderer::begin_frame() {
     index_used_ = 0;
     bound_ = nullptr;
     bound_screen_ = false;
-    for (auto &t : deferred_free_) C3D_TexDelete(&t);
-    deferred_free_.clear();
+    deferred_free_.drain(gpu_stats_.cache, C3D_TexDelete);
 }
 
 gxCmdQueue_s *GpuRenderer::work_queue() { return pipe_ ? &slots_[slot_].queue : c3d_queue(); }
@@ -527,8 +526,7 @@ void GpuRenderer::pipe_begin() {
     slot_ ^= 1;
     Slot &s = slots_[slot_];
     pipe_wait(slot_);
-    for (auto &t : s.deferred) C3D_TexDelete(&t);
-    s.deferred.clear();
+    s.deferred.drain(gpu_stats_.cache, C3D_TexDelete);
     LightLock_Lock(&chain_lock_);
     gxCmdQueueClear(&s.queue);
     s.closed = s.swap = false;
@@ -579,8 +577,7 @@ void GpuRenderer::pipe_leave() {
     pipe_wait(0);
     pipe_wait(1);
     for (auto &sl : slots_) {
-        for (auto &t : sl.deferred) C3D_TexDelete(&t);
-        sl.deferred.clear();
+        sl.deferred.drain(gpu_stats_.cache, C3D_TexDelete);
         sl.begun = false;
     }
     GX_BindQueue(c3d_queue());
@@ -878,23 +875,15 @@ void GpuRenderer::blit(C3D_Tex &source, float src_w, float src_h, bool to_screen
 }
 
 void GpuRenderer::evict_textures(std::uint32_t needed) {
-    while (texture_bytes_ + needed > kTextureBudget) {
-        auto oldest = textures_.end();
-        for (auto it = textures_.begin(); it != textures_.end(); ++it)
-            // Not used by this frame, nor (frame overlap) by the one the GPU may still be drawing.
-            if (it->second.last_frame + (pipe_ ? 1u : 0u) < frame_ &&
-                (oldest == textures_.end() || it->second.last_frame < oldest->second.last_frame))
-                oldest = it;
-        if (oldest == textures_.end()) return; // everything is in use by this frame
-        texture_bytes_ -= oldest->second.bytes;
-        ++gpu_stats_.evicted_textures;
-        if (&oldest->second == last_tex_entry_) {
+    const auto release = [this](CachedTexture &entry) {
+        if (&entry == last_tex_entry_) {
             last_tex_valid_ = false;
             last_tex_entry_ = nullptr;
         }
-        C3D_TexDelete(&oldest->second.tex);
-        textures_.erase(oldest);
-    }
+        C3D_TexDelete(&entry.tex);
+    };
+    // With overlap the GPU may still be drawing the previous frame.
+    ge::evict_textures(textures_, gpu_stats_.cache, kTextureBudget, needed, frame_ - (pipe_ ? 1u : 0u), release);
 }
 
 const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const ge::GeRegisters &regs, float &scale_u, float &scale_v,
@@ -956,13 +945,13 @@ const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const g
                 std::fprintf(trace_, "U %llu %s changed=%d\n", static_cast<unsigned long long>(frame_), name, changed ? 1 : 0);
             }
             if (it != textures_.end()) { // contents changed: never rewrite a texture the GPU may still read
-                texture_bytes_ -= it->second.bytes;
+                gpu_stats_.cache.active -= it->second.bytes;
                 if (&it->second == last_tex_entry_) {
                     last_tex_valid_ = false;
                     last_tex_entry_ = nullptr;
                 }
-                if (pipe_ && it->second.last_frame + 1u >= frame_) slots_[slot_].deferred.push_back(it->second.tex);
-                else if (it->second.last_frame == frame_) deferred_free_.push_back(it->second.tex);
+                if (pipe_ && it->second.last_frame + 1u >= frame_) slots_[slot_].deferred.add(it->second.tex, it->second.bytes, gpu_stats_.cache);
+                else if (it->second.last_frame == frame_) deferred_free_.add(it->second.tex, it->second.bytes, gpu_stats_.cache);
                 else C3D_TexDelete(&it->second.tex);
                 textures_.erase(it);
             }
@@ -1080,7 +1069,7 @@ const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const g
                     r.decode_ticks = static_cast<std::uint32_t>(decode_end - upload_start);
                     r.tile_ticks = static_cast<std::uint32_t>(upload_end - decode_end);
                     r.cached_textures = static_cast<std::uint32_t>(textures_.size());
-                    r.cached_bytes = texture_bytes_;
+                    r.cached_bytes = gpu_stats_.cache.active;
                     r.swizzled = info.swizzled ? 1u : 0u;
                     r.path = direct ? 3u : same_size ? 0u : pow2 ? 1u : 2u;
                     r.changed = changed ? 1u : 0u;
@@ -1092,7 +1081,7 @@ const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const g
             entry.height = th;
             entry.bytes = bytes;
             entry.checked_frame = frame_;
-            texture_bytes_ += bytes;
+            gpu_stats_.cache.active += bytes;
             ++gpu_stats_.texture_uploads;
             gpu_stats_.texture_bytes += bytes;
             it = textures_.emplace(key, entry).first;

@@ -16,6 +16,7 @@
 #include "p3p3ds/ge/geometry.hpp"
 #include "p3p3ds/ge/model_batch.hpp"
 #include "p3p3ds/ge/renderer.hpp"
+#include "p3p3ds/ge/texture_cache.hpp"
 #include "p3p3ds/ge/texture_pack.hpp"
 #include "p3p3ds/ge/vertex_cache.hpp"
 #include "p3p3ds/hle/display.hpp"
@@ -58,7 +59,7 @@ struct GpuStats {
     // Texture pack (#23): uploads served from the pack, their bytes and the
     // CPU time spent finding and reading them (SD card reads included).
     std::uint64_t replaced_uploads{}, replaced_bytes{}, replace_ticks{};
-    std::uint64_t evicted_textures{}; // cache entries freed for space (evict_textures)
+    ge::TextureCacheStats cache{};
     // PICA time per submitted GPU frame without splitting: C3D_FrameEnd to the end of the
     // next C3D_FrameBegin wait, counted only when that wait was real (the GPU was still busy).
     // With splitting it is only the part after the last submission. splits: partial command
@@ -348,8 +349,7 @@ private:
     bool last_tex_valid_{false};
     std::uint64_t last_tex_key_{0};
     CachedTexture *last_tex_entry_{nullptr};
-    std::vector<C3D_Tex> deferred_free_;
-    std::uint32_t texture_bytes_{};
+    ge::DeferredTextures<C3D_Tex> deferred_free_;
     std::uint8_t *arena_{};       // linear memory for vertices and indices of the open GPU frame
     std::uint32_t arena_used_{};
     std::vector<ge::ModelVertex> model_;
@@ -394,7 +394,7 @@ private:
         std::uint8_t *arena{};
         u32 *cmd{};
         C3D_RenderTarget *top{};
-        std::vector<C3D_Tex> deferred; // textures freed once this slot's frame has been drawn
+        ge::DeferredTextures<C3D_Tex> deferred; // textures freed once this slot's frame has been drawn
         bool closed{}, swap{}, begun{};
         std::atomic<bool> done{true};
     };
