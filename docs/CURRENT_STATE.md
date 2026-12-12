@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## 3DS: the opening movie is always skipped (#218, 2026-12-13)
+
+- Maintainer decision: the movie is neither verified nor optimized on the console (black picture, #19; ATRAC3plus decode time [UNVERIFIED], #200). *Play the opening movie* is gone from the bottom-screen Settings; `play_movies` in `config.ini` and `play_movies.txt` are ignored, so the runner always presses START through it. Credits read "by enderlit aka endercodezz & contributors" (`credits.contributors`, translatable).
+- [VERIFIED] devkitARM build of `platform/3ds`: the `.3dsx` contains neither "Play the opening movie" nor `play_movies`, and contains "& contributors". Host Release CTest 49 passed, `p3p_builder_update_notice` skipped.
+- [UNVERIFIED] The Credits page with the console's system font (15 px): the longer line may wrap; the page clips at the bottom, so the last legal line is the first to go. Check on hardware.
+
 ## Builder on macOS: free memory and its own path (refs #53, 2026-12-13)
 
 - `Pipeline::automatic_jobs` reads free memory on macOS from `host_statistics64` (free, speculative, inactive and purgeable pages; close to Linux `MemAvailable` [INFERRED]) instead of falling back to the core count; `tools/build_mac.sh` no longer passes `--jobs` and leaves the count to the Builder. The Builder finds itself with `_NSGetExecutablePath` and `fs::canonical`, so `sdk/` and `tools/` are found when it is started through a symlink or a relative path.
