@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## PSPRecomp input path fuzzed under ASan/UBSan (#191, 2026-12-12)
+
+- `recomp/PSPRecomp/tests/fuzz_elf.cpp`: fuzz targets for the path `psp_recomp` takes through an input ELF/PRX (`Elf32Image::from_bytes`, `relocation_sites`, `load_and_relocate`, `find_module_info`, `scan_imports`, `analyze_program` and the Allegrex decoder) and for `inflate_raw_deflate`. Rejected input must end in `psprecomp::Error`. The file builds as libFuzzer targets (command in its header) and as deterministic drivers in CTest (`psprecomp_fuzz_elf`, `psprecomp_fuzz_deflate`), which the Sanitizers CI job runs under ASan/UBSan.
+- `elf32.cpp::apply_relocations` skips an empty PSP relocation section: `memcpy` into an empty vector's null `data()` was undefined behaviour (UBSan), the only finding.
+- [VERIFIED] Details and counts: `docs/VERIFICATION.md`.
+
 ## `p3p-bindiff` rewritten in Rust: no Zig left (#189, 2026-12-12)
 
 - `tools/bindiff` is a Rust crate without dependencies, like `tools/cpk`; the Zig sources, `zig-version` and the pinned Zig download in `check.py` are gone, and so are the Zig entries in `.gitignore`. No P3P3DS tool needs Zig now. Same options, text and JSON output, exit codes and 256 MiB input limit; the executable is `build/bindiff/release/p3p-bindiff`. `bindiff.yml` runs `BinDiff (Rust, <os>)`, still only when `tools/bindiff` changes and not required.
