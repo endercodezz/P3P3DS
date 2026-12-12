@@ -264,6 +264,65 @@ int main() {
         std::cout << "  [PASS] Test F: Thread return trampoline, termination, and scheduler continuation\n";
     }
 
+    // 8. Test G: a finished thread that is started again gets a freshly filled stack (#100)
+    {
+        psprecomp::Runtime runtime(32u * 1024u * 1024u);
+        p3p3ds::KernelState kernel;
+        p3p3ds::hle::register_all_hle_modules(runtime, kernel);
+        auto &tm = kernel.threads();
+        auto &memory = runtime.memory();
+
+        const std::int32_t root_uid = tm.init_root_thread("root", 0x08804108u, 0x09FFFF00u, 0x08C42A50u);
+        const std::int32_t child_uid = tm.create_thread("restarted", 0x0880421Cu, 0x10, 0x1000u, 0x80000000u, 0u, memory);
+        const std::int32_t nofill_uid =
+            tm.create_thread("restarted_nofill", 0x0880421Cu, 0x10, 0x1000u,
+                             0x80000000u | p3p3ds::hle::ThreadManager::kThreadAttrNoFillStack, 0u, memory);
+
+        const auto run_and_finish = [&](std::int32_t uid) {
+            psprecomp::AllegrexContext &cpu = runtime.cpu();
+            cpu.set_gpr(28, 0x08C42A50u);
+            cpu.set_gpr(31, 0x088041F0u);
+            TEST_CHECK_EQ(tm.start_thread(uid, 0u, 0u, memory, cpu), 0); // preempts root
+            TEST_CHECK_EQ(tm.current_thread_id(), uid);
+            const auto *t = tm.get_thread(uid);
+            // The thread leaves values in its stack and its $k0 block.
+            memory.store32(t->stack_address + 0x100u, 0x12345678u);
+            memory.store32(t->stack_address, 0xCAFEF00Du);
+            memory.store32(t->stack_top - 256u + 0x10u, 0xDEADBEEFu);
+            cpu.pc = p3p3ds::hle::ThreadManager::kThreadReturnSentinel;
+            cpu.set_gpr(2, 0u);
+            TEST_CHECK(tm.exit_current_thread(0, cpu, runtime));
+            TEST_CHECK_EQ(tm.current_thread_id(), root_uid);
+            TEST_CHECK(t->status == p3p3ds::hle::InternalThreadState::Stopped);
+        };
+
+        run_and_finish(child_uid);
+        run_and_finish(nofill_uid);
+
+        // Restart both from root, with equal-or-lower urgency handled by start_thread itself.
+        psprecomp::AllegrexContext ctx{};
+        ctx.set_gpr(28, 0x08C42A50u);
+        TEST_CHECK_EQ(tm.start_thread(child_uid, 0u, 0u, memory, ctx, false), 0);
+        TEST_CHECK_EQ(tm.start_thread(nofill_uid, 0u, 0u, memory, ctx, false), 0);
+
+        const auto *child = tm.get_thread(child_uid);
+        TEST_CHECK_EQ(memory.load32(child->stack_address + 0x100u), 0xFFFFFFFFu);
+        TEST_CHECK_EQ(memory.load32(child->stack_address), static_cast<std::uint32_t>(child_uid));
+        const std::uint32_t k0 = child->stack_top - 256u;
+        TEST_CHECK_EQ(memory.load32(k0 + 0x10u), 0u);
+        TEST_CHECK_EQ(memory.load32(k0 + 0xC0u), static_cast<std::uint32_t>(child_uid));
+        TEST_CHECK_EQ(memory.load32(k0 + 0xC8u), child->stack_address);
+        TEST_CHECK_EQ(memory.load32(k0 + 0xF8u), 0xFFFFFFFFu);
+
+        // PSP_THREAD_ATTR_NO_FILLSTACK: the body keeps its contents, the UID and $k0 block are rewritten.
+        const auto *nofill = tm.get_thread(nofill_uid);
+        TEST_CHECK_EQ(memory.load32(nofill->stack_address + 0x100u), 0x12345678u);
+        TEST_CHECK_EQ(memory.load32(nofill->stack_address), static_cast<std::uint32_t>(nofill_uid));
+        TEST_CHECK_EQ(memory.load32(nofill->stack_top - 256u + 0x10u), 0u);
+
+        std::cout << "  [PASS] Test G: Restarted thread gets a refilled stack and a fresh $k0 block\n";
+    }
+
     if (g_failure_count > 0) {
         std::cerr << "[FAIL] " << g_failure_count << " test check(s) failed.\n";
         return 1;

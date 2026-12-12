@@ -370,6 +370,10 @@ public:
                                                 std::int32_t uid, std::uint32_t timeout_ptr, bool callbacks);
 
 private:
+    // Fills the stack with 0xFF (unless PSP_THREAD_ATTR_NO_FILLSTACK) and writes
+    // the UID at its base and the $k0 block at its top.
+    static void init_thread_stack(psprecomp::GuestMemory &memory, std::int32_t uid, std::uint32_t attributes,
+                                  std::uint32_t stack_base, std::uint32_t stack_size);
     void select_initial_entry(ThreadControlBlock &target, std::int32_t from_uid,
                               const psprecomp::AllegrexContext &ctx) noexcept;
     [[nodiscard]] std::uint32_t resume_pc(const psprecomp::AllegrexContext &ctx) const noexcept;

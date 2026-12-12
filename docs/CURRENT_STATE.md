@@ -2,6 +2,11 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## ThreadMan: a restarted thread gets a fresh stack (#100, 2026-12-12)
+
+- `ThreadManager::start_thread` now fills the stack of a thread that has run before with `0xFF` (unless `PSP_THREAD_ATTR_NO_FILLSTACK`) and rewrites the UID at its base and the `$k0` block, as `create_thread` does. A first start keeps the stack `create_thread` wrote. [INFERRED] PSP behaviour: PPSSPP (`__KernelResetThread` -> `FillStack`) and JPCSP (`hleKernelStartThread` -> `SceKernelThreadInfo::reset`) both do it on every start; uOFW has no code and pspautotests no case for it.
+- [VERIFIED] `test_hle_threadman` Test G: a thread that wrote into its stack and `$k0` block, exited and was started again sees `0xFF`, its UID and a zeroed `$k0` block; with `NO_FILLSTACK` the body keeps its data. Without the fix 5 checks fail. CTest 42/42, `--verify-bootstrap` PASS, `replay_check.sh 20000000` REPLAY IDENTICAL, events `0fab2f9aacf40641...` and WAV `b15597437b3492c7...`, the same as master without the change (P3P restarts no finished thread on the tested routes).
+
 ## 0.4.0 on hardware: 30 fps with sound (#175, 2026-12-11)
 
 - [VERIFIED] Maintainer's New 2DS XL, build `beaf186` (master after #172; `.3dsx` SHA-256 `70ca4de2e6638189...`), values from the bottom-screen Debug page:
