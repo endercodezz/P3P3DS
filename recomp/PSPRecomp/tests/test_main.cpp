@@ -794,6 +794,27 @@ static void test_automatic_cfg_and_codegen() {
     }
     require(text.find("ctx.set_gpr(") == std::string::npos,
             "Automatic codegen retained set_gpr helper calls instead of direct constant GPR writes");
+
+    // P3P3DS: an ignored destination must not suppress the load or its fault.
+    // Exercise a conditional write and a link visible in the delay slot too.
+    auto writes = bytes;
+    put32(writes, 0x80, 0x8C800004u); // lw zero,4(a0)
+    put32(writes, 0x84, 0x0085100Au); // movz v0,a0,a1
+    put32(writes, 0x88, 0x0E201005u); // jal 0x08804014
+    put32(writes, 0x8C, 0x03E04021u); // addu t0,ra,zero
+    { std::ofstream out(elf_path, std::ios::binary); out.write(reinterpret_cast<const char *>(writes.data()), static_cast<std::streamsize>(writes.size())); }
+    require(std::system(shell_command(command).c_str()) == 0, "GPR destination fixture generation failed");
+    {
+        std::ifstream generated(generated_dir / "generated_unit_0000.cpp");
+        text.assign((std::istreambuf_iterator<char>(generated)), std::istreambuf_iterator<char>());
+    }
+    require(text.find("(void)(aot_mem.aot_load32(ctx.gpr[4] + static_cast<std::uint32_t>(4)))") != std::string::npos &&
+            text.find("ctx.gpr[0] =") == std::string::npos, "Load into $zero lost its read or wrote the zero register");
+    require(text.find("if (ctx.gpr[5] == 0u) ctx.gpr[2] = (ctx.gpr[4]);") != std::string::npos,
+            "MOVZ lost its conditional destination");
+    const auto link = text.find("ctx.gpr[31] = (0x08804010u);");
+    const auto slot = text.find("ctx.gpr[8] = (ctx.gpr[31] + 0u);");
+    require(link < slot && slot != std::string::npos, "JAL link must be visible to the delay slot");
     std::filesystem::remove_all(root);
 #endif
 }

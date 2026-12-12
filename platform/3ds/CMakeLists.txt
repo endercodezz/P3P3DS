@@ -20,10 +20,9 @@ endif()
 get_filename_component(P3P_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(P3P_HOST_BUILD "${P3P_ROOT}/build" CACHE PATH "Host build directory providing psp_recomp")
 set(P3P_ELF "${P3P_ROOT}/profiles/p3p/game/eboot.elf" CACHE FILEPATH "Decrypted ULUS-10512 EBOOT")
-# Same flags as the P3P3DS Builder (platform/pc/builder/pipeline.cpp): GCSE and
-# scheduling cost 27 % of the compile time for 0.8 % of code (docs/3DS_PLATFORM.md 8.5).
-set(P3P_AOT_OPT "-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2" CACHE STRING "Optimization flags for the generated AOT units")
-set(P3P_AOT_HOT_OPT "-O2 -fgcse -fschedule-insns2" CACHE STRING "Optimization flags for P3P_AOT_HOT_UNITS (profiles/p3p/config/aot_layout.cmake)")
+include("${P3P_ROOT}/profiles/p3p/config/aot_layout.cmake")
+set(P3P_AOT_OPT "${P3P_AOT_DEFAULT_OPT}" CACHE STRING "Optimization flags for the generated AOT units")
+set(P3P_AOT_HOT_OPT "${P3P_AOT_DEFAULT_HOT_OPT}" CACHE STRING "Optimization flags for P3P_AOT_HOT_UNITS (profiles/p3p/config/aot_layout.cmake)")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -38,7 +37,6 @@ else()
     set(P3P_HAVE_GAME OFF)
     message(STATUS "No ${P3P_ELF}: building the runtime without the game (no AOT code, no .3dsx)")
 endif()
-include("${P3P_ROOT}/profiles/p3p/config/aot_layout.cmake")
 include("${P3P_ROOT}/cmake/p3p3ds_sources.cmake")
 
 # Code size is the constraint on 3DS (docs/3DS_PLATFORM.md section 8.5): compile

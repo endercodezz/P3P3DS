@@ -12,6 +12,13 @@ Updated 2026-12-11. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 - 0.4.0: sound through NDSP ([#162](https://github.com/endercodezz/P3P3DS/pull/162), closes [#14](https://github.com/endercodezz/P3P3DS/issues/14)), the PICA200 and pacing work of [#163](https://github.com/endercodezz/P3P3DS/pull/163), GE display lists on core 2 by default ([#161](https://github.com/endercodezz/P3P3DS/pull/161)), the bottom-screen Settings / Debug / Credits menu ([#157](https://github.com/endercodezz/P3P3DS/pull/157), [#168](https://github.com/endercodezz/P3P3DS/pull/168)), the Builder's Mods tab ([#126](https://github.com/endercodezz/P3P3DS/pull/126)) and a Linux update notice ([#172](https://github.com/endercodezz/P3P3DS/pull/172)). On the maintainer's New 2DS XL (build beaf186): 30 fps with sound in the field, a Persona summon and the first battle, 99-100 % of real time.
 - P3P3DS Builder for Windows and Linux; releases built by GitHub Actions.
 
+## PSPRecomp function-level generation ([#148](https://github.com/endercodezz/P3P3DS/issues/148))
+
+1. Emit GPR destinations directly (#207) and compare the three generation modes against their baselines. Align Builder packaging and cache inputs with 3DS CMake separately (#208).
+2. Measure sequential crossings between AOT units (#209). Retain the dispatcher at unsafe boundaries.
+3. Prototype local integer registers in eligible leaves (#210), then investigate memory and floating-point access (#211). Compare guest state and ARM output before expanding coverage.
+4. Gate non-leaf calls and thread resumption (#212) on the leaf measurements. Keep the existing backend available until replay, stack and New 3DS checks support rollout (#213).
+
 ## 1. Battle speed (priority) — [#16](https://github.com/endercodezz/P3P3DS/issues/16)
 
 2026-12-11, build beaf186 (0.4.0): 30 fps and 99-100 % of real time in the first battle on the maintainer's New 2DS XL, one drop to 29; CPU core 1 busy 53 % of the last 10 s. Next: measure later dungeons and large battles before more work here. Earlier: 16-25 fps / 63-86 % of real time on hardware (0.3.0); 0.2.7 measured 5-7.5 fps. Goal: the game's full 30 (in battle the game shows 30 frames per game second). With the GE on core 2 the game's thread rarely waits for the worker (`wait` 0.0-4.3 %) and `aot` is 63-70 %: the battle is bound by the game's own code [VERIFIED, `CURRENT_STATE.md` 2026-10-11].
