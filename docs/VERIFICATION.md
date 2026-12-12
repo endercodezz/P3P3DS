@@ -8,6 +8,12 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Builder native profile (#208, 2026-12-13)
+
+- [VERIFIED] Builder packaged by `make_release.py` from this tree, ULUS-10512, `--jobs 8`. Its `work/generated` equals `build/3ds/generated/auto` for all 237 units, the registry and the header; `auto_codegen_report.json` differs only in `rewritten_translation_units` and `registry_rewritten` (CMake rewrote an existing directory).
+- [VERIFIED] Cache, same work folder: equal inputs printed `Generated code is up to date.` and `Compiling 0 of 238` (3 s), `.3dsx` unchanged. A comment added to `sdk/include/p3p_field_walk.hpp`: no generation, `Compiling 238 of 238`; cancelled after 20 s, 230 object stamps left. A line added to `sdk/native_leaves.txt`: generation started. Inputs restored: generation, `Compiling 20 of 238` (8 cancelled units and 12 compiled with the edited header), `.3dsx` byte-identical to the uncancelled build.
+- [VERIFIED] devkitARM GCC, units 0035 and 0211 with the Builder's former hot flags `-O2` and with `-O2 -fgcse -fschedule-insns2`: byte-identical objects; `-Q --help=optimizers` shows both enabled at `-O2`.
+
 ## PSPRecomp GPR emission (#207, 2026-12-13)
 
 - [VERIFIED] Compared Release `psp_recomp` before (f4313c1) and after changing `tools/codegen_main.cpp::gpr_write` in the fork. ULUS-10512, `--auto <out> 0x08804000 16384 build/3ds/generated/patches.txt`. Diagnostic used `--native-leaves profiles/p3p/config/native_leaves.txt`, Builder used `--no-transfer-records`, and 3DS CMake used both. Each pair matched byte for byte across all 237 unit sources, the registry and the header. The comparison is within each mode. Builder and 3DS CMake still differ (#208).

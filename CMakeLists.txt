@@ -470,6 +470,8 @@ set(_tool_exe "")
 if(WIN32)
     set(_tool_exe ".exe")
 endif()
+add_test(NAME p3p_builder_profile
+         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_profile.py")
 add_test(NAME p3p_builder_mod_tools
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_mod_tools.py"
                  --builder $<TARGET_FILE:p3p3ds_builder>

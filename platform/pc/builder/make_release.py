@@ -150,6 +150,25 @@ def git_version() -> str:
         return "unknown"
 
 
+def package_native_profile(sdk: Path) -> None:
+    config = ROOT / "profiles/p3p/config"
+    shutil.copy2(config / "native_leaves.txt", sdk / "native_leaves.txt")
+    # Only the generated code's dependencies, including transitive headers.
+    for header in (
+        "p3p_attack_motion.hpp",
+        "p3p_battle_state.hpp",
+        "p3p_field_walk.hpp",
+        "p3p_keyframe_channels.hpp",
+        "p3p_model_names.hpp",
+        "p3p_native_libc.hpp",
+        "p3p_native_matrix.hpp",
+        "p3p_native_record_scan.hpp",
+        "p3p_native_trig.hpp",
+        "p3p_particle_vertices.hpp",
+    ):
+        shutil.copy2(config / header, sdk / "include" / header)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", default="0.1.0")
@@ -189,6 +208,7 @@ def main() -> int:
         if strip and strip.exists():  # debug info is 95 % of the archives
             subprocess.check_call([str(strip), "--strip-debug", str(sdk / "lib" / obj)])
     shutil.copytree(ROOT / "recomp/PSPRecomp/include/psprecomp", sdk / "include" / "psprecomp")
+    package_native_profile(sdk)
     (sdk / "VERSION").write_text(f"{args.version} {git_version()}\n", encoding="utf-8", newline="\n")
     shutil.copy2(ROOT / "LICENSE", out / "LICENSE.txt")
     shutil.copy2(ROOT / "third_party/atrac3plus/COPYING.LGPLv2.1", out / "COPYING.LGPLv2.1.txt")

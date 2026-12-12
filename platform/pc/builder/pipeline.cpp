@@ -42,20 +42,13 @@ constexpr const char *kCompileFlags =
     "-D__3DS__ -DNDEBUG -std=gnu++20 "
     "-DPSPRECOMP_AOT_PRODUCTION_FASTPATHS=1 -DPSPRECOMP_NO_FRONTIER_DIAGNOSTICS=1 -DPSPRECOMP_CHAIN_NOINLINE=1 "
     "-DPSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH=1";
-// Same as P3P_AOT_OPT and P3P_AOT_HOT_OPT in platform/3ds/CMakeLists.txt.
-// Measured on the largest unit and the whole program (docs/3DS_PLATFORM.md
-// section 8.5): GCSE and instruction scheduling cost 27 % of the compile
-// time for 0.8 % of code size. The units battles spend their time in
-// (profiles/p3p/config/aot_layout.cmake) are built for speed.
-constexpr const char *kSizeFlags = "-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2";
-constexpr const char *kHotFlags = "-O2";
 
 const char *opt_flags(const fs::path &source) {
     const std::string stem = source.stem().string();
     constexpr std::string_view prefix = "generated_unit_";
     const bool hot = stem.rfind(prefix, 0) == 0 &&
                      std::string_view(profile::kAotHotUnits).find(stem.substr(prefix.size())) != std::string_view::npos;
-    return hot ? kHotFlags : kSizeFlags;
+    return hot ? profile::kAotHotOpt : profile::kAotOpt;
 }
 constexpr const char *kArchFlags = "-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations";
 #ifdef _WIN32
@@ -190,6 +183,27 @@ std::string read_text(const fs::path &p, std::size_t limit = 4000) {
     return s;
 }
 void write_text(const fs::path &p, const std::string &text) { std::ofstream(p, std::ios::binary) << text; }
+std::string input_hash(const fs::path &path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    const auto size = in.tellg();
+    if (size < 0) throw std::runtime_error("Missing SDK input: " + path.filename().string());
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(size));
+    if (!in.seekg(0).read(reinterpret_cast<char *>(data.data()), size))
+        throw std::runtime_error("Cannot read SDK input: " + path.filename().string());
+    return sha256_hex(data);
+}
+
+std::string header_hash(const fs::path &include) {
+    std::vector<fs::path> headers;
+    for (const auto &e : fs::recursive_directory_iterator(include))
+        if (e.is_regular_file()) headers.push_back(e.path().lexically_relative(include));
+    std::sort(headers.begin(), headers.end());
+    std::string manifest;
+    for (const auto &h : headers)
+        manifest += h.generic_string() + "\n" + input_hash(include / h) + "\n";
+    return sha256_hex({manifest.begin(), manifest.end()});
+}
+
 std::uint64_t file_size_or_zero(const fs::path &p) {
     std::error_code ec;
     const auto n = fs::file_size(p, ec);
@@ -293,7 +307,12 @@ void Pipeline::decrypt() {
 void Pipeline::generate() {
     gen_ = s_.work / "generated";
     const fs::path stamp = gen_ / "builder.stamp";
-    const std::string want = std::string(kExpectedElfSha256) + " " + read_text(s_.sdk / "VERSION", 200);
+    const auto recomp = tool(s_.sdk / "bin", "psp_recomp");
+    const auto patches = s_.sdk / "patches.txt";
+    const auto leaves = s_.sdk / "native_leaves.txt";
+    const std::string want = std::string(kExpectedElfSha256) + " " + profile::kAotLoadBase + " " +
+                             profile::kAotUnitSpan + " " + input_hash(s_.sdk / "VERSION") +
+                             input_hash(recomp) + input_hash(patches) + input_hash(leaves);
     if (fs::exists(stamp) && read_text(stamp, 400) == want) {
         if (log_) log_("Generated code is up to date.");
         return;
@@ -302,8 +321,8 @@ void Pipeline::generate() {
     std::error_code ec;
     fs::remove_all(gen_, ec);
     fs::create_directories(gen_);
-    const Args cmd = {tool(s_.sdk / "bin", "psp_recomp"), elf_, "--auto", gen_, profile::kAotLoadBase, profile::kAotUnitSpan, s_.sdk / "patches.txt",
-                      "--no-transfer-records"};
+    const Args cmd = {recomp, elf_, "--auto", gen_, profile::kAotLoadBase, profile::kAotUnitSpan,
+                      patches, "--no-transfer-records", "--native-leaves", leaves};
     const fs::path log = s_.work / "generate.log";
     if (run_tool(cmd, log) != 0) throw std::runtime_error("Code generation failed:\n" + read_text(log));
     unsigned units = 0;
@@ -322,7 +341,9 @@ void Pipeline::compile() {
     Args common = {tool(s_.devkitpro / "devkitARM" / "bin", "arm-none-eabi-g++")};
     append_words(common, kCompileFlags);
     common.insert(common.end(), {joined("-I", gen_), joined("-I", s_.sdk / "include"), "-isystem", s_.devkitpro / "libctru" / "include"});
-    const std::string flags_stamp = std::string(kCompileFlags) + " " + read_text(gen_ / "builder.stamp", 400);
+    // Header-only changes invalidate objects without rerunning PSPRecomp.
+    const std::string flags_stamp = std::string(kCompileFlags) + " " + read_text(gen_ / "builder.stamp", 400) +
+                                    " " + header_hash(s_.sdk / "include");
 
     struct Unit { fs::path src, obj; std::uint64_t bytes; std::string stamp; };
     std::vector<Unit> pending;
@@ -369,6 +390,9 @@ void Pipeline::compile() {
             append_words(cmd, opt_flags(u.src));
             cmd.insert(cmd.end(), {"-c", u.src, "-o", u.obj});
             try {
+                // A cancelled compiler may have already overwritten the old
+                // object. Never reuse it if the user switches profiles back.
+                fs::remove(fs::path(u.obj).replace_extension(".stamp"));
                 active.push_back({spawn_child(cmd, log, job_, true), u, log});
             } catch (...) {
                 kill_all();
