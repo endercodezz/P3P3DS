@@ -9,7 +9,7 @@
 //   {"event":"update","version":"0.4.1","page":"https://github.com/..."}
 //   {"event":"done","ok":true,"output":"..."}  /  {"event":"done","ok":false,"error":"..."}
 //
-// Modes: build, import-save, install-texture-pack, install-mod, check-update.
+// Modes: build, import-save, export-save, install-texture-pack, install-mod, check-update.
 // Every run that gets past option parsing starts with `start` and ends with
 // `done`. No network or file code here, so it can be unit-tested.
 #include <optional>

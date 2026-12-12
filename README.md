@@ -42,15 +42,21 @@ The Builder package contains no game data: the prebuilt 3DS runtime, the code ge
 
 On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On Windows `--cli` runs the same build without the window. The Linux Builder asks GitHub for the latest release through the system's `curl` while it works and prints **Update: P3P3DS Builder X.Y.Z is available: <release page>** at the end of the run when there is one; without `curl` or offline it says nothing. `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
 
-### Import a save from a PSP or PPSSPP
+### Move a save between a PSP or PPSSPP and P3P3DS
 
-In the Builder's **Import a save** tab choose the save folder (`PSP/SAVEDATA/ULUS10512DATA00` on the memory stick or in PPSSPP; the last two digits are the slot) and your SD card, and press **Import**. In a console:
+In the Builder's **Saves** tab choose the direction.
+
+- **From a PSP or PPSSPP to P3P3DS**: choose the save folder (`PSP/SAVEDATA/ULUS10512DATA00` on the memory stick or in PPSSPP; the last two digits are the slot) and your SD card, and press **Import**.
+- **From P3P3DS to a PSP or PPSSPP**: choose the save on the SD card (`p3p3ds/ms0/PSP/SAVEDATA/ULUS10512DATA00`) and the memory stick or PPSSPP's `memstick` folder, and press **Export**. The copy is encrypted as the game does it on a PSP.
+
+In a console:
 
 ```bash
 P3P3DS-Builder --import-save <save folder> --sd <SD card> [--replace]
+P3P3DS-Builder --export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]
 ```
 
-The save keeps its slot. A taken slot is replaced only after you agree (`--replace`), and the old save is kept in a folder ending in `.old`. The original is not changed; a damaged save is refused.
+The save keeps its slot; rename the folder first to move it to another one. A taken slot is replaced only after you agree (`--replace`), and the old save is kept in a folder ending in `.old`. The original is not changed; a damaged save is refused.
 
 ### Texture packs and mods
 

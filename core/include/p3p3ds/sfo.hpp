@@ -4,7 +4,7 @@
 //
 // Layout: "\0PSF", version 0x0101, key table offset, data table offset, entry
 // count, then 16-byte index entries (key offset u16, format u16: 0x0204 UTF-8
-// string / 0x0404 int32, length u32, max length u32, data offset u32).
+// string / 0x0404 int32 / 0x0004 binary, length u32, max length u32, data offset u32).
 //
 // The files come from outside (SD card, imported saves, disc images): every
 // offset is checked against the buffer without overflow, also where size_t is
@@ -20,6 +20,7 @@
 
 namespace p3p3ds::sfo {
 
+inline constexpr std::uint16_t kFormatBinary = 0x0004;
 inline constexpr std::uint16_t kFormatString = 0x0204;
 inline constexpr std::uint16_t kFormatInt32 = 0x0404;
 
@@ -42,8 +43,10 @@ std::string text(std::span<const std::uint8_t> sfo, const Entry &entry);
 // String entries (format 0x0204) of a PSF, by key.
 std::map<std::string, std::string> strings(std::span<const std::uint8_t> sfo);
 
-// A PSF with these entries, sorted by key; strings padded to 4 bytes.
+// A PSF with these entries, sorted by key; strings and binary values (format
+// 0x0004, e.g. SAVEDATA_PARAMS) padded to 4 bytes.
 std::vector<std::uint8_t> write(const std::map<std::string, std::string> &strings,
-                                const std::map<std::string, std::uint32_t> &ints);
+                                const std::map<std::string, std::uint32_t> &ints,
+                                const std::map<std::string, std::vector<std::uint8_t>> &binaries = {});
 
 } // namespace p3p3ds::sfo

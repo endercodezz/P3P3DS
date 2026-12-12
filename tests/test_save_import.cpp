@@ -1,11 +1,16 @@
-// Builder save import (platform/pc/builder/save_import.cpp): the PSP save cipher against
-// files encrypted by an independent implementation (PPSSPP's, run once outside this
-// repository), and import_save on synthetic folders.
+// Builder save import and export (platform/pc/builder/save_import.cpp): the PSP save cipher
+// against files encrypted by an independent implementation (PPSSPP's, run once outside this
+// repository), import_save and export_save on synthetic folders.
+// P3P3DS_REAL_SAVE=<folder of a PSP or PPSSPP save> also checks a real save (never committed):
+// decrypting and encrypting it again with its own header gives the same file and checksum.
+#include "p3p3ds/sfo.hpp"
 #include "save_import.hpp"
 #include "savedata.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -88,6 +93,32 @@ std::string error_of(const fs::path &source, const fs::path &sd, bool replace = 
     try { import_save(source, sd, replace); } catch (const std::exception &e) { return e.what(); }
     return {};
 }
+std::string export_error_of(const fs::path &source, const fs::path &to, bool replace = false) {
+    try { export_save(source, to, replace); } catch (const std::exception &e) { return e.what(); }
+    return {};
+}
+
+Bytes value_of(const Bytes &sfo, const char *key) {
+    const auto e = sfo::find(sfo, key);
+    return e ? Bytes(sfo.begin() + static_cast<std::ptrdiff_t>(e->at), sfo.begin() + static_cast<std::ptrdiff_t>(e->at + e->size)) : Bytes{};
+}
+
+// A PSP or PPSSPP save: decrypt it, encrypt it again with its own header.
+void check_real_save(const fs::path &folder) {
+    const auto file = read(folder / profile::kSaveFile), sfo = read(folder / "PARAM.SFO");
+    const auto list = value_of(sfo, "SAVEDATA_FILE_LIST");
+    check(file.size() > 16 && list.size() >= 32 && std::strncmp(reinterpret_cast<const char *>(list.data()), profile::kSaveFile, 13) == 0,
+          "real save: P3PSAVE.BIN is in the file list");
+    if (failures) return;
+    const auto plain = decrypt_save(file, profile::kSaveKey, &list[13]);
+    check(plain && plain->size() == profile::kSaveSize, "real save: decrypts");
+    if (!plain) return;
+    const auto again = encrypt_save(*plain, profile::kSaveKey, file.data());
+    check(again.file == file, "real save: encrypting again gives the same file");
+    check(std::memcmp(again.checksum, &list[13], 16) == 0, "real save: and the same checksum");
+    std::printf("real save %s: %zu bytes, mode byte %02x\n", folder.filename().string().c_str(), file.size(),
+                value_of(sfo, "SAVEDATA_PARAMS").empty() ? 0 : value_of(sfo, "SAVEDATA_PARAMS")[0]);
+}
 
 } // namespace
 
@@ -102,6 +133,19 @@ int main() {
     const std::uint8_t other_key[16] = {1};
     check(!decrypt_save(hex(kVectors[0].file), other_key, hex(kVectors[0].checksum).data()), "another game's key is refused");
     check(!decrypt_save(Bytes(16), profile::kSaveKey, hex(kVectors[0].checksum).data()), "a file without data is refused");
+
+    // Encryption: with the header of PPSSPP's mode 5 file, the same file and checksum.
+    {
+        const auto vector = hex(kVectors[0].file);
+        const auto again = encrypt_save(bytes(kPlain), profile::kSaveKey, vector.data());
+        check(again.file == vector && Bytes(again.checksum, again.checksum + 16) == hex(kVectors[0].checksum), "encrypt: PPSSPP's mode 5 file");
+        const std::uint8_t header[16] = {9, 8, 7, 6, 5, 4, 3, 2, 1};
+        const Bytes full(profile::kSaveSize, 0x5A);
+        const auto enc = encrypt_save(full, profile::kSaveKey, header);
+        const auto dec = decrypt_save(enc.file, profile::kSaveKey, enc.checksum);
+        check(enc.file.size() == full.size() + 16 && dec && *dec == full, "encrypt: a whole save round-trips");
+    }
+    if (const char *real = std::getenv("P3P3DS_REAL_SAVE")) check_real_save(real);
 
     const fs::path root = fs::temp_directory_path() / "p3p3ds_save_import_test", source = root / "psp", sd = root / "sd";
     const fs::path saves = sd / "p3p3ds" / "ms0" / "PSP" / "SAVEDATA", slot = saves / "ULUS10512DATA03";
@@ -166,6 +210,55 @@ int main() {
         check(error_of(source, sd).find("North American") != std::string::npos, "another game or a bad folder name");
     }
     for (const auto &e : fs::directory_iterator(saves)) check(e.path().extension() != ".new", "no unfinished copy is left");
+
+    // Export: a P3P3DS save (PARAM.SFO as core/src/hle/savedata.cpp writes it) to a memory stick.
+    const fs::path own = saves / "ULUS10512DATA05", stick = root / "stick", psp_saves = stick / "PSP" / "SAVEDATA";
+    fs::create_directories(own);
+    Bytes plain(profile::kSaveSize);
+    for (std::size_t i = 0; i < plain.size(); ++i) plain[i] = static_cast<std::uint8_t>(i * 7);
+    const auto own_sfo = sfo::write({{"CATEGORY", "MS"}, {"SAVEDATA_DIRECTORY", "ULUS10512DATA05"}, {"TITLE", "PERSONA 3 PORTABLE"},
+                                     {"SAVEDATA_TITLE", "SAVE DATA"}, {"SAVEDATA_DETAIL", "4/7 (Tu) Evening Dorm"}},
+                                    {{"PARENTAL_LEVEL", 9}});
+    write(own / "PARAM.SFO", own_sfo);
+    write(own / profile::kSaveFile, plain);
+    write(own / "ICON0.PNG", bytes("icon"));
+    check(export_error_of(own, stick).find("does not exist") != std::string::npos, "export: no SAVEDATA folder");
+    fs::create_directories(psp_saves);
+    const auto exported = export_save(own, stick, false);
+    const fs::path out = psp_saves / "ULUS10512DATA05";
+    check(exported.slot == "ULUS10512DATA05" && exported.folder == out && !exported.replaced && exported.title == "SAVE DATA", "export: result");
+    const auto out_file = read(out / profile::kSaveFile), out_sfo = read(out / "PARAM.SFO");
+    check(out_file.size() == profile::kSaveSize + 16 && read(out / "ICON0.PNG") == bytes("icon"), "export: files");
+    const auto params = value_of(out_sfo, "SAVEDATA_PARAMS"), list = value_of(out_sfo, "SAVEDATA_FILE_LIST");
+    check(params.size() == 128 && params[0] == 0x41, "export: SAVEDATA_PARAMS says mode 5");
+    check(params.size() == 128 && std::any_of(&params[0x10], &params[0x20], [](auto b) { return b; }) &&
+              std::all_of(&params[0x20], &params[0x30], [](auto b) { return !b; }) &&
+              std::any_of(&params[0x70], &params[0x80], [](auto b) { return b; }), "export: PARAM.SFO hashes");
+    check(list.size() == 99 * 32 && std::strcmp(reinterpret_cast<const char *>(list.data()), profile::kSaveFile) == 0, "export: file list");
+    check(list.size() == 99 * 32 && decrypt_save(out_file, profile::kSaveKey, &list[13]) == plain, "export: the file decrypts to the save");
+    const auto strings = sfo::strings(out_sfo);
+    check(strings.at("SAVEDATA_DETAIL") == "4/7 (Tu) Evening Dorm" && strings.at("TITLE") == "PERSONA 3 PORTABLE" &&
+              value_of(out_sfo, "PARENTAL_LEVEL") == Bytes{9, 0, 0, 0}, "export: PARAM.SFO keeps the save's entries");
+    check(read(own / profile::kSaveFile) == plain && read(own / "PARAM.SFO") == own_sfo, "export: the source is unchanged");
+
+    // And back: the exported save imports as the same data.
+    const fs::path sd2 = root / "sd2";
+    fs::create_directories(sd2 / "p3p3ds");
+    check(import_save(out, sd2, false).slot == "ULUS10512DATA05" &&
+              read(sd2 / "p3p3ds" / "ms0" / "PSP" / "SAVEDATA" / "ULUS10512DATA05" / profile::kSaveFile) == plain, "export then import");
+
+    // Occupied slot, replace, the SAVEDATA folder itself as destination.
+    bool taken = false;
+    try { export_save(own, stick, false); } catch (const SlotOccupied &) { taken = true; }
+    check(taken && read(out / profile::kSaveFile) == out_file, "export: an occupied slot is left alone");
+    check(export_save(own, psp_saves, true).replaced && read(psp_saves / "ULUS10512DATA05.old" / profile::kSaveFile) == out_file,
+          "export: replace keeps the old save");
+    check(read(out / profile::kSaveFile) != out_file, "export: each export has a new header");
+    // A save that is still encrypted, a save of another game.
+    check(export_error_of(out, root / "stick").find("already encrypted") != std::string::npos, "export: an encrypted save");
+    write(own / "PARAM.SFO", save_sfo("ULES01523DATA00", 0, {}));
+    fs::rename(own, saves / "OTHER");
+    check(export_error_of(saves / "OTHER", stick).find("North American") != std::string::npos, "export: another game");
 
     fs::remove_all(root);
     if (failures == 0) std::printf("test_save_import: all checks passed\n");

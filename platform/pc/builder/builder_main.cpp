@@ -5,7 +5,9 @@
 // [--jobs <n>] [--work <dir>]` runs the same build in a console.
 // Linux and other POSIX hosts: console only, same options (`--cli` optional).
 // `--import-save <save folder> --sd <SD card> [--replace]` brings a PSP or
-// PPSSPP save to P3P3DS instead of building; the window has a tab for it.
+// PPSSPP save to P3P3DS instead of building; `--export-save <P3P3DS save
+// folder> --to <memory stick or SAVEDATA folder> [--replace]` takes one back
+// (#20). The window's Saves tab does both.
 // `--install-texture-pack <pack> --sd <SD card or folder>` and `--install-mod
 // <mod> --iso <iso> --sd <SD card or folder>` run the mod tools in tools/ (Mods
 // tab, mod_tools.hpp); the result goes to <SD card or folder>/p3p3ds/.
@@ -173,6 +175,25 @@ Outcome run_import(const fs::path &source, const fs::path &sd, bool replace) {
     }
 }
 
+Outcome run_export(const fs::path &source, const fs::path &to, bool replace) {
+    if (source.empty() || to.empty()) {
+        std::fprintf(con.text(), "usage: --export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]\n");
+        return {2, "usage: --export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]", "usage", {}};
+    }
+    try {
+        const auto save = export_save(source, to, replace);
+        std::fprintf(con.text(), "Exported %s: %s\n%s\nto %s\n", save.slot.c_str(), save.title.c_str(), save.detail.c_str(),
+                     utf8(save.folder).c_str());
+        if (save.replaced) std::fprintf(con.text(), "The old save of this slot is in %s.old.\n", save.slot.c_str());
+        return {0, {}, {}, {{"slot", save.slot}, {"title", save.title}, {"folder", utf8(save.folder)}, {"replaced", save.replaced}}};
+    } catch (const SlotOccupied &e) {
+        return failed(1, std::string(e.what()) + " Add --replace to replace it; the old save is kept in a folder ending in .old.",
+                      "occupied");
+    } catch (const std::exception &e) {
+        return failed(1, e.what());
+    }
+}
+
 // Console options of the Mods tab (#125).
 struct ModRequest {
     fs::path texture_pack, mod, iso, sd;
@@ -253,7 +274,7 @@ enum Id : int {
     IdBack = 100, IdNext, IdCancel,
     IdIso, IdIsoBrowse, IdIsoStatus, IdDkp, IdDkpBrowse, IdDkpStatus, IdDkpLink, IdOut, IdOutBrowse, IdSdCheck, IdSdDrive,
     IdStep, IdBar, IdTime, IdFact, IdNextFact, IdLog, IdOpenFolder, IdUpdate, IdUpdateClose,
-    IdTabs, IdSave, IdSaveBrowse, IdSaveSd, IdSaveSdBrowse,
+    IdTabs, IdSave, IdSaveBrowse, IdSaveSd, IdSaveSdBrowse, IdSaveImport, IdSaveExport,
     IdModSd, IdModSdBrowse, IdPack, IdPackBrowse, IdPackInstall, IdMod, IdModFolder, IdModCpk, IdModIso, IdModIsoBrowse,
     IdModInstall, IdOpenTools, IdModStatus,
 };
@@ -276,7 +297,7 @@ struct App {
     HWND iso{}, iso_status{}, dkp{}, dkp_status{}, out{}, sd_check{}, sd_drive{};
     HWND step{}, bar{}, time{}, fact{}, log{}, finish_text{}, open_folder{};
     HWND update{}, update_close{};
-    HWND tabs{}, save{}, save_sd{};
+    HWND tabs{}, save{}, save_sd{}, save_label{}, save_sd_label{}, save_export{}; // save_sd: export destination too
     HWND mod_sd{}, pack{}, pack_install{}, mod{}, mod_iso{}, mod_install{}, mod_status{};
     std::thread mod_worker;
     std::atomic<bool> mod_cancel{false};
@@ -313,13 +334,15 @@ HWND add(Page page, const wchar_t *cls, const wchar_t *text, DWORD style, int x,
     return c;
 }
 
+bool exporting() { return SendMessageW(app.save_export, BM_GETCHECK, 0, 0) == BST_CHECKED; }
+
 void show_page(Page p) {
     app.page = p;
     for (auto &[page, c] : app.controls) ShowWindow(c, page == p ? SW_SHOW : SW_HIDE);
     EnableWindow(app.back, p == Setup);
     ShowWindow(app.back, p == Mods ? SW_HIDE : SW_SHOW); // the Mods tab has its own buttons
     ShowWindow(app.next, p == Mods ? SW_HIDE : SW_SHOW);
-    SetWindowTextW(app.next, p == Setup ? L"Build" : p == Finish ? L"Close" : p == Import ? L"Import" : L"Next >");
+    SetWindowTextW(app.next, p == Setup ? L"Build" : p == Finish ? L"Close" : p == Import ? (exporting() ? L"Export" : L"Import") : L"Next >");
     EnableWindow(app.next, p != Build);
     EnableWindow(app.tabs, p != Build && !app.mod_busy); // Cancel belongs to the running build or mod install
     SetWindowTextW(app.cancel, p == Build ? L"Cancel" : L"Exit");
@@ -344,7 +367,7 @@ void fill_drives() {
         const wchar_t root[4] = {static_cast<wchar_t>(L'A' + i), L':', L'\\', 0};
         if (GetDriveTypeW(root) != DRIVE_REMOVABLE) continue;
         std::error_code ec;
-        if (text_of(app.save_sd).empty() && fs::is_directory(fs::path(root) / "p3p3ds", ec)) SetWindowTextW(app.save_sd, root);
+        if (!exporting() && text_of(app.save_sd).empty() && fs::is_directory(fs::path(root) / "p3p3ds", ec)) SetWindowTextW(app.save_sd, root);
         if (text_of(app.mod_sd).empty() && fs::is_directory(fs::path(root) / "p3p3ds", ec)) SetWindowTextW(app.mod_sd, root);
         wchar_t label[64] = L"";
         GetVolumeInformationW(root, label, 64, nullptr, nullptr, nullptr, nullptr, 0);
@@ -410,7 +433,39 @@ void show_tab(int tab) {
     }
 }
 
+// The Saves tab in one direction: labels and the button.
+void set_save_direction(bool to_psp) {
+    SetWindowTextW(app.save_label, to_psp ? L"P3P3DS save, for example SD card\\p3p3ds\\ms0\\PSP\\SAVEDATA\\ULUS10512DATA00:"
+                                          : L"Save folder, for example PSP\\SAVEDATA\\ULUS10512DATA00:");
+    SetWindowTextW(app.save_sd_label, to_psp ? L"PSP memory stick, or PPSSPP's memstick folder (or its PSP\\SAVEDATA):"
+                                             : L"SD card that P3P3DS is installed on:");
+    SetWindowTextW(app.save, L"");
+    SetWindowTextW(app.save_sd, L"");
+    SetWindowTextW(app.next, to_psp ? L"Export" : L"Import");
+    validate_import();
+}
+
+void start_export() {
+    for (bool replace = false;; replace = true) {
+        try {
+            const auto save = export_save(text_of(app.save), text_of(app.save_sd), replace);
+            std::wstring text = L"The save is ready for a PSP or PPSSPP:\n\n" + widen(save.title) + L"\n" + widen(save.detail) +
+                                L"\n\nFolder: " + save.folder.wstring();
+            if (save.replaced) text += L"\n\nThe old save of this slot is in the folder " + widen(save.slot) + L".old.";
+            MessageBoxW(app.wnd, text.c_str(), L"Export a save", MB_OK | MB_ICONINFORMATION);
+            return;
+        } catch (const SlotOccupied &e) {
+            const std::wstring text = widen(e.what()) + L"\n\nReplace it? The old save is kept in a folder ending in .old.";
+            if (MessageBoxW(app.wnd, text.c_str(), L"Export a save", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
+        } catch (const std::exception &e) {
+            MessageBoxW(app.wnd, widen(e.what()).c_str(), L"Export a save", MB_OK | MB_ICONERROR);
+            return;
+        }
+    }
+}
+
 void start_import() {
+    if (exporting()) return start_export();
     for (bool replace = false;; replace = true) {
         try {
             const auto save = import_save(text_of(app.save), text_of(app.save_sd), replace);
@@ -562,7 +617,7 @@ void create_controls() {
                                reinterpret_cast<HMENU>(IdTabs), app.inst, nullptr);
     SendMessageW(app.tabs, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
     int tab = 0;
-    for (const wchar_t *name : {L"Build the game", L"Import a save", L"Mods"}) {
+    for (const wchar_t *name : {L"Build the game", L"Saves", L"Mods"}) {
         TCITEMW item{};
         item.mask = TCIF_TEXT;
         item.pszText = const_cast<wchar_t *>(name);
@@ -583,15 +638,19 @@ void create_controls() {
         SS_LEFT, left, y + 40, width, 260);
     // Import
     add(Import, L"STATIC",
-        L"Continue on the New 3DS where you stopped on a PSP or in PPSSPP. Saves of the North American version "
-        L"(ULUS-10512) work. Your original save is not changed.",
+        L"Continue on the New 3DS where you stopped on a PSP or in PPSSPP, or the other way round. Saves of the North "
+        L"American version (ULUS-10512) work. Your original save is not changed.",
         SS_LEFT, left, y, width, 40);
-    add(Import, L"STATIC", L"Save folder, for example PSP\\SAVEDATA\\ULUS10512DATA00:", SS_LEFT, left, y + 54, width, 18);
-    app.save = add(Import, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 74, width - 100, 24, IdSave);
-    add(Import, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 73, 92, 26, IdSaveBrowse);
-    add(Import, L"STATIC", L"SD card that P3P3DS is installed on:", SS_LEFT, left, y + 114, width, 18);
-    app.save_sd = add(Import, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 134, width - 100, 24, IdSaveSd);
-    add(Import, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 133, 92, 26, IdSaveSdBrowse);
+    add(Import, L"BUTTON", L"From a PSP or PPSSPP to P3P3DS", BS_AUTORADIOBUTTON | WS_GROUP, left, y + 44, width / 2, 22, IdSaveImport);
+    app.save_export = add(Import, L"BUTTON", L"From P3P3DS to a PSP or PPSSPP", BS_AUTORADIOBUTTON, left + width / 2, y + 44, width / 2, 22,
+                          IdSaveExport);
+    CheckRadioButton(app.wnd, IdSaveImport, IdSaveExport, IdSaveImport);
+    app.save_label = add(Import, L"STATIC", L"Save folder, for example PSP\\SAVEDATA\\ULUS10512DATA00:", SS_LEFT, left, y + 80, width, 18);
+    app.save = add(Import, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 100, width - 100, 24, IdSave);
+    add(Import, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 99, 92, 26, IdSaveBrowse);
+    app.save_sd_label = add(Import, L"STATIC", L"SD card that P3P3DS is installed on:", SS_LEFT, left, y + 140, width, 18);
+    app.save_sd = add(Import, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, left, y + 160, width - 100, 24, IdSaveSd);
+    add(Import, L"BUTTON", L"Browse...", BS_PUSHBUTTON, left + width - 92, y + 159, 92, 26, IdSaveSdBrowse);
     // Mods (#125): front ends for tools\p3p-texpack.exe and tools\p3p-cpk.exe (mod_tools.hpp)
     add(Mods, L"STATIC",
         L"Install a texture pack or a mod for P3P3DS. It goes into the p3p3ds folder of your 3DS SD card, "
@@ -684,10 +743,10 @@ void paint_header(HDC dc) {
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, app.bold);
     SetTextColor(dc, RGB(20, 20, 20));
-    static const wchar_t *titles[] = {L"P3P3DS Builder", L"Your game and tools", L"Building P3P3DS", L"Finished", L"Import a save", L"Mods"};
+    static const wchar_t *titles[] = {L"P3P3DS Builder", L"Your game and tools", L"Building P3P3DS", L"Finished", L"Saves", L"Mods"};
     static const wchar_t *subtitles[] = {L"Persona 3 Portable for New Nintendo 3DS", L"Choose the ISO, devkitPro and where to save the result",
                                          L"Translating and compiling the game code for the 3DS", L"Your build",
-                                         L"Bring your progress from a PSP or PPSSPP", L"Texture packs and mods for P3P3DS"};
+                                         L"Move your progress between a PSP or PPSSPP and P3P3DS", L"Texture packs and mods for P3P3DS"};
     TextOutW(dc, 24, 14, titles[app.page], static_cast<int>(wcslen(titles[app.page])));
     SelectObject(dc, app.font);
     SetTextColor(dc, RGB(80, 80, 80));
@@ -757,11 +816,15 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             ShellExecuteW(h, L"open", (app.exe_dir / "tools").wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         } else if ((id == IdModSd || id == IdPack || id == IdMod || id == IdModIso) && HIWORD(wp) == EN_CHANGE && app.page == Mods) {
             validate_mods();
+        } else if ((id == IdSaveImport || id == IdSaveExport) && HIWORD(wp) == BN_CLICKED) {
+            set_save_direction(id == IdSaveExport);
         } else if (id == IdSaveBrowse) {
-            const auto f = browse_folder(L"Choose the save's folder, for example ULUS10512DATA00");
+            const auto f = browse_folder(exporting() ? L"Choose the save's folder on the SD card: p3p3ds\\ms0\\PSP\\SAVEDATA\\ULUS10512DATA.."
+                                                     : L"Choose the save's folder, for example ULUS10512DATA00");
             if (!f.empty()) SetWindowTextW(app.save, f.c_str());
         } else if (id == IdSaveSdBrowse) {
-            const auto f = browse_folder(L"Choose the SD card that P3P3DS is installed on");
+            const auto f = browse_folder(exporting() ? L"Choose the PSP memory stick, or PPSSPP's memstick folder"
+                                                     : L"Choose the SD card that P3P3DS is installed on");
             if (!f.empty()) SetWindowTextW(app.save_sd, f.c_str());
         } else if ((id == IdSave || id == IdSaveSd) && HIWORD(wp) == EN_CHANGE && app.page == Import) {
             validate_import();
@@ -931,16 +994,19 @@ int run_cli(int argc, wchar_t **argv) {
     } else if (!err_redirected && AttachConsole(ATTACH_PARENT_PROCESS)) { // never a new window here
         std::freopen("CONOUT$", "w", stderr);
     }
-    fs::path save, sd;
-    bool import = false, replace = false, mods = false;
+    fs::path save, sd, exported, to;
+    bool import = false, replace = false, mods = false, export_ = false;
     ModRequest mod;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
         if (a == L"--progress-json") con.set_json(true);
         if (a == L"--import-save") import = true;
+        if (a == L"--export-save") export_ = true;
         if (a == L"--install-texture-pack" || a == L"--install-mod") mods = true;
         if (a == L"--replace") replace = true;
         else if (a == L"--import-save" && i + 1 < argc) save = argv[++i];
+        else if (a == L"--export-save" && i + 1 < argc) exported = argv[++i];
+        else if (a == L"--to" && i + 1 < argc) to = argv[++i];
         else if (a == L"--sd" && i + 1 < argc) sd = argv[++i];
         else if (a == L"--install-texture-pack" && i + 1 < argc) mod.texture_pack = argv[++i];
         else if (a == L"--install-mod" && i + 1 < argc) mod.mod = argv[++i];
@@ -959,6 +1025,7 @@ int run_cli(int argc, wchar_t **argv) {
         return run_mode(mod.mod.empty() ? "install-texture-pack" : "install-mod", [&] { return run_mod_install(app.exe_dir, mod); });
     }
     if (import) return run_mode("import-save", [&] { return run_import(save, sd, replace); });
+    if (export_) return run_mode("export-save", [&] { return run_export(exported, to, replace); });
     Settings s = default_settings(app.exe_dir);
     for (int i = 1; i + 1 < argc; ++i) {
         const std::wstring a = argv[i];
@@ -981,7 +1048,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i)
-        for (const wchar_t *console : {L"--cli", L"--import-save", L"--install-texture-pack", L"--install-mod",
+        for (const wchar_t *console : {L"--cli", L"--import-save", L"--export-save", L"--install-texture-pack", L"--install-mod",
                                        L"--check-update", L"--progress-json"})
             if (std::wstring(argv[i]) == console) return run_cli(argc, argv);
     for (int i = 1; i < argc; ++i)
@@ -1107,8 +1174,8 @@ int main(int argc, char **argv) {
     fs::path self = fs::read_symlink("/proc/self/exe", ec); // Linux; elsewhere fall back to argv[0]
     if (ec) self = fs::absolute(argv[0]);
     Settings s = default_settings(self.parent_path());
-    fs::path save, sd;
-    bool import = false, replace = false;
+    fs::path save, sd, exported, to;
+    bool import = false, replace = false, export_ = false;
     ModRequest mod;
     bool check_updates = !update_check_disabled_by(std::getenv(kNoUpdateCheckEnv));
     for (int i = 1; i < argc; ++i)
@@ -1137,6 +1204,7 @@ int main(int argc, char **argv) {
         if (a == "--help" || a == "-h") {
             std::printf("usage: %s --iso <ULUS-10512.iso> [--devkitpro <dir>] [--out <file.3dsx>] [--jobs <n>] [--work <dir>]\n"
                         "       %s --import-save <save folder> --sd <SD card> [--replace]\n"
+                        "       %s --export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]\n"
                         "       %s --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
                         "       %s --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
                         "       %s --check-update\n"
@@ -1144,11 +1212,11 @@ int main(int argc, char **argv) {
                         "Mods go to <SD card or folder>/p3p3ds/; the tools themselves are in tools/ (p3p-texpack, p3p-cpk).\n"
                         "A newer Builder release is reported at the end of a run (needs curl); --no-update-check\n"
                         "or P3P3DS_NO_UPDATE_CHECK=1 turns that off.\n",
-                        argv[0], argv[0], argv[0], argv[0], argv[0]);
+                        argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
             return 0;
         }
         if (!has_value || (a != "--iso" && a != "--devkitpro" && a != "--out" && a != "--jobs" && a != "--work" &&
-                           a != "--import-save" && a != "--sd" && a != "--install-texture-pack" && a != "--install-mod" &&
+                           a != "--import-save" && a != "--export-save" && a != "--to" && a != "--sd" && a != "--install-texture-pack" && a != "--install-mod" &&
                            a != "--max-size")) {
             return usage_error("unknown or incomplete option: " + a + " (see --help)");
         }
@@ -1158,13 +1226,15 @@ int main(int argc, char **argv) {
         else if (a == "--out") s.output = v;
         else if (a == "--work") s.work = v;
         else if (a == "--import-save") { save = v; import = true; }
+        else if (a == "--export-save") { exported = v; export_ = true; }
+        else if (a == "--to") to = v;
         else if (a == "--sd") sd = v;
         else if (a == "--install-texture-pack") mod.texture_pack = v;
         else if (a == "--install-mod") mod.mod = v;
         else if (a == "--max-size") mod.max_size = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
         else s.jobs = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
     }
-    if (!mod.any() && !import && s.iso.empty()) {
+    if (!mod.any() && !import && !export_ && s.iso.empty()) {
         return usage_error("--iso is required (see --help)");
     }
     UpdateNotice notice;
@@ -1178,6 +1248,7 @@ int main(int argc, char **argv) {
                         [&] { return run_mod_install(self.parent_path(), mod); }, print_notice);
     }
     if (import) return run_mode("import-save", [&] { return run_import(save, sd, replace); }, print_notice);
+    if (export_) return run_mode("export-save", [&] { return run_export(exported, to, replace); }, print_notice);
     return run_mode("build", [&] { return run_console(s); }, print_notice);
 }
 
