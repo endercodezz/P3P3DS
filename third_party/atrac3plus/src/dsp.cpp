@@ -25,23 +25,26 @@
  *  DSP functions for ATRAC3+ decoder.
  */
 
-#include <math.h>
+// P3P3DS: C++ port of FFmpeg n5.1.6 libavcodec/atrac3plusdsp.c (#202): the
+// same DSP in namespace p3p3ds::atrac3plus; the generated tables (wave table,
+// Hann window, amplitude scale factors, sine windows) are built once in a
+// function-local static, the MDCTs are Imdct objects (imdct.hpp).
+// LGPL-2.1-or-later as the original; see ../README.md.
 
-#include "libavutil/float_dsp.h"
-#include "libavutil/libm.h"
-#include "libavutil/mem_internal.h"
+#include <cmath>
+#include <cstring>
+#include <numbers>
 
-#include "avcodec.h"
-#include "sinewin.h"
-#include "fft.h"
-#include "atrac3plus.h"
+#include "atrac3plus.hpp"
+
+namespace p3p3ds::atrac3plus {
 
 /**
  *  Map quant unit number to its position in the spectrum.
  *  To get the number of spectral lines in each quant unit do the following:
  *  num_specs = qu_to_spec_pos[i+1] - qu_to_spec_pos[i]
  */
-const uint16_t ff_atrac3p_qu_to_spec_pos[33] = {
+const uint16_t qu_to_spec_pos[33] = {
       0,    16,   32,   48,   64,   80,   96,  112,
     128,   160,  192,  224,  256,  288,  320,  352,
     384,   448,  512,  576,  640,  704,  768,  896,
@@ -51,7 +54,7 @@ const uint16_t ff_atrac3p_qu_to_spec_pos[33] = {
 
 /* Scalefactors table. */
 /* Approx. Equ: pow(2.0, (i - 16.0 + 0.501783948) / 3.0) */
-const float ff_atrac3p_sf_tab[64] = {
+const float sf_tab[64] = {
     0.027852058,  0.0350914, 0.044212341, 0.055704117,  0.0701828,
     0.088424683, 0.11140823,   0.1403656,  0.17684937, 0.22281647, 0.2807312, 0.35369873,
     0.44563293,   0.5614624,  0.70739746,  0.89126587,  1.1229248, 1.4147949,  1.7825317,
@@ -66,7 +69,7 @@ const float ff_atrac3p_sf_tab[64] = {
 
 /* Mantissa table. */
 /* pow(10, x * log10(2) + 0.05) / 2 / ([1,2,3,5,7,15,31] + 0.5) */
-const float ff_atrac3p_mant_tab[8] = {
+const float mant_tab[8] = {
     0.0,
     0.74801636,
     0.44882202,
@@ -77,41 +80,52 @@ const float ff_atrac3p_mant_tab[8] = {
     0.035619736
 };
 
-#define ATRAC3P_MDCT_SIZE (ATRAC3P_SUBBAND_SAMPLES * 2)
+constexpr int ATRAC3P_MDCT_SIZE = (ATRAC3P_SUBBAND_SAMPLES * 2);
 
-av_cold void ff_atrac3p_init_imdct(AVCodecContext *avctx, FFTContext *mdct_ctx)
+constexpr double TWOPI = 2 * std::numbers::pi;
+
+static constexpr int DEQUANT_PHASE(int ph) { return (ph & 0x1F) << 6; }
+
+namespace {
+
+struct DspTables {
+    alignas(32) float sine_table[2048]; ///< wave table
+    alignas(32) float hann_window[256]; ///< Hann windowing function
+    float amp_sf_tab[64];               ///< scalefactors for quantized amplitudes
+    alignas(32) float sine_64[64];      ///< FFmpeg's ff_sine_64
+    alignas(32) float sine_128[128];    ///< FFmpeg's ff_sine_128
+
+    DspTables()
+    {
+        int i;
+
+        /* generate sine wave table */
+        for (i = 0; i < 2048; i++)
+            sine_table[i] = std::sin(TWOPI * i / 2048);
+
+        /* generate Hann window */
+        for (i = 0; i < 256; i++)
+            hann_window[i] = (1.0f - std::cos(TWOPI * i / 256.0f)) * 0.5f;
+
+        /* generate amplitude scalefactors table */
+        for (i = 0; i < 64; i++)
+            amp_sf_tab[i] = std::exp2((i - 3) / 4.0f);
+
+        /* sine windows (libavcodec/sinewin_tablegen.h, ff_sine_window_init) */
+        for (i = 0; i < 64; i++)
+            sine_64[i] = std::sin(static_cast<float>((i + 0.5) * (std::numbers::pi / (2.0 * 64))));
+        for (i = 0; i < 128; i++)
+            sine_128[i] = std::sin(static_cast<float>((i + 0.5) * (std::numbers::pi / (2.0 * 128))));
+    }
+};
+
+const DspTables &dsp_tables()
 {
-    /* Initialize the MDCT transform. */
-    ff_mdct_init(mdct_ctx, 8, 1, -1.0);
+    static const DspTables tables;
+    return tables;
 }
 
-#define TWOPI (2 * M_PI)
-
-#define DEQUANT_PHASE(ph) (((ph) & 0x1F) << 6)
-
-static DECLARE_ALIGNED(32, float, sine_table)[2048]; ///< wave table
-static DECLARE_ALIGNED(32, float, hann_window)[256]; ///< Hann windowing function
-static float amp_sf_tab[64];   ///< scalefactors for quantized amplitudes
-
-av_cold void ff_atrac3p_init_dsp_static(void)
-{
-    int i;
-
-    /* generate sine wave table */
-    for (i = 0; i < 2048; i++)
-        sine_table[i] = sin(TWOPI * i / 2048);
-
-    /* generate Hann window */
-    for (i = 0; i < 256; i++)
-        hann_window[i] = (1.0f - cos(TWOPI * i / 256.0f)) * 0.5f;
-
-    /* generate amplitude scalefactors table */
-    for (i = 0; i < 64; i++)
-        amp_sf_tab[i] = exp2f((i - 3) / 4.0f);
-
-    ff_init_ff_sine_windows(7);
-    ff_init_ff_sine_windows(6);
-}
+} // namespace
 
 /**
  *  Synthesize sine waves according to given parameters.
@@ -127,67 +141,68 @@ av_cold void ff_atrac3p_init_dsp_static(void)
 static void waves_synth(Atrac3pWaveSynthParams *synth_param,
                         Atrac3pWavesData *waves_info,
                         Atrac3pWaveEnvelope *envelope,
-                        AVFloatDSPContext *fdsp,
                         int invert_phase, int reg_offset, float *out)
 {
+    const DspTables &T = dsp_tables();
     int i, wn, inc, pos;
     double amp;
     Atrac3pWaveParam *wave_param = &synth_param->waves[waves_info->start_index];
 
     for (wn = 0; wn < waves_info->num_wavs; wn++, wave_param++) {
         /* amplitude dequantization */
-        amp = amp_sf_tab[wave_param->amp_sf] *
+        amp = T.amp_sf_tab[wave_param->amp_sf] *
               (!synth_param->amplitude_mode
                ? (wave_param->amp_index + 1) / 15.13f
                : 1.0f);
 
         inc = wave_param->freq_index;
-        pos = DEQUANT_PHASE(wave_param->phase_index) - (reg_offset ^ 128) * inc & 2047;
+        pos = (DEQUANT_PHASE(wave_param->phase_index) - (reg_offset ^ 128) * inc) & 2047;
 
         /* waveform generation */
         for (i = 0; i < 128; i++) {
-            out[i] += sine_table[pos] * amp;
+            out[i] += T.sine_table[pos] * amp;
             pos     = (pos + inc) & 2047;
         }
     }
 
     /* invert phase if requested */
     if (invert_phase)
-        fdsp->vector_fmul_scalar(out, out, -1.0f, 128);
+        vector_fmul_scalar(out, out, -1.0f, 128);
 
     /* fade in with steep Hann window if requested */
     if (envelope->has_start_point) {
         pos = (envelope->start_pos << 2) - reg_offset;
         if (pos > 0 && pos <= 128) {
-            memset(out, 0, pos * sizeof(*out));
+            std::memset(out, 0, pos * sizeof(*out));
             if (!envelope->has_stop_point ||
                 envelope->start_pos != envelope->stop_pos) {
-                out[pos + 0] *= hann_window[0];
-                out[pos + 1] *= hann_window[32];
-                out[pos + 2] *= hann_window[64];
-                out[pos + 3] *= hann_window[96];
+                out[pos + 0] *= T.hann_window[0];
+                out[pos + 1] *= T.hann_window[32];
+                out[pos + 2] *= T.hann_window[64];
+                out[pos + 3] *= T.hann_window[96];
             }
         }
     }
 
     /* fade out with steep Hann window if requested */
     if (envelope->has_stop_point) {
-        pos = (envelope->stop_pos + 1 << 2) - reg_offset;
+        pos = ((envelope->stop_pos + 1) << 2) - reg_offset;
         if (pos > 0 && pos <= 128) {
-            out[pos - 4] *= hann_window[96];
-            out[pos - 3] *= hann_window[64];
-            out[pos - 2] *= hann_window[32];
-            out[pos - 1] *= hann_window[0];
-            memset(&out[pos], 0, (128 - pos) * sizeof(out[pos]));
+            out[pos - 4] *= T.hann_window[96];
+            out[pos - 3] *= T.hann_window[64];
+            out[pos - 2] *= T.hann_window[32];
+            out[pos - 1] *= T.hann_window[0];
+            std::memset(&out[pos], 0, (128 - pos) * sizeof(out[pos]));
         }
     }
 }
 
-void ff_atrac3p_generate_tones(Atrac3pChanUnitCtx *ch_unit, AVFloatDSPContext *fdsp,
+void generate_tones(Atrac3pChanUnitCtx *ch_unit,
                                int ch_num, int sb, float *out)
 {
-    DECLARE_ALIGNED(32, float, wavreg1)[128] = { 0 };
-    DECLARE_ALIGNED(32, float, wavreg2)[128] = { 0 };
+    const DspTables &T = dsp_tables();
+    alignas(32) float wavreg1[128] = { 0 };
+    alignas(32) float wavreg2[128] = { 0 };
     int i, reg1_env_nonzero, reg2_env_nonzero;
     Atrac3pWavesData *tones_now  = &ch_unit->channels[ch_num].tones_info_prev[sb];
     Atrac3pWavesData *tones_next = &ch_unit->channels[ch_num].tones_info[sb];
@@ -225,24 +240,23 @@ void ff_atrac3p_generate_tones(Atrac3pChanUnitCtx *ch_unit, AVFloatDSPContext *f
     /* synthesize waves for both overlapping regions */
     if (tones_now->num_wavs && reg1_env_nonzero)
         waves_synth(ch_unit->waves_info_prev, tones_now, &tones_now->curr_env,
-                    fdsp, ch_unit->waves_info_prev->invert_phase[sb] & ch_num,
+                    ch_unit->waves_info_prev->invert_phase[sb] & ch_num,
                     128, wavreg1);
 
     if (tones_next->num_wavs && reg2_env_nonzero)
-        waves_synth(ch_unit->waves_info, tones_next, &tones_next->curr_env, fdsp,
-                    ch_unit->waves_info->invert_phase[sb] & ch_num, 0, wavreg2);
+        waves_synth(ch_unit->waves_info, tones_next, &tones_next->curr_env, ch_unit->waves_info->invert_phase[sb] & ch_num, 0, wavreg2);
 
     /* Hann windowing for non-faded wave signals */
     if (tones_now->num_wavs && tones_next->num_wavs &&
         reg1_env_nonzero && reg2_env_nonzero) {
-        fdsp->vector_fmul(wavreg1, wavreg1, &hann_window[128], 128);
-        fdsp->vector_fmul(wavreg2, wavreg2,  hann_window,      128);
+        vector_fmul(wavreg1, wavreg1, &T.hann_window[128], 128);
+        vector_fmul(wavreg2, wavreg2,  T.hann_window,      128);
     } else {
         if (tones_now->num_wavs && !tones_now->curr_env.has_stop_point)
-            fdsp->vector_fmul(wavreg1, wavreg1, &hann_window[128], 128);
+            vector_fmul(wavreg1, wavreg1, &T.hann_window[128], 128);
 
         if (tones_next->num_wavs && !tones_next->curr_env.has_start_point)
-            fdsp->vector_fmul(wavreg2, wavreg2, hann_window, 128);
+            vector_fmul(wavreg2, wavreg2, T.hann_window, 128);
     }
 
     /* Overlap and add to residual */
@@ -250,12 +264,12 @@ void ff_atrac3p_generate_tones(Atrac3pChanUnitCtx *ch_unit, AVFloatDSPContext *f
         out[i] += wavreg1[i] + wavreg2[i];
 }
 
-static const uint8_t subband_to_powgrp[ATRAC3P_SUBBANDS] = {
+constexpr uint8_t subband_to_powgrp[ATRAC3P_SUBBANDS] = {
     0, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4
 };
 
 /* noise table for power compensation */
-static const float noise_tab[1024] = {
+constexpr float noise_tab[1024] = {
     -0.01358032,  -0.05593872,   0.01696777,  -0.14871216,  -0.26412964,  -0.09893799,   0.25723267,
      0.02008057,  -0.72235107,  -0.44351196,  -0.22985840,   0.16833496,   0.46902466,   0.05917358,
     -0.15179443,   0.41299438,  -0.01287842,   0.13360596,   0.43557739,  -0.09530640,  -0.58422852,
@@ -407,21 +421,21 @@ static const float noise_tab[1024] = {
 
 /** Noise level table for power compensation.
  *  Equ: pow(2.0f, (double)(6 - i) / 3.0f) where i = 0...15 */
-static const float pwc_levs[16] = {
+constexpr float pwc_levs[16] = {
     3.96875, 3.15625,     2.5,    2.0, 1.59375,   1.25,     1.0, 0.78125,
     0.625,       0.5, 0.40625, 0.3125,    0.25, 0.1875, 0.15625, 0.0
 };
 
 /** Map subband number to quant unit number. */
-static const uint8_t subband_to_qu[17] = {
+constexpr uint8_t subband_to_qu[17] = {
     0, 8, 12, 16, 18, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32
 };
 
-void ff_atrac3p_power_compensation(Atrac3pChanUnitCtx *ctx, AVFloatDSPContext *fdsp,
+void power_compensation(Atrac3pChanUnitCtx *ctx,
                                    int ch_index, float *sp, int rng_index, int sb)
 {
     AtracGainInfo *g1, *g2;
-    LOCAL_ALIGNED_32(float, pwcsp, [ATRAC3P_SUBBAND_SAMPLES]);
+    alignas(32) float pwcsp[ATRAC3P_SUBBAND_SAMPLES];
     float *dst, grp_lev, qu_lev;
     int i, gain_lev, gcv = 0, qu, nsp;
     int swap_ch = (ctx->unit_type == CH_UNIT_STEREO && ctx->swap_channels[sb]) ? 1 : 0;
@@ -440,10 +454,10 @@ void ff_atrac3p_power_compensation(Atrac3pChanUnitCtx *ctx, AVFloatDSPContext *f
     gain_lev = (g1->num_points > 0) ? (6 - g1->lev_code[0]) : 0;
 
     for (i = 0; i < g2->num_points; i++)
-        gcv = FFMAX(gcv, gain_lev - (g2->lev_code[i] - 6));
+        gcv = std::max(gcv, gain_lev - (g2->lev_code[i] - 6));
 
     for (i = 0; i < g1->num_points; i++)
-        gcv = FFMAX(gcv, 6 - g1->lev_code[i]);
+        gcv = std::max(gcv, 6 - g1->lev_code[i]);
 
     grp_lev = pwc_levs[ctx->channels[ch_index ^ swap_ch].power_levs[subband_to_powgrp[sb]]] / (1 << gcv);
 
@@ -452,27 +466,28 @@ void ff_atrac3p_power_compensation(Atrac3pChanUnitCtx *ctx, AVFloatDSPContext *f
         if (ctx->channels[ch_index].qu_wordlen[qu] <= 0)
             continue;
 
-        qu_lev = ff_atrac3p_sf_tab[ctx->channels[ch_index].qu_sf_idx[qu]] *
-                 ff_atrac3p_mant_tab[ctx->channels[ch_index].qu_wordlen[qu]] /
+        qu_lev = sf_tab[ctx->channels[ch_index].qu_sf_idx[qu]] *
+                 mant_tab[ctx->channels[ch_index].qu_wordlen[qu]] /
                  (1 << ctx->channels[ch_index].qu_wordlen[qu]) * grp_lev;
 
-        dst = &sp[ff_atrac3p_qu_to_spec_pos[qu]];
-        nsp = ff_atrac3p_qu_to_spec_pos[qu + 1] - ff_atrac3p_qu_to_spec_pos[qu];
+        dst = &sp[qu_to_spec_pos[qu]];
+        nsp = qu_to_spec_pos[qu + 1] - qu_to_spec_pos[qu];
 
-        fdsp->vector_fmac_scalar(dst, pwcsp, qu_lev, nsp);
+        vector_fmac_scalar(dst, pwcsp, qu_lev, nsp);
     }
 }
 
-void ff_atrac3p_imdct(AVFloatDSPContext *fdsp, FFTContext *mdct_ctx, float *pIn,
+void imdct(const Imdct &mdct, float *pIn,
                       float *pOut, int wind_id, int sb)
 {
+    const DspTables &T = dsp_tables();
     int i;
 
     if (sb & 1)
         for (i = 0; i < ATRAC3P_SUBBAND_SAMPLES / 2; i++)
-            FFSWAP(float, pIn[i], pIn[ATRAC3P_SUBBAND_SAMPLES - 1 - i]);
+            std::swap(pIn[i], pIn[ATRAC3P_SUBBAND_SAMPLES - 1 - i]);
 
-    mdct_ctx->imdct_calc(mdct_ctx, pOut, pIn);
+    mdct.calc(pOut, pIn);
 
     /* Perform windowing on the output.
      * ATRAC3+ uses two different MDCT windows:
@@ -481,27 +496,27 @@ void ff_atrac3p_imdct(AVFloatDSPContext *fdsp, FFTContext *mdct_ctx, float *pIn,
      *   wrapped into zero (at the start) and one (at the end) regions.
      *   Both regions are 32 samples long. */
     if (wind_id & 2) { /* 1st half: steep window */
-        memset(pOut, 0, sizeof(float) * 32);
-        fdsp->vector_fmul(&pOut[32], &pOut[32], ff_sine_64, 64);
+        std::memset(pOut, 0, sizeof(float) * 32);
+        vector_fmul(&pOut[32], &pOut[32], T.sine_64, 64);
     } else /* 1st half: simple sine window */
-        fdsp->vector_fmul(pOut, pOut, ff_sine_128, ATRAC3P_MDCT_SIZE / 2);
+        vector_fmul(pOut, pOut, T.sine_128, ATRAC3P_MDCT_SIZE / 2);
 
     if (wind_id & 1) { /* 2nd half: steep window */
-        fdsp->vector_fmul_reverse(&pOut[160], &pOut[160], ff_sine_64, 64);
-        memset(&pOut[224], 0, sizeof(float) * 32);
+        vector_fmul_reverse(&pOut[160], &pOut[160], T.sine_64, 64);
+        std::memset(&pOut[224], 0, sizeof(float) * 32);
     } else /* 2nd half: simple sine window */
-        fdsp->vector_fmul_reverse(&pOut[128], &pOut[128], ff_sine_128,
+        vector_fmul_reverse(&pOut[128], &pOut[128], T.sine_128,
                                   ATRAC3P_MDCT_SIZE / 2);
 }
 
 /* lookup table for fast modulo 23 op required for cyclic buffers of the IPQF */
-static const int mod23_lut[26] = {
+constexpr int mod23_lut[26] = {
     23,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11,
     12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0
 };
 
 /* First half of the 384-tap IPQF filtering coefficients. */
-static const float ipqf_coeffs1[ATRAC3P_PQF_FIR_LEN][16] = {
+constexpr float ipqf_coeffs1[ATRAC3P_PQF_FIR_LEN][16] = {
     { -5.8336207e-7,    -8.0604229e-7,    -4.2005411e-7,    -4.4400572e-8,
        3.226247e-8,      3.530856e-8,      1.2660377e-8,     0.000010516783,
       -0.000011838618,   6.005389e-7,      0.0000014333754,  0.0000023108685,
@@ -553,7 +568,7 @@ static const float ipqf_coeffs1[ATRAC3P_PQF_FIR_LEN][16] = {
 };
 
 /* Second half of the 384-tap IPQF filtering coefficients. */
-static const float ipqf_coeffs2[ATRAC3P_PQF_FIR_LEN][16] = {
+constexpr float ipqf_coeffs2[ATRAC3P_PQF_FIR_LEN][16] = {
     {  5.22682e-7,       9.171448e-7,      0.0000010897784,  2.3649704e-7,
       -2.7792686e-7,    -5.2588763e-7,    -4.6299544e-7,     0.000010840992,
       -0.000012203576,  -0.000021961965,  -0.000021348773,  -0.000019907106,
@@ -604,14 +619,14 @@ static const float ipqf_coeffs2[ATRAC3P_PQF_FIR_LEN][16] = {
       -4.4400572e-8,    -4.2005411e-7,    -8.0604229e-7,    -5.8336207e-7 }
 };
 
-void ff_atrac3p_ipqf(FFTContext *dct_ctx, Atrac3pIPQFChannelCtx *hist,
+void ipqf(const Imdct &dct, Atrac3pIPQFChannelCtx *hist,
                      const float *in, float *out)
 {
     int i, s, sb, t, pos_now, pos_next;
-    LOCAL_ALIGNED(32, float, idct_in, [ATRAC3P_SUBBANDS]);
-    LOCAL_ALIGNED(32, float, idct_out, [ATRAC3P_SUBBANDS]);
+    alignas(32) float idct_in[ATRAC3P_SUBBANDS];
+    alignas(32) float idct_out[ATRAC3P_SUBBANDS];
 
-    memset(out, 0, ATRAC3P_FRAME_SAMPLES * sizeof(*out));
+    std::memset(out, 0, ATRAC3P_FRAME_SAMPLES * sizeof(*out));
 
     for (s = 0; s < ATRAC3P_SUBBAND_SAMPLES; s++) {
         /* pick up one sample from each subband */
@@ -619,7 +634,7 @@ void ff_atrac3p_ipqf(FFTContext *dct_ctx, Atrac3pIPQFChannelCtx *hist,
             idct_in[sb] = in[sb * ATRAC3P_SUBBAND_SAMPLES + s];
 
         /* Calculate the sine and cosine part of the PQF using IDCT-IV */
-        dct_ctx->imdct_half(dct_ctx, idct_out, idct_in);
+        dct.half(idct_out, idct_in);
 
         /* append the result to the history */
         for (i = 0; i < 8; i++) {
@@ -645,3 +660,5 @@ void ff_atrac3p_ipqf(FFTContext *dct_ctx, Atrac3pIPQFChannelCtx *hist,
         hist->pos = mod23_lut[hist->pos]; // hist->pos = (hist->pos - 1) % 23;
     }
 }
+
+} // namespace p3p3ds::atrac3plus

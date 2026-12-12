@@ -6,9 +6,14 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## ATRAC3plus decoder in C++ (#202, 2026-12-12)
+
+- [VERIFIED] The C++ port decodes both P3P movies to the same bytes as the FFmpeg C files with P3P3DS glue it replaced: `decoded.wav` SHA-256 `39d8e7702bd1e275...` (`P3OPMV_P3P.pmsf`) and `a174bdcd70c7bba6...` (`P3OPMV_P3PB.pmsf`), full hashes in `third_party/atrac3plus/README.md`; also under trap-mode UBSan. The #200 claims against FFmpeg 7.1.1 below therefore hold for the port.
+- [VERIFIED] PC runner events and WAV of a 20M-dispatch run are unchanged from #200 (`docs/CURRENT_STATE.md`).
+
 ## ATRAC3plus decoder (#200, 2026-12-12)
 
-- [VERIFIED] `third_party/atrac3plus/ffmpeg/*` are byte-identical to FFmpeg n5.1.6 `libavcodec/` (SHA-256 list in `third_party/atrac3plus/README.md`).
+- [VERIFIED] `third_party/atrac3plus/ffmpeg/*` were byte-identical to FFmpeg n5.1.6 `libavcodec/` (SHA-256 list in `third_party/atrac3plus/README.md`). Replaced by the C++ port in #202 (entry above).
 - [VERIFIED] Our decode of both P3P movies is within 1 LSB of FFmpeg 7.1.1, SNR 108.6 / 109.6 dB, every AU decoded (`tools/movie_reference.py`, `decoded_vs_reference`).
 - [VERIFIED] The module's inverse MDCT equals FFmpeg's algorithm computed with a direct DFT (max error 4e-10 for N = 32 and 2e-6 for N = 256, against peaks 0.005 and 59) and, for N = 256 with scale -1, the closed form `sum_k X[k] cos(2 pi / N (n + 1/2 + N/4)(k + 1/2))` (`tests/test_atrac3plus.cpp`).
 - [VERIFIED] PSMF ATRAC3plus AU header bytes 2-3 are the codec parameters FFmpeg's OMA demuxer reads (channel id in bits 10-12, frame size (bits 0-9) * 8 + 8): 0x285C gives stereo and 744 bytes on both movies, and the frames decode against FFmpeg. Replaces the earlier [INFERRED] reading of byte 2 alone.

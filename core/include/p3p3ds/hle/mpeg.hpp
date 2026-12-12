@@ -20,7 +20,7 @@
 #include <vector>
 
 namespace psprecomp { class Runtime; class GuestMemory; }
-struct P3pAtrac3plus;
+namespace p3p3ds::atrac3plus { class Decoder; }
 namespace p3p3ds { class KernelState; }
 
 namespace p3p3ds::hle {
@@ -114,7 +114,7 @@ public:
 class Atrac3plusAuDecoder {
 public:
     static constexpr std::size_t kSamples = 2048;
-    Atrac3plusAuDecoder() = default;
+    Atrac3plusAuDecoder();
     Atrac3plusAuDecoder(const Atrac3plusAuDecoder &) = delete;
     Atrac3plusAuDecoder &operator=(const Atrac3plusAuDecoder &) = delete;
     ~Atrac3plusAuDecoder();
@@ -124,7 +124,7 @@ public:
     void reset();
 
 private:
-    P3pAtrac3plus *decoder_{};
+    std::unique_ptr<atrac3plus::Decoder> decoder_;
     int channels_{}, frame_size_{};
 };
 
