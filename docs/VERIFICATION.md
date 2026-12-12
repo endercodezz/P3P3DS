@@ -6,6 +6,13 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## `p3p-bindiff` in Rust (#189, 2026-12-12)
+
+Windows; the Zig 0.17.1 build (`-Doptimize=safe`) and the Rust 1.98.0 release build run on the same inputs (`.tmp/bdeq/compare.py`, not tracked):
+
+- [VERIFIED] 53 of 53 cases give byte-identical stdout, stderr and exit codes. Inputs: the decrypted EBOOT before and after the Russian translation's xdelta (applied by `p3p-cpk patch` and the translation's own `eboot_rus.elf`), four test PRX files, ARM ELF files and CSV files (refused in `--elf` mode), each pair in text, `--json`, `--elf` and `--elf --json`; usage errors, a missing file, the ISO (over 256 MiB), a folder and an encrypted `~PSP` header.
+- [VERIFIED] `python tools/bindiff/check.py`: Clippy `-D warnings` clean, the 4 Zig unit tests ported, and the 15 CLI tests of `test_cli.py` pass on both builds; the only test change is the `--version` text (`p3p-bindiff 0.1.0 (Rust)`).
+
 ## `p3p-cpk` in Rust (#187, 2026-12-12)
 
 Local ULUS-10512 ISO, Windows; the Zig 0.17.1 build (`-Doptimize=safe`, master `6b2b529`) and the Rust 1.98.0 release build run on the same inputs (`.tmp/cpkeq/compare.py`, not tracked):

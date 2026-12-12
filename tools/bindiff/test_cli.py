@@ -75,7 +75,7 @@ class CliTests(unittest.TestCase):
 
     def test_help_version_and_usage(self):
         self.assertIn(b"Usage:", self.run_cli("--help").stdout)
-        self.assertIn(b"Zig 0.17.1", self.run_cli("--version").stdout)
+        self.assertIn(b"p3p-bindiff 0.1.0", self.run_cli("--version").stdout)
         for args in ([], ["x"], ["a", "b", "c"], ["--wat"],
                      ["--json", "--json", "a", "b"], ["--elf", "--elf", "a", "b"]):
             self.run_cli(*args, code=2)

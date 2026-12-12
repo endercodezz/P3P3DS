@@ -1,0 +1,13 @@
+[package]
+name = "p3p-bindiff"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Compares files byte by byte and ELF32 MIPS/PSP metadata (developer tool)"
+publish = false
+
+[[bin]]
+name = "p3p-bindiff"
+path = "src/main.rs"
+
+[dependencies]

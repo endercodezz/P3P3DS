@@ -92,16 +92,16 @@ fn bytes_path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// A file read whole, refused above `limit` like the Zig version's
-/// `readFileAlloc(.limited(...))`.
+/// A file read whole, refused when it reaches `limit` bytes, like the Zig
+/// version's `readFileAlloc(.limited(...))`.
 fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let file = fs::File::open(path)?;
-    if file.metadata()?.len() > limit {
+    if file.metadata()?.len() >= limit {
         fail!(StreamTooLong);
     }
     let mut data = Vec::new();
     io::Read::read_to_end(&mut &file, &mut data)?;
-    if data.len() as u64 > limit {
+    if data.len() as u64 >= limit {
         fail!(StreamTooLong);
     }
     Ok(data)
