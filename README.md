@@ -181,6 +181,18 @@ make -C build/3ds -j10
 
 The result, `build/3ds/p3p3ds.3dsx`, embeds code from your game executable: for your own use only.
 
+### New 3DS build on macOS
+
+No CMake and no prebuilt Builder release needed: the Xcode command line tools and devkitPro's `3ds-dev`.
+
+```bash
+tools/build_mac.sh "/path/to/Persona 3 Portable.iso"
+```
+
+It compiles the Builder and its `sdk/` folder, then runs it. The result is `build/mac/output/p3p3ds.3dsx` (a second argument chooses another build folder): for your own use only.
+
+With the 3DS's SD card plugged in (or `SD=<folder>`) it asks first, then copies the `.3dsx` and your ISO onto the card.
+
 ### Builder release
 
 ```bash
