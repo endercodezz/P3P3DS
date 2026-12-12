@@ -181,9 +181,9 @@ make -C build/3ds -j10
 
 The result, `build/3ds/p3p3ds.3dsx`, embeds code from your game executable: for your own use only.
 
-### New 3DS build on macOS
+### New 3DS build on macOS (experimental)
 
-No CMake and no prebuilt Builder release needed: the Xcode command line tools and devkitPro's `3ds-dev`.
+No CMake and no prebuilt Builder release needed: the Xcode command line tools, Python 3 and devkitPro's `3ds-dev`. No macOS machine checks this script in CI; CTest `p3p_build_mac_script` only compares its flags and file lists with CMake.
 
 ```bash
 tools/build_mac.sh "/path/to/Persona 3 Portable.iso"
@@ -191,7 +191,7 @@ tools/build_mac.sh "/path/to/Persona 3 Portable.iso"
 
 It compiles the Builder and its `sdk/` folder, then runs it. The result is `build/mac/output/p3p3ds.3dsx` (a second argument chooses another build folder): for your own use only.
 
-With the 3DS's SD card plugged in (or `SD=<folder>`) it asks first, then copies the `.3dsx` and your ISO onto the card.
+With the 3DS's SD card plugged in (or `SD=<folder>`) it asks first, then copies the `.3dsx` and your ISO onto the card. `tools/build_mac.sh --sdk-only [build folder]` builds only `psp_recomp` and `sdk/`, without an ISO.
 
 ### Builder release
 

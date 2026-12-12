@@ -6,26 +6,46 @@
 # Flags follow platform/3ds/CMakeLists.txt.
 #
 #   tools/build_mac.sh <game.iso> [build folder]     (default: build/mac)
+#   tools/build_mac.sh --sdk-only [build folder]     only psp_recomp and sdk/, no ISO
 #
 # With a 3DS SD card plugged in (or SD=<folder>) it offers to copy the result
-# and the ISO onto it.
+# and the ISO onto it. CXX overrides the host compiler (default clang++).
+# CTest p3p_build_mac_script checks the flags and lists below against CMake.
 set -euo pipefail
 
-[ $# -ge 1 ] || { echo "usage: $0 <game.iso> [build folder]" >&2; exit 2; }
-ISO=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-[ -f "$ISO" ] || { echo "No such ISO: $ISO" >&2; exit 1; }
+SDK_ONLY=
+if [ "${1:-}" = --sdk-only ]; then SDK_ONLY=1; shift; fi
+[ -n "$SDK_ONLY" ] || [ $# -ge 1 ] || { echo "usage: $0 <game.iso> [build folder] | --sdk-only [build folder]" >&2; exit 2; }
+ISO=
+if [ -z "$SDK_ONLY" ]; then
+    ISO=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+    [ -f "$ISO" ] || { echo "No such ISO: $ISO" >&2; exit 1; }
+    shift
+fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-mkdir -p "${2:-$ROOT/build/mac}"
-OUT=$(cd "${2:-$ROOT/build/mac}" && pwd)
+mkdir -p "${1:-$ROOT/build/mac}"
+OUT=$(cd "${1:-$ROOT/build/mac}" && pwd)
 DKP=${DEVKITPRO:-/opt/devkitpro}
 ARM=$DKP/devkitARM/bin/arm-none-eabi
 [ -x "$ARM-g++" ] || { echo "devkitARM not found in $DKP (install devkitPro's 3ds-dev)" >&2; exit 1; }
-JOBS=$(sysctl -n hw.ncpu)
+HOSTCXX=${CXX:-clang++}
+JOBS=$(sysctl -n hw.ncpu 2>/dev/null || nproc)
+# The Builder's compilers peak at about 521 MiB each (platform/pc/builder/
+# pipeline.cpp::automatic_jobs); keep 1.5 GiB for the system.
+MEM_MIB=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))
+GAME_JOBS=$JOBS
+if [ "$MEM_MIB" -gt 0 ]; then
+    BY_MEM=$(( (MEM_MIB - 1536) / 550 ))
+    [ "$BY_MEM" -ge 1 ] || BY_MEM=1
+    [ "$BY_MEM" -ge "$GAME_JOBS" ] || GAME_JOBS=$BY_MEM
+fi
 cd "$ROOT"
 
 # A 3DS card has a "Nintendo 3DS" folder. Asked before the build, copied after it.
 SD=${SD:-}
-if [ -z "$SD" ]; then
+if [ -n "$SDK_ONLY" ]; then
+    SD=
+elif [ -z "$SD" ]; then
     for v in /Volumes/*; do
         if [ -d "$v/Nintendo 3DS" ]; then SD=$v; break; fi
     done
@@ -46,10 +66,14 @@ cmake_value() { sed -n "s/^set($1 \"*\([^\")]*\)\"*)\$/\1/p" profiles/p3p/config
 CORE=$(cmake_list P3P3DS_CORE_SOURCES cmake/p3p3ds_sources.cmake)
 RECOMP=$(cmake_list PSPRECOMP_RUNTIME_SOURCES cmake/p3p3ds_sources.cmake)
 HOT=$(echo $(cmake_list P3P_AOT_HOT_UNITS profiles/p3p/config/aot_layout.cmake) | tr ' ' ';')
-sed -e "s/@P3P_AOT_UNIT_COUNT@/$(cmake_value P3P_AOT_UNIT_COUNT)/" \
-    -e "s/@P3P_AOT_LOAD_BASE@/$(cmake_value P3P_AOT_LOAD_BASE)/" \
-    -e "s/@P3P_AOT_UNIT_SPAN@/$(cmake_value P3P_AOT_UNIT_SPAN)/" \
-    -e "s/@P3P_AOT_HOT_UNITS@/$HOT/" profiles/p3p/config/aot_layout.hpp.in > "$GEN/aot_layout.hpp"
+# Every @NAME@ of the template is a set() of aot_layout.cmake, as configure_file sees it.
+LAYOUT=$(cat profiles/p3p/config/aot_layout.hpp.in)
+for name in $(grep -o '@[A-Z0-9_]*@' profiles/p3p/config/aot_layout.hpp.in | tr -d @ | sort -u); do
+    if [ "$name" = P3P_AOT_HOT_UNITS ]; then value=$HOT; else value=$(cmake_value "$name"); fi
+    [ -n "$value" ] || { echo "aot_layout.cmake has no value for @$name@" >&2; exit 1; }
+    LAYOUT=${LAYOUT//@$name@/$value}
+done
+printf '%s\n' "$LAYOUT" > "$GEN/aot_layout.hpp"
 VERSION=$(sed -n 's/.*VALUE "FileVersion", "\([0-9.]*\).*/\1/p' platform/pc/builder/builder.rc)
 ID=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
@@ -66,13 +90,16 @@ compile() {
 
 echo "== Builder and code generator (this Mac)"
 mkdir -p "$HOST/core" "$HOST/at3" "$HOST/builder"
-echo $CORE $RECOMP | compile "$HOST/core" clang++ -std=c++20 -O2 $INC
-echo $AT3_SRC | compile "$HOST/at3" clang++ -std=c++20 -O2 -I$AT3/include -I$AT3/src
+echo $CORE $RECOMP | compile "$HOST/core" "$HOSTCXX" -std=c++20 -O2 $INC
+echo $AT3_SRC | compile "$HOST/at3" "$HOSTCXX" -std=c++20 -O2 -I$AT3/include -I$AT3/src
 ar rcs "$HOST/libcore.a" "$HOST"/core/*.o "$HOST"/at3/*.o
-printf '%s\n' platform/pc/builder/{builder_main,pipeline,mod_tools,psp_eboot,game_prep,update_check,save_import,progress_json}.cpp |
-    compile "$HOST/builder" clang++ -std=c++20 -O2 $INC -Iplatform/pc/builder -I"$GEN" "-DP3P3DS_BUILDER_VERSION=\"$VERSION\""
-clang++ "$HOST"/builder/*.o "$HOST/libcore.a" -o "$OUT/P3P3DS-Builder"
-clang++ -std=c++20 -O2 $INC recomp/PSPRecomp/tools/codegen_main.cpp "$HOST/libcore.a" -o "$SDK/bin/psp_recomp"
+"$HOSTCXX" -std=c++20 -O2 $INC recomp/PSPRecomp/tools/codegen_main.cpp "$HOST/libcore.a" -o "$SDK/bin/psp_recomp"
+if [ -z "$SDK_ONLY" ]; then
+    # Same files as p3p3ds_builder_core and the non-Windows p3p3ds_builder in CMakeLists.txt.
+    printf '%s\n' platform/pc/builder/{builder_main,pipeline,mod_tools,psp_eboot,game_prep,update_check,save_import,progress_json}.cpp |
+        compile "$HOST/builder" "$HOSTCXX" -std=c++20 -O2 $INC -Iplatform/pc/builder -I"$GEN" "-DP3P3DS_BUILDER_VERSION=\"$VERSION\""
+    "$HOSTCXX" "$HOST"/builder/*.o "$HOST/libcore.a" -o "$OUT/P3P3DS-Builder"
+fi
 
 echo "== 3DS runtime"
 ARCH="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft"
@@ -95,11 +122,15 @@ printf '%s\n' platform/3ds/{main,gpu_renderer}.cpp |
 
 cp -R recomp/PSPRecomp/include/psprecomp "$SDK/include/"
 python3 tools/cwcheat_patches.py p3p/p3p-patches/ULUS10512.ini profiles/p3p/config/cwcheat_patches.txt "$SDK/patches.txt"
+# native_leaves.txt and the profile headers, exactly as the release package has them.
+python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "platform/pc/builder")
+from make_release import package_native_profile; package_native_profile(Path(sys.argv[1]))' "$SDK"
 echo "$VERSION $ID" > "$SDK/VERSION"
+rm -rf "$GEN"
+if [ -n "$SDK_ONLY" ]; then echo "SDK ready: $SDK"; exit 0; fi
 
 echo "== Building the game"
-rm -rf "$GEN"
-"$OUT/P3P3DS-Builder" --iso "$ISO" --devkitpro "$DKP" --jobs "$JOBS" --no-update-check
+"$OUT/P3P3DS-Builder" --iso "$ISO" --devkitpro "$DKP" --jobs "$GAME_JOBS" --no-update-check
 ls -l "$OUT/output/p3p3ds.3dsx"
 
 if [ -n "$SD" ]; then

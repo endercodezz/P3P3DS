@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## macOS build script follows the Builder package (#204, refs #53, 2026-12-13)
+
+- [VERIFIED] `tools/build_mac.sh` (contributed in #204) now fills every `@NAME@` of `aot_layout.hpp.in` from `aot_layout.cmake` (output equal to CMake's `configure_file`), ships `native_leaves.txt` and the profile headers through `make_release.py::package_native_profile`, and limits the Builder's jobs by memory. `--sdk-only` builds `psp_recomp` and `sdk/` without an ISO.
+- [VERIFIED] On the Windows host with mingw `c++` in place of clang (`CXX`), `--sdk-only` finished in 53 s. A Builder using that `sdk/` (its `psp_recomp` relinked `-static`, as mingw needs) built ULUS-10512 in 298 s; the generated code equals `build/3ds/generated/auto`. Its runtime objects disassemble and dump `.rodata` identically to the release package's (only local `.LC` symbols left by CMake's `-g` differ); `main.o` differs only in `find_iso`, the `._*.iso` skip of #204.
+- [VERIFIED] CTest `p3p_build_mac_script` compares the script's 3DS defines, code flags and Builder sources, and the Builder's `kCompileFlags`, with CMake; it failed on a removed define in either copy and on a removed Builder source. Host Release CTest: 49 passed, `p3p_builder_update_notice` skipped.
+- [UNVERIFIED] On macOS: Apple clang, `sysctl`, `/Volumes` and the SD copy were not run here; the contributor built and booted `640f84e` on a New 3DS.
+
 ## Builder generates the same code as 3DS CMake (#208, part of #148, 2026-12-13)
 
 - [VERIFIED] The P3P3DS Builder ran `psp_recomp` without `--native-leaves`, so release builds lacked the native walk and attack leaves of the CMake build (20 of 237 units differed on f4313c1). `platform/pc/builder/pipeline.cpp::generate` now passes `sdk/native_leaves.txt`; `make_release.py::package_native_profile` ships it with the ten `profiles/p3p/config/p3p_*.hpp` headers the generated code includes (CTest `p3p_builder_profile`). A Builder packaged from this tree generated all 239 `generated_*` files byte for byte equal to `build/3ds/generated/auto`.
