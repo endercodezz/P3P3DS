@@ -5,7 +5,7 @@
 // (core/include/p3p3ds/ui/bottom_ui.hpp), the save and load lists, boot and
 // exit messages. Settings are kept in sdmc:/p3p3ds/config.ini (`key = value`;
 // a key missing there falls back to the empty flag file used before, e.g.
-// play_movies.txt).
+// report_live.txt).
 // The debug report is written to sdmc:/p3p3ds/report.txt at the start, on exit
 // and by Debug > Save report; report_live writes it every 5 s, for runs that
 // may end without an exit (a crash, a killed emulator): the writes can hold up
@@ -26,7 +26,8 @@
 // movie (checked on the PC runner: title screen 0.6 s after START instead of
 // at 133 s). Only while the screen shows a CPU-written picture: the title
 // screen also decodes video, and a START there would pick a menu entry.
-// play_movies turns this off.
+// Always on (#218): the movie is neither verified nor optimized on the 3DS, so
+// there is no setting to play it (config.ini play_movies is ignored).
 // Short slowdowns: profile_seconds writes the time split of every second to
 // sdmc:/p3p3ds/profile_seconds.csv.
 // Frame cadence: frame_pacing.txt (FROM TO guest vblanks) buffers top-screen
@@ -175,7 +176,6 @@ struct Stats {
     std::uint64_t dump_every{};
     std::uint64_t dump_from[4]{}, dump_to[4]{~0ull};
     unsigned dump_windows{1};
-    bool skip_movies{true};
     std::uint64_t movie_vblanks{}, movie_frames_seen{};
     // Memory over the run (sample_memory, once per second): heap in use now,
     // at the start of the run and at its highest; linear memory free now and
@@ -544,7 +544,6 @@ struct RunnerSetting {
     bool restart, developer;
 };
 constexpr RunnerSetting kSettings[] = {
-    {{"play_movies", "0", "play_movies.txt"}, "Play the opening movie", false, false},
     {{"report_live", "0", "report_live.txt"}, "Save the report every 5 s", false, false},
     {{"audio", "1", "no_audio.txt", true}, "Sound", true, false},
     // Controls (#163), on by default: A confirms and B goes back (off: by
@@ -665,7 +664,7 @@ void bottom_settings() {
 void bottom_credits() {
     g_bottom.ui->set_credits({
         tr("credits.subtitle", "Persona 3 Portable static recompilation"),
-        tr("credits.by", "by") + " " + kAuthor,
+        tr("credits.by", "by") + " " + kAuthor + " " + tr("credits.contributors", "& contributors"),
         "",
         "PSPRecomp: Jessica Natalia",
         "CWCheat patches: zarroboogs/p3p-patches",
@@ -1915,7 +1914,6 @@ int main(int argc, char **argv) {
             });
         }
 
-        stats.skip_movies = !setting_on("play_movies");
         // Unattended runs keep their own dump_every.txt (autotest folder).
         {
             const std::string dump_spec = autotest.active
@@ -2071,7 +2069,7 @@ int main(int argc, char **argv) {
                     throw psprecomp::FrontierHalt{};
                 }
             }
-            if (stats.skip_movies) {
+            { // skip the opening movie (header comment)
                 std::uint64_t decoded = 0;
                 for (const auto &[handle, inst] : kernel.mpeg().instances) decoded += inst.video_decoded;
                 if (decoded != stats.movie_frames_seen && g_gpu->last_present_from_cpu()) {
@@ -2125,8 +2123,7 @@ int main(int argc, char **argv) {
                     g_config.set(item.key, value);
                     post_config(g_config.text());
                     // Applied now; the others at the next start.
-                    if (item.key == "play_movies") stats.skip_movies = !item.value;
-                    else if (item.key == "nintendo_buttons") g_nintendo_buttons = item.value;
+                    if (item.key == "nintendo_buttons") g_nintendo_buttons = item.value;
                     else if (item.key == "fast_battle") g_fast_battle = item.value;
                     else if (item.key == "fast_walk") g_fast_walk = item.value;
                     else if (item.key == "report_live") stats.report_live = item.value;

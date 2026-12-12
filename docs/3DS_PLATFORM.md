@@ -159,7 +159,7 @@ Since #162 (contributed by jaidynemma) the game's sound plays through NDSP. The 
 - `audio = 0` in `config.ini` (or an empty `no_audio.txt`) turns it off; the Debug report shows `audio  :` with buffers, underruns and drops.
 - [VERIFIED] `test_hle_audio`: virtual-clock release, soft limiting, late frames, ring wrap-around and the 80 ms catch-up.
 - [VERIFIED] By the maintainer on a New 2DS XL (0.4.0, `docs/CURRENT_STATE.md` #175): sound without crackle or desync (#14 closed).
-- The opening movie's ATRAC3plus sound is decoded by `third_party/atrac3plus` (#200, #202); the movie's picture is still black (H.264, #19). [UNVERIFIED] Decode time and sound of the movie on the console.
+- The opening movie's ATRAC3plus sound is decoded by `third_party/atrac3plus` (#200, #202) on the PC runner; its picture is still black (H.264, #19). The 3DS always skips the movie (#218, section 10). [UNVERIFIED] Decode time and sound of the movie on the console.
 
 ---
 
@@ -277,7 +277,7 @@ Assessment:
 
 Since #156 the options are keys of `sdmc:/p3p3ds/config.ini` (`key = value`, `#` comments; `1/0`, `on/off`, `true/false`), set from the bottom screen's Settings tab or by hand. A key missing from the file falls back to the empty switch file used before (in brackets; present = on, or off for the `no_` files), so older setups and the Azahar autotest keep working. `play_movies`, `report_live`, `nintendo_buttons`, `fast_battle` and `fast_walk` apply at once; the others are read at start ("after restart" in the menu). More than 10 rows make the Settings tab two pages: tap the bar at the bottom for the next one.
 
-- `play_movies` (`play_movies.txt`): do not skip the opening movie.
+- The opening movie is always skipped (#218); `play_movies` and `play_movies.txt` are ignored until the movie is verified and fast enough on the console.
 - `report_live` (`report_live.txt`): rewrite `report.txt` every 5 s, for runs that crash before quitting.
 - `audio` (default on; `no_audio.txt` turns it off): sound through NDSP (section 5).
 - `nintendo_buttons` (default on; `no_nintendo_buttons.txt`): A confirms, B goes back; off: by position (section 7).
