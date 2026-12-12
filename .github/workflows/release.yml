@@ -194,7 +194,7 @@ jobs:
   macos:
     name: macOS package
     needs: [check, n3ds]
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
