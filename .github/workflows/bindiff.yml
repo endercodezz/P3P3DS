@@ -1,0 +1,34 @@
+# p3p-bindiff (tools/bindiff, Zig): a developer-only tool that the Builder,
+# the runtime and the other tests do not use, so it is checked only when it
+# changes (#185). Not a required check of master: a path-filtered workflow
+# would leave other pull requests waiting for it. Run by hand with
+# `gh workflow run bindiff.yml`.
+name: BinDiff
+
+on:
+  push:
+    branches: [master]
+    paths: ['tools/bindiff/**', '.github/workflows/bindiff.yml']
+  pull_request:
+    paths: ['tools/bindiff/**', '.github/workflows/bindiff.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: bindiff-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bindiff:
+    name: BinDiff (Zig 0.17.1, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Download verified Zig 0.17.1, build and test
+        run: python tools/bindiff/check.py --download
