@@ -60,7 +60,7 @@ How to use
        \\p3p3ds\\<your game>.iso
      and start P3P3DS from the Homebrew Launcher.
 
-To continue a save from a PSP or PPSSPP, use the "Import a save" tab.
+To move a save between a PSP or PPSSPP and P3P3DS, use the "Saves" tab.
 
 Mods
   The "Mods" tab installs a texture pack made for PPSSPP (the folder with
@@ -108,6 +108,8 @@ How to use
 
 To continue a save from a PSP or PPSSPP:
   ./P3P3DS-Builder --import-save <save folder> --sd <SD card> [--replace]
+To take a P3P3DS save back to a PSP or PPSSPP (it is encrypted as the PSP does):
+  ./P3P3DS-Builder --export-save <SD card>/p3p3ds/ms0/PSP/SAVEDATA/ULUS10512DATA00 --to <memory stick or PPSSPP memstick> [--replace]
 
 Mods (texture packs made for PPSSPP, mods as a folder with data/ or a .cpk):
   ./P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card or folder> [--replace]

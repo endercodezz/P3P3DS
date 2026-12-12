@@ -64,6 +64,16 @@ int main() {
     // Every entry lies inside the buffer.
     for (const auto &e : entries) CHECK(e.at <= written.size() && e.size <= written.size() - e.at);
 
+    // Binary entries, as a PSP save's PARAM.SFO has (SAVEDATA_PARAMS, SAVEDATA_FILE_LIST).
+    {
+        const Bytes params = {0x41, 1, 2, 3, 4, 5};
+        const auto psf = sfo::write({{"TITLE", "P3P"}}, {}, {{"SAVEDATA_PARAMS", params}});
+        const auto e = sfo::find(psf, "SAVEDATA_PARAMS");
+        CHECK(e && e->format == sfo::kFormatBinary && e->size == params.size());
+        CHECK(e && Bytes(psf.begin() + static_cast<std::ptrdiff_t>(e->at), psf.begin() + static_cast<std::ptrdiff_t>(e->at + e->size)) == params);
+        CHECK(sfo::strings(psf).size() == 1u && sfo::strings(psf).at("TITLE") == "P3P");
+    }
+
     Bytes storage;
     // Key table cut off without a NUL: the key ends with the buffer.
     {

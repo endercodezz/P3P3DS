@@ -2,6 +2,15 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Builder exports saves to a PSP or PPSSPP (#20, 2026-12-12)
+
+- `platform/pc/builder/save_import.cpp` now works both ways. `export_save` encrypts a P3P3DS `P3PSAVE.BIN` in mode 5 (what P3P writes on a PSP), with P3P's key and a random 16-byte header, and writes a PSP `PARAM.SFO`: the save's entries, `SAVEDATA_FILE_LIST` with the file's checksum, `SAVEDATA_PARAMS` byte 0 = 0x41 and the mode 5 (+0x70) and mode 1 (+0x10) hashes, as PPSSPP's `UpdateHash` orders them. Console: `--export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]`; the Windows tab is now **Saves**, with a direction choice. `sfo::write` writes binary entries (format 0x0004).
+- [VERIFIED] Two real PPSSPP saves of ULUS-10512 (local, not committed): decrypting them and encrypting again with their own header gives the same 88,516-byte file and the same `SAVEDATA_FILE_LIST` checksum (`P3P3DS_REAL_SAVE=<folder> test_save_import`). The test also encrypts the committed mode 5 vector (made by PPSSPP's code) back to the same bytes.
+- [VERIFIED] Builder CLI on one of them: import, export, import again gives the same plain `P3PSAVE.BIN`. The exported `PARAM.SFO` has the same size and layout as PPSSPP's (3,740 bytes); 48 bytes differ: the file checksum (other header) and the two hashes, which that PPSSPP save left zero.
+- [INFERRED] PPSSPP loads an exported save: it reads only byte 0 of `SAVEDATA_PARAMS` (`GetSaveCryptMode`) and checks the file checksum with the same cipher that reproduced its own files. Not tried in PPSSPP.
+- [UNVERIFIED] A real PSP: the hash at `SAVEDATA_PARAMS`+0x20 uses the console's fuse key (`sceSdMacFinal` mode 6) and stays zero; whether the PSP checks it is not known.
+- [VERIFIED] CTest 45/46 pass, `p3p_builder_update_notice` skipped; new checks in `p3p_save_import`, `test_sfo` and `test_builder_progress_json.py`. No runtime change.
+
 ## PSPRecomp input path fuzzed under ASan/UBSan (#191, 2026-12-12)
 
 - `recomp/PSPRecomp/tests/fuzz_elf.cpp`: fuzz targets for the path `psp_recomp` takes through an input ELF/PRX (`Elf32Image::from_bytes`, `relocation_sites`, `load_and_relocate`, `find_module_info`, `scan_imports`, `analyze_program` and the Allegrex decoder) and for `inflate_raw_deflate`. Rejected input must end in `psprecomp::Error`. The file builds as libFuzzer targets (command in its header) and as deterministic drivers in CTest (`psprecomp_fuzz_elf`, `psprecomp_fuzz_deflate`), which the Sanitizers CI job runs under ASan/UBSan.

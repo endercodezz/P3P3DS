@@ -8,6 +8,7 @@ is `done`, `ok` matches the exit code, and human text went to stderr.
 
   build                 an ISO that does not exist: done ok=false
   import-save           a missing save folder; missing --sd (reason "usage")
+  export-save           a missing save folder; missing --to (reason "usage")
   install-texture-pack  tools/texpack/tests/fixtures into a folder, then again
                         (reason "occupied"); only when p3p-texpack is built
   check-update          an unreachable URL; on POSIX with curl also file://
@@ -90,6 +91,12 @@ def main():
     check(code == 1 and events and events[-1].get("ok") is False, f"import-save: exit {code}")
     code, events, err = run(builder, ["--import-save", scratch / "no-save"], v, "import-save")
     check(code == 2 and events and events[-1].get("reason") == "usage", f"import-save usage: exit {code} {events[-1:]}")
+
+    # export-save
+    code, events, err = run(builder, ["--export-save", scratch / "no-save", "--to", scratch / "stick"], v, "export-save")
+    check(code == 1 and events and events[-1].get("ok") is False, f"export-save: exit {code}")
+    code, events, err = run(builder, ["--export-save", scratch / "no-save"], v, "export-save")
+    check(code == 2 and events and events[-1].get("reason") == "usage", f"export-save usage: exit {code} {events[-1:]}")
 
     # install-texture-pack
     if have_texpack:

@@ -6,6 +6,12 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Save export (#20, 2026-12-12)
+
+- [VERIFIED] Mode 5 encryption is the inverse of the decryption verified in #111: two real PPSSPP saves (ULUS10512DATA00 and 01, 88,516 bytes, `SAVEDATA_PARAMS` 0x41) re-encrypt byte for byte with their own header, checksum included; the committed PPSSPP test vector too (`tests/test_save_import.cpp`).
+- [VERIFIED] Reference: PPSSPP `Core/Dialog/SavedataParam.cpp` `EncryptData` (header, zeroed tail, MAC over header + data), `UpdateHash` (order: +0x20, byte 0 |= 0x01 | 0x40, +0x70 mode 5, +0x10 mode 1) and `GetSaveCryptMode` (only byte 0 read); `Core/HLE/sceChnnlsv.cpp` `sceSdMacFinal` (modes 2, 4 and 6 use the fuse key).
+- [INFERRED] PPSSPP loads exported saves; [UNVERIFIED] a real PSP does (fuse-key hash left zero).
+
 ## PSPRecomp fuzzing (#191, 2026-12-12)
 
 WSL Ubuntu 24.04; libFuzzer targets built with clang 18 `-fsanitize=fuzzer,address,undefined`, drivers with GCC 14 `-fsanitize=address,undefined -fno-sanitize-recover=all`, `detect_leaks=1`:

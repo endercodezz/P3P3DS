@@ -52,7 +52,7 @@ Read through `core/`, `platform/3ds`, `platform/pc` and the Builder for resource
 
 ## Later
 
-- **Saves**: the Builder imports PSP/PPSSPP saves ([#111](https://github.com/endercodezz/P3P3DS/issues/111)); still open is the way back, encrypted saves for a PSP ([#20](https://github.com/endercodezz/P3P3DS/issues/20)).
+- **Saves**: the Builder moves saves both ways between PSP/PPSSPP and P3P3DS ([#111](https://github.com/endercodezz/P3P3DS/issues/111), [#20](https://github.com/endercodezz/P3P3DS/issues/20)); a load of an exported save in PPSSPP and on a real PSP is still to be confirmed.
 - **Opening movie**: H.264 + ATRAC3plus decoding ([#19](https://github.com/endercodezz/P3P3DS/issues/19), plan below); until then the movie is skipped.
 - **`.cia` packaging** from the Builder ([#21](https://github.com/endercodezz/P3P3DS/issues/21)).
 - **Mods**: mods from `p3p-cpk bind` run in Azahar; still open are a hardware test, `.spr` files, EBOOT patches in the Builder and texture replacement ([#23](https://github.com/endercodezz/P3P3DS/issues/23)); a 60 fps patch only as a separate mod (the game paces itself with `WaitVblankStartMultiCB(2)` and its logic is per frame [INFERRED]).

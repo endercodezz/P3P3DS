@@ -68,11 +68,14 @@ std::map<std::string, std::string> strings(std::span<const std::uint8_t> sfo) {
     return out;
 }
 
-std::vector<std::uint8_t> write(const std::map<std::string, std::string> &strings, const std::map<std::string, std::uint32_t> &ints) {
-    struct Item { std::string key; bool is_int; std::string s; std::uint32_t v; };
+std::vector<std::uint8_t> write(const std::map<std::string, std::string> &strings, const std::map<std::string, std::uint32_t> &ints,
+                                const std::map<std::string, std::vector<std::uint8_t>> &binaries) {
+    enum Kind { String, Int, Binary };
+    struct Item { std::string key; Kind kind; std::string s; std::uint32_t v; std::vector<std::uint8_t> b; };
     std::vector<Item> items;
-    for (const auto &[k, v] : strings) items.push_back({k, false, v, 0});
-    for (const auto &[k, v] : ints) items.push_back({k, true, {}, v});
+    for (const auto &[k, v] : strings) items.push_back({k, String, v, 0, {}});
+    for (const auto &[k, v] : ints) items.push_back({k, Int, {}, v, {}});
+    for (const auto &[k, v] : binaries) items.push_back({k, Binary, {}, 0, v});
     std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.key < b.key; });
     std::vector<std::uint8_t> keys, data, index;
     auto put16 = [](std::vector<std::uint8_t> &b, std::uint32_t v) { b.push_back(v & 0xFF); b.push_back((v >> 8) & 0xFF); };
@@ -82,9 +85,14 @@ std::vector<std::uint8_t> write(const std::map<std::string, std::string> &string
         keys.insert(keys.end(), e.key.begin(), e.key.end());
         keys.push_back(0);
         const auto data_at = static_cast<std::uint32_t>(data.size());
-        if (e.is_int) {
+        if (e.kind == Int) {
             put16(index, kFormatInt32); put32(index, 4); put32(index, 4); put32(index, data_at);
             put32(data, e.v);
+        } else if (e.kind == Binary) {
+            const auto len = static_cast<std::uint32_t>(e.b.size());
+            put16(index, kFormatBinary); put32(index, len); put32(index, len); put32(index, data_at);
+            data.insert(data.end(), e.b.begin(), e.b.end());
+            data.resize(data_at + ((len + 3u) & ~3u), 0);
         } else {
             const auto len = static_cast<std::uint32_t>(e.s.size() + 1);
             const auto max = (len + 3u) & ~3u;

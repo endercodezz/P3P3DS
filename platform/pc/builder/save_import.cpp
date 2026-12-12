@@ -1,7 +1,10 @@
 // See save_import.hpp. The cipher is the PSP's sceChnnlsv module; its steps and constants are
-// documented by uOFW src/kd/chnnlsv, the file layout by PSPSDK samples/savedata.
+// documented by uOFW src/kd/chnnlsv, the file layout by PSPSDK samples/savedata. The export side
+// follows the save path of PPSSPP Core/Dialog/SavedataParam.cpp (EncryptData, UpdateHash) and
+// Core/HLE/sceChnnlsv.cpp (sceSdCipherInit, sceSdMacFinal) as behaviour reference.
 #include "save_import.hpp"
 #include "game_prep.hpp"
+#include "p3p3ds/sfo.hpp"
 #include "psp_eboot.hpp"
 #include "savedata.hpp"
 
@@ -10,6 +13,8 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <random>
 
 namespace fs = std::filesystem;
 
@@ -48,12 +53,14 @@ constexpr Generation kGenerations[] = {
      {0xAF, 0xFE, 0x8E, 0xB1, 0x3D, 0xD1, 0x7E, 0xD8, 0x0A, 0x61, 0x24, 0x1C, 0x95, 0x92, 0x56, 0xB6},
      {}, {}, {}, false},
 };
+const Generation &kMode5 = kGenerations[0], &kMode1 = kGenerations[2];
 
 void mix(std::uint8_t *to, const std::uint8_t *with, std::size_t size = 16) {
     for (std::size_t i = 0; i < size; ++i) to[i] ^= with[i];
 }
 
-// AES-CMAC (RFC 4493) of whole blocks, then the format's mask and the game's key.
+// AES-CMAC (RFC 4493) of whole blocks, then the format's mask and, if given, the game's key
+// (sceSdMacFinal; PARAM.SFO hashes have no game key).
 Block save_checksum(const Generation &g, Bytes data, const std::uint8_t *game_key) {
     const Block zero{};
     const auto l = aes128_cbc_encrypt(g.checksum_key.data(), zero.data(), 16);
@@ -65,7 +72,7 @@ Block save_checksum(const Generation &g, Bytes data, const std::uint8_t *game_ke
     Block out;
     std::memcpy(out.data(), &data[data.size() - 16], 16);
     mix(out.data(), g.checksum_mask.data());
-    if (g.uses_game_key) {
+    if (g.uses_game_key && game_key) {
         mix(out.data(), game_key);
         std::memcpy(out.data(), aes128_cbc_encrypt(g.checksum_key.data(), out.data(), 16).data(), 16);
     }
@@ -84,6 +91,31 @@ void write_file(const fs::path &path, const Bytes &bytes) {
     if (!out) throw std::runtime_error("Cannot write to the SD card. Is it full or write-protected?");
 }
 
+// XORs `data` (whole blocks) with the save's key stream, which the file's 16-byte header selects:
+// the CBC decryption of numbered blocks, 12 bytes of a base from the header, then 1, 2, 3...
+// The same step encrypts and decrypts (sceSdCipherUpdate).
+void apply_key_stream(const Generation &g, const std::uint8_t *file_header, const std::uint8_t *game_key, Bytes &data) {
+    Block header;
+    std::memcpy(header.data(), file_header, 16);
+    if (g.uses_game_key) mix(header.data(), game_key);
+    mix(header.data(), g.header_mask_in.data());
+    auto base = aes128_cbc_decrypt(g.header_key.data(), header.data(), 16);
+    mix(base.data(), g.header_mask_out.data());
+    Bytes stream(data.size());
+    for (std::size_t at = 0; at < stream.size(); at += 16) {
+        const auto n = static_cast<std::uint32_t>(at / 16 + 1);
+        std::memcpy(&stream[at], base.data(), 12);
+        for (std::size_t i = 0; i < 4; ++i) stream[at + 12 + i] = static_cast<std::uint8_t>(n >> (8 * i));
+    }
+    stream = aes128_cbc_decrypt(g.data_key.data(), stream.data(), stream.size());
+    mix(data.data(), stream.data(), data.size());
+}
+
+Bytes padded_to_block(Bytes data) {
+    data.resize((data.size() + 15) / 16 * 16, 0);
+    return data;
+}
+
 fs::path with_suffix(fs::path path, const char *suffix) { return path += suffix; }
 
 bool is_slot(const std::string &name) {
@@ -96,31 +128,107 @@ bool is_slot(const std::string &name) {
 
 std::optional<Bytes> decrypt_save(const Bytes &file, const std::uint8_t key[16], const std::uint8_t checksum[16]) {
     if (file.size() <= 16) return {};
-    Bytes padded = file;
-    padded.resize((file.size() + 15) / 16 * 16, 0);
+    const Bytes padded = padded_to_block(file);
     for (const auto &g : kGenerations) {
         const Block sum = save_checksum(g, padded, key);
         if (std::memcmp(sum.data(), checksum, 16) != 0) continue;
-        Block header;
-        std::memcpy(header.data(), file.data(), 16);
-        if (g.uses_game_key) mix(header.data(), key);
-        mix(header.data(), g.header_mask_in.data());
-        auto base = aes128_cbc_decrypt(g.header_key.data(), header.data(), 16);
-        mix(base.data(), g.header_mask_out.data());
-        // The key stream is the CBC decryption of numbered blocks: 12 bytes of `base`, then 1, 2, 3...
-        Bytes stream(padded.size() - 16);
-        for (std::size_t at = 0; at < stream.size(); at += 16) {
-            const auto n = static_cast<std::uint32_t>(at / 16 + 1);
-            std::memcpy(&stream[at], base.data(), 12);
-            for (std::size_t i = 0; i < 4; ++i) stream[at + 12 + i] = static_cast<std::uint8_t>(n >> (8 * i));
-        }
-        stream = aes128_cbc_decrypt(g.data_key.data(), stream.data(), stream.size());
-        Bytes out(file.begin() + 16, file.end());
-        mix(out.data(), stream.data(), out.size());
+        Bytes out(padded.begin() + 16, padded.end());
+        apply_key_stream(g, file.data(), key, out);
+        out.resize(file.size() - 16);
         return out;
     }
     return {};
 }
+
+EncryptedSave encrypt_save(const Bytes &plain, const std::uint8_t key[16], const std::uint8_t header[16]) {
+    // sceSdCipherInit makes the header from 16 random bytes; any header selects a valid key
+    // stream, and the PSP reads it back the same way. The tail of the last block is zero before
+    // the checksum, as in EncryptData.
+    Bytes data = padded_to_block(plain);
+    apply_key_stream(kMode5, header, key, data);
+    std::fill(data.begin() + static_cast<std::ptrdiff_t>(plain.size()), data.end(), std::uint8_t{0});
+    data.insert(data.begin(), header, header + 16);
+    EncryptedSave out;
+    const Block sum = save_checksum(kMode5, data, key);
+    std::memcpy(out.checksum, sum.data(), 16);
+    data.resize(plain.size() + 16);
+    out.file = std::move(data);
+    return out;
+}
+
+Bytes psp_param_sfo(const Bytes &sfo, const std::uint8_t checksum[16]) {
+    std::map<std::string, std::string> strings = sfo::strings(sfo);
+    std::map<std::string, std::uint32_t> ints;
+    for (const auto &e : sfo::parse(sfo))
+        if (e.format == sfo::kFormatInt32 && e.size == 4)
+            ints[e.key] = static_cast<std::uint32_t>(sfo[e.at] | sfo[e.at + 1] << 8 | sfo[e.at + 2] << 16) | std::uint32_t{sfo[e.at + 3]} << 24;
+    strings.try_emplace("CATEGORY", "MS");
+    // 99 entries of 32 bytes: name[13], checksum[16], 3 unused (FILE_LIST_COUNT_MAX in PPSSPP).
+    Bytes list(99 * 32), params(128);
+    std::memcpy(list.data(), profile::kSaveFile, sizeof profile::kSaveFile);
+    std::memcpy(&list[13], checksum, 16);
+    Bytes out = sfo::write(strings, ints, {{"SAVEDATA_FILE_LIST", list}, {"SAVEDATA_PARAMS", params}});
+
+    // UpdateHash for mode 5, over the file padded to whole blocks, each hash over the result of the
+    // last. +0x20 holds a hash under the console's own fuse key (sceSdMacFinal mode 6), which no
+    // PC tool can make; it stays zero. PPSSPP reads only byte 0 (GetSaveCryptMode).
+    const auto at = sfo::find(out, "SAVEDATA_PARAMS")->at;
+    out[at] = 0x01 | 0x40;
+    auto hash_into = [&](const Generation &g, std::size_t offset) {
+        const Block h = save_checksum(g, padded_to_block(out), nullptr);
+        std::memcpy(&out[at + offset], h.data(), 16);
+    };
+    hash_into(kMode5, 0x70);
+    hash_into(kMode1, 0x10);
+    return out;
+}
+
+namespace {
+
+// Writes `files` and the source's pictures to `target`: a complete copy first, then the folders
+// are swapped, so a full card leaves the old save (in <target>.old). Returns whether there was one.
+bool install_folder(const fs::path &source, const fs::path &target, const std::vector<std::pair<const char *, const Bytes *>> &files,
+                    bool replace, const std::string &occupied_message, const char *same_message) {
+    std::error_code ec;
+    const bool occupied = fs::exists(target, ec);
+    if (occupied && fs::equivalent(source, target, ec)) throw std::runtime_error(same_message);
+    if (occupied && !replace) throw SlotOccupied(occupied_message);
+
+    const auto fresh = with_suffix(target, ".new"), old = with_suffix(target, ".old");
+    try {
+        fs::remove_all(fresh);
+        fs::create_directories(fresh);
+        for (const auto &[name, bytes] : files) write_file(fresh / name, *bytes);
+        for (const char *name : {"ICON0.PNG", "ICON1.PMF", "PIC1.PNG", "SND0.AT3"})
+            if (const auto extra = read_file(source / name); !extra.empty()) write_file(fresh / name, extra);
+        if (occupied) {
+            fs::remove_all(old);
+            fs::rename(target, old);
+        }
+        fs::rename(fresh, target, ec);
+        if (ec) {
+            if (occupied) fs::rename(old, target);
+            throw std::runtime_error("Cannot write to the SD card. Is it full or write-protected?");
+        }
+    } catch (const fs::filesystem_error &) {
+        fs::remove_all(fresh, ec);
+        throw std::runtime_error("Cannot write to the SD card. Is it full or write-protected?");
+    } catch (...) {
+        fs::remove_all(fresh, ec);
+        throw;
+    }
+    return occupied;
+}
+
+// The slot of a save folder: its own name if that is a slot, as on a PSP (players rename the
+// folder to move a save to another slot), otherwise SAVEDATA_DIRECTORY of its PARAM.SFO.
+std::string slot_of(const fs::path &folder, const std::string &sfo_directory) {
+    const auto name8 = (folder.has_filename() ? folder : folder.parent_path()).filename().u8string();
+    if (const std::string name(name8.begin(), name8.end()); is_slot(name)) return name;
+    return sfo_directory;
+}
+
+} // namespace
 
 ImportedSave import_save(const fs::path &source, const fs::path &sd, bool replace) {
     auto sfo = read_file(source / "PARAM.SFO");
@@ -133,9 +241,7 @@ ImportedSave import_save(const fs::path &source, const fs::path &sd, bool replac
     result.title = sfo_string(sfo, "SAVEDATA_TITLE");
     result.detail = sfo_string(sfo, "SAVEDATA_DETAIL");
     if (!is_slot(result.slot)) throw std::runtime_error("This save is not from the North American version of the game (ULUS-10512).");
-    // The folder name decides, as on a PSP: players rename it to move a save to another slot.
-    const auto folder = (source.has_filename() ? source : source.parent_path()).filename().u8string();
-    if (const std::string name(folder.begin(), folder.end()); is_slot(name)) result.slot = name;
+    result.slot = slot_of(source, result.slot);
 
     // Byte 0 of SAVEDATA_PARAMS tells how the save is protected. 0 or no entry: PPSSPP with
     // encryption turned off, or P3P3DS itself.
@@ -159,36 +265,43 @@ ImportedSave import_save(const fs::path &source, const fs::path &sd, bool replac
     if (!fs::is_directory(sd / "p3p3ds", ec))
         throw std::runtime_error("There is no p3p3ds folder here. Choose the SD card that P3P3DS is installed on.");
     const fs::path target = sd / "p3p3ds" / "ms0" / "PSP" / "SAVEDATA" / result.slot;
-    const bool occupied = fs::exists(target, ec);
-    if (occupied && fs::equivalent(source, target, ec)) throw std::runtime_error("This save is already on the SD card.");
-    if (occupied && !replace) throw SlotOccupied("The SD card already has a save in slot " + result.slot + ".");
+    result.replaced = install_folder(source, target, {{profile::kSaveFile, &data}, {"PARAM.SFO", &sfo}}, replace,
+                                     "The SD card already has a save in slot " + result.slot + ".", "This save is already on the SD card.");
+    return result;
+}
 
-    // A complete copy first, then the folders are swapped: a full card leaves the old save.
-    const auto fresh = with_suffix(target, ".new"), old = with_suffix(target, ".old");
-    try {
-        fs::remove_all(fresh);
-        fs::create_directories(fresh);
-        write_file(fresh / profile::kSaveFile, data);
-        write_file(fresh / "PARAM.SFO", sfo);
-        for (const char *name : {"ICON0.PNG", "ICON1.PMF", "PIC1.PNG", "SND0.AT3"})
-            if (const auto extra = read_file(source / name); !extra.empty()) write_file(fresh / name, extra);
-        if (occupied) {
-            fs::remove_all(old);
-            fs::rename(target, old);
-        }
-        fs::rename(fresh, target, ec);
-        if (ec) {
-            if (occupied) fs::rename(old, target);
-            throw std::runtime_error("Cannot write to the SD card. Is it full or write-protected?");
-        }
-    } catch (const fs::filesystem_error &) {
-        fs::remove_all(fresh, ec);
-        throw std::runtime_error("Cannot write to the SD card. Is it full or write-protected?");
-    } catch (...) {
-        fs::remove_all(fresh, ec);
-        throw;
-    }
-    result.replaced = occupied;
+ExportedSave export_save(const fs::path &source, const fs::path &destination, bool replace) {
+    const auto sfo = read_file(source / "PARAM.SFO");
+    const auto data = read_file(source / profile::kSaveFile);
+    if (sfo.empty() || data.empty())
+        throw std::runtime_error("This folder has no Persona 3 Portable save. Choose the save's own folder on the SD card, for "
+                                 "example p3p3ds/ms0/PSP/SAVEDATA/ULUS10512DATA00.");
+    ExportedSave result;
+    result.slot = sfo_string(sfo, "SAVEDATA_DIRECTORY");
+    result.title = sfo_string(sfo, "SAVEDATA_TITLE");
+    result.detail = sfo_string(sfo, "SAVEDATA_DETAIL");
+    if (!is_slot(result.slot)) throw std::runtime_error("This save is not from the North American version of the game (ULUS-10512).");
+    result.slot = slot_of(source, result.slot);
+    if (const auto params = sfo_find(sfo, "SAVEDATA_PARAMS"); params.size && sfo[params.at] != 0)
+        throw std::runtime_error("This save is already encrypted: it comes from a PSP or PPSSPP and can be copied there as it is.");
+    if (data.size() > profile::kSaveSize) throw std::runtime_error("The save has an unexpected size.");
+
+    // A memory stick (or PPSSPP's memstick folder) or its PSP/SAVEDATA folder.
+    std::error_code ec;
+    fs::path saves = destination;
+    if (fs::is_directory(destination / "PSP" / "SAVEDATA", ec)) saves = destination / "PSP" / "SAVEDATA";
+    if (!fs::is_directory(saves, ec))
+        throw std::runtime_error("This folder does not exist. Choose PSP/SAVEDATA on the memory stick, or PPSSPP's "
+                                 "memstick/PSP/SAVEDATA folder.");
+
+    std::array<std::uint8_t, 16> header;
+    std::random_device random;
+    for (auto &b : header) b = static_cast<std::uint8_t>(random());
+    const auto encrypted = encrypt_save(data, profile::kSaveKey, header.data());
+    const auto param_sfo = psp_param_sfo(sfo, encrypted.checksum);
+    result.folder = saves / result.slot;
+    result.replaced = install_folder(source, result.folder, {{profile::kSaveFile, &encrypted.file}, {"PARAM.SFO", &param_sfo}}, replace,
+                                     "This folder already has a save in slot " + result.slot + ".", "This save is already in this folder.");
     return result;
 }
 
