@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Mod Support audit (#235, 2026-12-13)
+
+- [VERIFIED] `profiles/p3p/config/mod_support.hpp` sizes work areas by TOC below volatile RAM. `mod_cpk.hpp` rejects a first-sector-only archive accepted by 5ddecc1. See VERIFICATION.md for memory, timing, timeout and translation evidence.
+- [VERIFIED] Release CTest passed 52 tests, with p3p_builder_update_notice skipped. Ten local ISO cases include masked and large indexes, four simultaneous CPKs, loose priority and original fallback. `p3p_mod_validation` also runs without a game. The devkitARM 3DSX built. Bootstrap passed and both 20M-dispatch runs reproduced the event and WAV hashes from 5ddecc1 (see below).
+- [UNVERIFIED] Hardware performance, arbitrary compressed payload contents and complete translation coverage.
+
 ## Native Mod Support (#231, 2026-12-13)
 
 - [VERIFIED] Based on ca1fa59, the new `profiles/p3p/config/mod_support.hpp` registers layers through the original guest binder. The old INI, xdelta files, selection, converter and SDK patch list are gone. No third-party patch is required. This supersedes the release blocker below.

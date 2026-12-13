@@ -140,6 +140,8 @@ sdmc:/p3p3ds/mods/mod.cpk, mod1-3.cpk  mod archives
 disc0:/PSP_GAME/USRDIR/umd0.cpk, umd1.cpk   original archives
 ```
 
+Direct loading requires a named CPK with a complete TOC header, including `TocSize`. Its index and workspace must fit in the remaining 4 MiB shared by the mod layers. Invalid or oversized indexes are skipped. For other layouts, try **Install mod** in Builder and check its report for unresolved files.
+
 On PC, `--mods <dir>` maps `ms0:/PSP/P3P` to a folder. Translations may need more than files (fonts, encoding tables, `.bmd`/`.bf` scripts, executable hooks).
 
 ## Repository structure

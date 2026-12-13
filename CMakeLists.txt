@@ -351,6 +351,12 @@ add_executable(test_threadman_sync tests/test_threadman_sync.cpp)
 target_link_libraries(test_threadman_sync PRIVATE p3p3ds_core)
 add_test(NAME p3p_threadman_sync COMMAND test_threadman_sync)
 
+add_executable(test_mod_support tests/test_mod_support.cpp)
+target_link_libraries(test_mod_support PRIVATE p3p3ds_core Threads::Threads)
+add_test(NAME p3p_mod_validation
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mod_support.py"
+            $<TARGET_FILE:test_mod_support>)
+
 add_executable(test_iofilemgr tests/test_iofilemgr.cpp)
 target_link_libraries(test_iofilemgr PRIVATE p3p3ds_core Threads::Threads)
 add_test(NAME p3p_iofilemgr COMMAND test_iofilemgr)
