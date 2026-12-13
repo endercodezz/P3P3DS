@@ -27,9 +27,6 @@
   <data name="Backup" xml:space="preserve"><value>The previous slot is kept in a folder ending in .old.</value></data>
   <data name="Launcher" xml:space="preserve"><value>Launcher</value></data>
   <data name="AutoUpdate" xml:space="preserve"><value>Check for updates on startup and download them automatically</value></data>
-  <data name="CheckLauncher" xml:space="preserve"><value>Check and install on exit</value></data>
-  <data name="BuilderRuntime" xml:space="preserve"><value>Builder and runtime</value></data>
-  <data name="CheckBuilder" xml:space="preserve"><value>Check Builder</value></data>
   <data name="Releases" xml:space="preserve"><value>All releases</value></data>
   <data name="Empty" xml:space="preserve"><value>No activity yet.</value></data>
   <data name="Refresh" xml:space="preserve"><value>Refresh</value></data>
@@ -41,14 +38,9 @@
   <data name="Save" xml:space="preserve"><value>Save settings</value></data>
   <data name="Saved" xml:space="preserve"><value>Settings saved.</value></data>
   <data name="GetTools" xml:space="preserve"><value>Get devkitPro</value></data>
-  <data name="UnknownVersion" xml:space="preserve"><value>Check for available releases.</value></data>
   <data name="Installed" xml:space="preserve"><value>Installed  {0}</value></data>
-  <data name="Latest" xml:space="preserve"><value>Latest release  {0}</value></data>
   <data name="Preparing" xml:space="preserve"><value>Preparing…</value></data>
-  <data name="Unavailable" xml:space="preserve"><value>unavailable</value></data>
   <data name="Finished" xml:space="preserve"><value>Completed  {0}</value></data>
-  <data name="Offline" xml:space="preserve"><value>GitHub did not respond.</value></data>
-  <data name="Checked" xml:space="preserve"><value>Update check complete.</value></data>
   <data name="Copying" xml:space="preserve"><value>Copying to the SD card…</value></data>
   <data name="InstalledSD" xml:space="preserve"><value>Installed to the SD card.</value></data>
   <data name="Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
@@ -56,7 +48,6 @@
   <data name="Portable" xml:space="preserve"><value>Development build: updates work in the released launcher.</value></data>
   <data name="Checking" xml:space="preserve"><value>Checking for updates…</value></data>
   <data name="UpToDate" xml:space="preserve"><value>Your launcher is up to date.</value></data>
-  <data name="Downloading" xml:space="preserve"><value>Downloading the update…</value></data>
   <data name="Ready" xml:space="preserve"><value>Version {0} is ready. Restart to install it, or it installs when you quit.</value></data>
   <data name="DownloadCancelled" xml:space="preserve"><value>Download cancelled.</value></data>
   <data name="UpdateFailed" xml:space="preserve"><value>Update check failed. {0}</value></data>
@@ -84,7 +75,6 @@
   <data name="Log" xml:space="preserve"><value>Log</value></data>
   <data name="Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
-  <data name="Back" xml:space="preserve"><value>Back</value></data>
   <data name="Busy" xml:space="preserve"><value>Wait for the operation to finish or cancel the build.</value></data>
   <data name="Quit" xml:space="preserve"><value>Quit</value></data>
   <data name="Confirm" xml:space="preserve"><value>Confirm</value></data>
@@ -96,7 +86,6 @@
   <data name="LogHint" xml:space="preserve"><value>Review recent Builder activity.</value></data>
   <data name="SettingsHint" xml:space="preserve"><value>Configure the Builder, devkitPro and compiler.</value></data>
   <data name="Version" xml:space="preserve"><value>beta {0}</value></data>
-  <data name="Platform" xml:space="preserve"><value>New Nintendo 3DS</value></data>
   <data name="SelectKey" xml:space="preserve"><value>↑ ↓</value></data>
   <data name="ConfirmKey" xml:space="preserve"><value>Enter</value></data>
   <data name="BackKey" xml:space="preserve"><value>Esc</value></data>
@@ -104,8 +93,6 @@
   <data name="ToolsName" xml:space="preserve"><value>devkitPro</value></data>
   <data name="PackExtension" xml:space="preserve"><value>.cpk</value></data>
   <data name="Seconds" xml:space="preserve"><value>{0}   {1:P0}</value></data>
-  <data name="BuilderName" xml:space="preserve"><value>P3P3DS-Builder</value></data>
-  <data name="Profile" xml:space="preserve"><value>ULUS-10512</value></data>
   <data name="Game" xml:space="preserve"><value>Persona 3 Portable</value></data>
   <data name="Region" xml:space="preserve"><value>ULUS-10512  /  PSP  →  New 3DS</value></data>
   <data name="IsoShort" xml:space="preserve"><value>Image</value></data>
@@ -137,4 +124,8 @@
   <data name="WhatsNew" xml:space="preserve"><value>What's new in v{0}</value></data>
   <data name="LanguageSetting" xml:space="preserve"><value>Language</value></data>
   <data name="SystemLanguage" xml:space="preserve"><value>As in the system</value></data>
+  <data name="UnsafeLink" xml:space="preserve"><value>Only web links (http, https) can be opened: {0}</value></data>
+  <data name="NoFolder" xml:space="preserve"><value>The folder does not exist or is not a full path: {0}</value></data>
+  <data name="Range" xml:space="preserve"><value>{0}: from {1} to {2}.</value></data>
+  <data name="BadEvent" xml:space="preserve"><value>The Builder sent a message the launcher cannot read.</value></data>
 </root>

@@ -9,9 +9,9 @@ using P3P3DS.Launcher;
 static string Placeholders(string text) =>
     string.Join(",", System.Text.RegularExpressions.Regex.Matches(text, @"\{\d[^}]*\}").Select(m => m.Value).Order());
 
-static void Assert(bool ok)
+static void Assert(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
 {
-    if (!ok) throw new Exception("Launcher regression");
+    if (!ok) throw new Exception($"Launcher regression at line {line}");
 }
 
 if (args.Contains("--progress-json"))
@@ -46,7 +46,7 @@ foreach (var culture in new[] { "en", "ru" })
     {
         var window = new LauncherWindow(true) { Width = width, Height = height };
         window.Show();
-        Assert(Updates.Repository.StartsWith("https://github.com/"));
+        Assert(Product.Repository.StartsWith("https://github.com/"));
         window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
         window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         Assert(window.CurrentPage == Screen.Mods);
@@ -89,7 +89,7 @@ foreach (var culture in new[] { "en", "ru" })
         <!-- hidden --><b>tag dropped</b>
         """;
     var opened = new List<string>();
-    var doc = (Avalonia.Controls.StackPanel)Markdown.Render(notes, opened.Add, Updates.Repository);
+    var doc = (Avalonia.Controls.StackPanel)Markdown.Render(notes, opened.Add, Product.Repository);
     var blocks = doc.Children;
     var all = doc.GetLogicalDescendants().ToList();
     static IEnumerable<Avalonia.Controls.Documents.Inline> Flat(IEnumerable<Avalonia.Controls.Documents.Inline> inlines) =>
@@ -100,7 +100,7 @@ foreach (var culture in new[] { "en", "ru" })
     Assert(Plain(heading) == "What's new" && heading.FontWeight == Avalonia.Media.FontWeight.Bold);
     var links = runs.OfType<Markdown.LinkRun>().ToList();
     Assert(links.Select(l => l.Text).SequenceEqual(["the guide", "#174", "https://example.com/a"]));
-    Assert(links[1].Url == Updates.Repository + "/issues/174");
+    Assert(links[1].Url == Product.Repository + "/issues/174");
     Assert(Plain((Avalonia.Controls.TextBlock)blocks[1]).Contains("snake_case_name"));
     Assert(!runs.OfType<Avalonia.Controls.Documents.Run>().Any(r => r.Text!.Contains("hidden") || r.Text.Contains("<b>") || r.Text.Contains("alert")));
     Assert(all.OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == "python tools/build.py"));
@@ -112,7 +112,7 @@ foreach (var culture in new[] { "en", "ru" })
         var window = new LauncherWindow(true) { Width = 1200, Height = 1100 };
         window.Show();
         window.Navigate(Screen.Versions);
-        window.ShowNotes(Updates.Version, notes);
+        window.ShowNotes(Product.Version, notes);
         Dispatcher.UIThread.RunJobs();
         using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
         frame.Save(Path.Combine(output, $"{culture}-notes.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
@@ -131,10 +131,14 @@ foreach (var culture in new[] { "en", "ru" })
     Dispatcher.UIThread.RunJobs();
     var picker = window.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
     Assert(picker.SelectedIndex == 0 && picker.ItemCount == 3);
+    LauncherWindow? opened = null;
+    using var subscription = Avalonia.Controls.Window.WindowOpenedEvent.AddClassHandler<LauncherWindow>(
+        (sender, _) => opened = sender);
     picker.SelectedIndex = 2;
     Dispatcher.UIThread.RunJobs();
-    Assert(!window.IsVisible && CultureInfo.CurrentUICulture.Name == "ru");
-    var next = window.SwitchLanguage("ru")!; // already Russian: reopening again must also work
+    Assert(window.ClosedForUpdates && !window.IsVisible && CultureInfo.CurrentUICulture.Name == "ru");
+    var next = opened ?? throw new Exception("Language picker did not reopen the window");
+    Assert(window.SwitchLanguage("en") == null && !next.ClosedForUpdates);
     next.Width = 1200; next.Height = 720;
     Dispatcher.UIThread.RunJobs();
     Assert(next.CurrentPage == Screen.Settings);
@@ -144,6 +148,7 @@ foreach (var culture in new[] { "en", "ru" })
     using var frame = next.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
     frame.Save(Path.Combine(output, "ru-language.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
     next.Close();
+    Assert(next.ClosedForUpdates);
     Strings.Use("");
 }
 CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
@@ -198,11 +203,75 @@ await Builder.Install(s, false, default);
 Assert(File.ReadAllText(Path.Combine(s.Sd, "3ds", "p3p3ds.3dsx")) == "build");
 try { await Builder.Install(s, false, default); Assert(false); }
 catch (IOException) { }
+// Hardening (#230): what reaches the shell, the Builder protocol, argument ranges and size limits.
+static void Throws<TException>(Action action) where TException : Exception
+{
+    try { action(); }
+    catch (TException) { return; }
+    throw new Exception("Launcher regression: expected " + typeof(TException).Name);
+}
+var program = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "calc.exe");
+foreach (var link in new[] { "javascript:alert(1)", new Uri(program).AbsoluteUri, program, "calc", "ms-settings:", "//example.com", "" })
+    Throws<ArgumentException>(() => Shell.SafeLink(link));
+Assert(Shell.SafeLink("https://github.com/endercodezz").Scheme == "https");
+foreach (var folder in new[] { Product.ToolsFolder, Path.Combine(scratch, "missing"), s.Iso })
+    Throws<DirectoryNotFoundException>(() => Shell.ExistingFolder(folder));
+Assert(Shell.ExistingFolder(scratch) == Path.GetFullPath(scratch));
+foreach (var line in new[] { "not json", "[1,2]", "{\"event\":\"start\",\"protocol\":\"one\"}",
+             "{\"event\":\"start\",\"protocol\":1}", new string('x', Product.ProtocolLineLimit + 1) })
+    Throws<InvalidDataException>(() => new Protocol().Read(line, (_, _) => { }));
+var events = new Protocol();
+events.Read("{\"event\":\"start\",\"protocol\":1,\"builder\":\"0.4.2\"}", (_, _) => { });
+var clamped = new List<double>();
+events.Read("{\"event\":\"progress\",\"fraction\":7,\"step\":\"a\"}", (_, f) => clamped.Add(f));
+events.Read("{\"event\":\"progress\",\"fraction\":-3,\"step\":\"b\"}", (_, f) => clamped.Add(f));
+Assert(clamped.SequenceEqual([1.0, 0.0]));
+Throws<InvalidDataException>(() => events.Read("{\"event\":\"surprise\"}", (_, _) => { }));
+Throws<ArgumentOutOfRangeException>(() => new Request(TaskKind.Textures, scratch, Size: Product.MinTextureSize - 1).Arguments(s));
+Throws<ArgumentOutOfRangeException>(() => new Request(TaskKind.Textures, scratch, Size: Product.MaxTextureSize + 1).Arguments(s));
+Throws<ArgumentOutOfRangeException>(() => new Request(TaskKind.Build).Arguments(new Settings { Iso = s.Iso, Jobs = Product.MaxJobs + 1 }));
+Throws<ArgumentException>(() => new Request(TaskKind.Import, Path.Combine("relative", "save")).Arguments(s));
+try { await Builder.Run(new Settings { BuilderFolder = "relative", Sd = scratch }, new(TaskKind.Import, scratch), (_, _) => { }, default); Assert(false); }
+catch (FileNotFoundException) { }
+var tail = await Builder.Tail(new StringReader(new string('a', 200_000) + "END"), 1000);
+Assert(tail.Length == 1000 && tail.EndsWith("END"));
+File.WriteAllText(Settings.Log, new string('l', (int)Product.LogLimit + 1));
+Settings.OpenLog().Dispose();
+Assert(new FileInfo(Settings.Log + ".1").Length > Product.LogLimit && new FileInfo(Settings.Log).Length == 0);
+using (var release = System.Text.Json.JsonDocument.Parse("{\"body\":null}")) Assert(ReleaseNotes.Body(release.RootElement) == null);
+using (var release = System.Text.Json.JsonDocument.Parse("{\"body\":\"" + new string('n', Product.NotesLimit + 10) + "\"}"))
+    Assert(ReleaseNotes.Body(release.RootElement)!.Length == Product.NotesLimit);
+using (var release = System.Text.Json.JsonDocument.Parse("[]")) Assert(ReleaseNotes.Body(release.RootElement) == null);
+File.WriteAllText(Settings.Config, "{\"Language\":null}");
+Throws<System.Text.Json.JsonException>(() => Settings.Load());
+File.Delete(Settings.Config);
+var updates = new Updates();
+var shutdown = updates.Shutdown;
+updates.Stop();
+Assert(shutdown.IsCancellationRequested);
+await updates.Check();
+Assert(updates.Now == Updates.State.Idle);
+Assert(ReleaseNotes.Address("0.4.2/../../x").AbsoluteUri.EndsWith("/releases/tags/v0.4.2%2F..%2F..%2Fx"));
+Environment.SetEnvironmentVariable(Product.FeedVariable, "relative-feed");
+Assert(Updates.Source() is Velopack.Sources.GithubSource);
+Environment.SetEnvironmentVariable(Product.FeedVariable, scratch);
+Assert(Updates.Source() is Velopack.Sources.SimpleFileSource);
+Environment.SetEnvironmentVariable(Product.FeedVariable, null);
+// Hostile nesting renders as text instead of overflowing the stack.
+Markdown.Render(new string('>', 20_000) + " deep", _ => { });
+Markdown.Render(string.Join("\n", Enumerable.Range(0, 3000).Select(i => new string(' ', i * 2) + "- item")), _ => { });
+Markdown.Render(string.Concat(Enumerable.Repeat("**a *b ~~c ", 3000)) + string.Concat(Enumerable.Repeat(" c~~ b* a**", 3000)), _ => { });
+foreach (var screen in Enum.GetValues<Screen>())
+{
+    Strings.T(screen.ToString());
+    if (screen != Screen.Home) Strings.T(screen + "Hint");
+}
+
 if (args.Length > 1)
 {
     s.BuilderFolder = Path.GetFullPath(args[1]);
     try { await Builder.Run(s, new(TaskKind.Build), (_, _) => { }, default); Assert(false); }
     catch (InvalidDataException ex) { Console.WriteLine("Real Builder rejected fixture: " + ex.Message); }
 }
-Console.WriteLine("PASS • 7 screens in 2 languages and 3 sizes, motion and memory, Builder events, cancellation, SD staging and conflict");
+Console.WriteLine("PASS • 7 screens in 2 languages and 3 sizes, motion and memory, Builder events, cancellation, SD staging and conflict, hardening");
 return 0;

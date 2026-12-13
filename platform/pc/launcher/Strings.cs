@@ -6,7 +6,7 @@ namespace P3P3DS.Launcher;
 
 internal static class Strings
 {
-    private static readonly ResourceManager Resources = new(typeof(Strings).Namespace + ".Texts", typeof(Strings).Assembly);
+    static readonly ResourceManager Resources = new(typeof(Strings).Namespace + ".Texts", typeof(Strings).Assembly);
 
     static readonly CultureInfo SystemCulture = CultureInfo.CurrentUICulture;
 
@@ -45,10 +45,10 @@ internal static class Strings
     }
 
     // The texts of one translation only, without falling back to the neutral ones.
-    internal static Dictionary<string, string> Keys(System.Globalization.CultureInfo culture)
+    internal static Dictionary<string, string> Keys(CultureInfo culture)
     {
         var set = Resources.GetResourceSet(culture, true, false)
-            ?? Resources.GetResourceSet(System.Globalization.CultureInfo.InvariantCulture, true, false)!;
+            ?? Resources.GetResourceSet(CultureInfo.InvariantCulture, true, false)!;
         return set.Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string)e.Value!);
     }
 }

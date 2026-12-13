@@ -64,6 +64,21 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build -j4 --output-on-failure --timeout 1800
 
+  launcher:
+    name: Launcher headless tests (Windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and exercise the Launcher
+        shell: pwsh
+        run: |
+          dotnet build tests/launcher -c Release --artifacts-path build/launcher --configfile platform/pc/launcher/NuGet.Config
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./build/launcher/bin/Launcher.Tests/release/Launcher.Tests.exe build/launcher/screens
+
   windows:
     name: Windows host build + tests
     runs-on: windows-2022

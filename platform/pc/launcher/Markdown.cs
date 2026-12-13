@@ -15,19 +15,28 @@ namespace P3P3DS.Launcher;
 // #123 issue references. Raw HTML is dropped, not interpreted; links open only http(s) URLs.
 internal static partial class Markdown
 {
-    static readonly Color HoverColor = Color.Parse("#8CF0FF");
-    static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace");
+    // Deeper quotes, lists or emphasis render as plain text: hostile notes cannot exhaust the stack.
+    internal const int MaxDepth = 12;
+
+    // What every block needs: where links go and which repository #123 refers to.
+    sealed record Context(Action<string> Open, string Repository);
 
     internal static Control Render(string text, Action<string> open, string repository = "")
     {
         var root = new StackPanel { Spacing = 10 };
+        if (text.Length > Product.NotesLimit) text = text[..Product.NotesLimit];
         var lines = Comment().Replace(text.Replace("\r\n", "\n").Replace('\r', '\n'), "").Split('\n');
-        Blocks(lines, 0, lines.Length, root, open, repository);
+        Blocks(lines, 0, lines.Length, root, new Context(open, repository), 0);
         return root;
     }
 
-    static void Blocks(string[] lines, int from, int to, StackPanel target, Action<string> open, string repository)
+    static void Blocks(string[] lines, int from, int to, StackPanel target, Context ctx, int depth)
     {
+        if (depth > MaxDepth)
+        {
+            target.Children.Add(new TextBlock { Text = string.Join("\n", lines[from..to]), FontSize = 14, Foreground = Look.Muted, TextWrapping = TextWrapping.Wrap });
+            return;
+        }
         var i = from;
         while (i < to)
         {
@@ -44,14 +53,14 @@ internal static partial class Markdown
                 {
                     Background = Look.Panel, BorderBrush = Look.Line, BorderThickness = new(1), CornerRadius = new(3),
                     Padding = new(12, 9),
-                    Child = new TextBlock { Text = string.Join("\n", code), FontFamily = Mono, FontSize = 12.5, Foreground = Look.Ink, TextWrapping = TextWrapping.Wrap }
+                    Child = new TextBlock { Text = string.Join("\n", code), FontFamily = Look.Mono, FontSize = 12.5, Foreground = Look.Ink, TextWrapping = TextWrapping.Wrap }
                 });
                 continue;
             }
             if (Heading().Match(line) is { Success: true } heading)
             {
                 var level = heading.Groups[1].Length;
-                var block = Paragraph(heading.Groups[2].Value.TrimEnd('#', ' '), open, repository, level switch { 1 => 22, 2 => 18, _ => 15.5 }, Look.Ink);
+                var block = Paragraph(heading.Groups[2].Value.TrimEnd('#', ' '), ctx, level switch { 1 => 22, 2 => 18, _ => 15.5 }, Look.Ink);
                 block.FontWeight = FontWeight.Bold;
                 block.Margin = new(0, target.Children.Count == 0 ? 0 : 6, 0, 0);
                 target.Children.Add(block);
@@ -74,18 +83,18 @@ internal static partial class Markdown
                 }
                 var inner = new StackPanel { Spacing = 8 };
                 var array = quote.ToArray();
-                Blocks(array, 0, array.Length, inner, open, repository);
+                Blocks(array, 0, array.Length, inner, ctx, depth + 1);
                 target.Children.Add(new Border { BorderBrush = Look.Accent, BorderThickness = new(3, 0, 0, 0), Padding = new(12, 2, 0, 2), Child = inner });
                 continue;
             }
             if (Item().IsMatch(line))
             {
-                i = List(lines, i, to, target, open, repository);
+                i = List(lines, i, to, target, ctx, depth);
                 continue;
             }
             if (trimmed.StartsWith('|') && i + 1 < to && TableRule().IsMatch(lines[i + 1]))
             {
-                i = Table(lines, i, to, target, open, repository);
+                i = Table(lines, i, to, target, ctx);
                 continue;
             }
             // A paragraph runs to a blank line or the start of another block. GitHub keeps
@@ -97,7 +106,7 @@ internal static partial class Markdown
                 if (l.Trim().Length == 0 || (paragraph.Count > 0 && Starts(l))) break;
                 paragraph.Add(l.Trim());
             }
-            target.Children.Add(Paragraph(string.Join("\n", paragraph), open, repository, 14, Look.Muted));
+            target.Children.Add(Paragraph(string.Join("\n", paragraph), ctx, 14, Look.Muted));
         }
     }
 
@@ -109,7 +118,7 @@ internal static partial class Markdown
 
     static int Indent(string line) => line.Length - line.TrimStart().Length;
 
-    static int List(string[] lines, int i, int to, StackPanel target, Action<string> open, string repository)
+    static int List(string[] lines, int i, int to, StackPanel target, Context ctx, int depth)
     {
         var list = new StackPanel { Spacing = 5 };
         var baseIndent = Indent(lines[i]);
@@ -160,7 +169,7 @@ internal static partial class Markdown
             }
             content[0] = first;
             var array = content.ToArray();
-            Blocks(array, 0, array.Length, bodyPanel, open, repository);
+            Blocks(array, 0, array.Length, bodyPanel, ctx, depth + 1);
             Grid.SetColumn(bodyPanel, 1);
             list.Children.Add(new Grid { ColumnDefinitions = new("22,*"), Children = { bullet, bodyPanel } });
             while (i < to && lines[i].Trim().Length == 0 && i + 1 < to && Item().IsMatch(lines[i + 1]) && Indent(lines[i + 1]) == baseIndent) i++;
@@ -177,7 +186,7 @@ internal static partial class Markdown
         return [.. Regex.Split(t, @"(?<!\\)\|").Select(c => c.Trim().Replace("\\|", "|"))];
     }
 
-    static int Table(string[] lines, int i, int to, StackPanel target, Action<string> open, string repository)
+    static int Table(string[] lines, int i, int to, StackPanel target, Context ctx)
     {
         var header = Cells(lines[i]);
         var rows = new List<string[]> { header };
@@ -190,7 +199,7 @@ internal static partial class Markdown
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             for (int c = 0; c < header.Length; c++)
             {
-                var cell = Paragraph(c < rows[r].Length ? rows[r][c] : "", open, repository, 13.5, r == 0 ? Look.Ink : Look.Muted);
+                var cell = Paragraph(c < rows[r].Length ? rows[r][c] : "", ctx, 13.5, r == 0 ? Look.Ink : Look.Muted);
                 if (r == 0) cell.FontWeight = FontWeight.Bold;
                 var border = new Border
                 {
@@ -206,13 +215,13 @@ internal static partial class Markdown
         return i;
     }
 
-    internal static TextBlock Paragraph(string text, Action<string> open, string repository, double size, IBrush color)
+    static TextBlock Paragraph(string text, Context ctx, double size, IBrush color)
     {
         var block = new TextBlock { FontSize = size, Foreground = color, TextWrapping = TextWrapping.Wrap, LineSpacing = size * .3 };
         block.Inlines ??= new InlineCollection();
         var links = new Dictionary<IBrush, LinkRun>();
-        foreach (var inline in Inlines(text, links, repository, size)) block.Inlines.Add(inline);
-        if (links.Count > 0) Clickable(block, links, open);
+        foreach (var inline in Inlines(text, links, ctx.Repository, size, 0)) block.Inlines.Add(inline);
+        if (links.Count > 0) Clickable(block, links, ctx.Open);
         return block;
     }
 
@@ -250,7 +259,7 @@ internal static partial class Markdown
             if (link == hover) return;
             if (hover?.Foreground is SolidColorBrush old) old.Color = Look.AccentColor;
             hover = link;
-            if (link?.Foreground is SolidColorBrush now) now.Color = HoverColor;
+            if (link?.Foreground is SolidColorBrush now) now.Color = Look.AccentHoverColor;
             block.Cursor = link == null ? Cursor.Default : new Cursor(StandardCursorType.Hand);
             ToolTip.SetTip(block, link?.Url);
         }
@@ -265,7 +274,7 @@ internal static partial class Markdown
     }
 
     // Inline parsing, left to right: the earliest match of any inline form wins.
-    static IEnumerable<Inline> Inlines(string text, Dictionary<IBrush, LinkRun> links, string repository, double size)
+    static IEnumerable<Inline> Inlines(string text, Dictionary<IBrush, LinkRun> links, string repository, double size, int depth)
     {
         var plain = new StringBuilder();
         IEnumerable<Inline> Flush()
@@ -291,7 +300,7 @@ internal static partial class Markdown
                 if (close > 0)
                 {
                     foreach (var r in Flush()) yield return r;
-                    yield return new Run(text[(i + ticks)..close].Trim()) { FontFamily = Mono, FontSize = size * .9, Foreground = Look.AccentHover, Background = Look.Panel };
+                    yield return new Run(text[(i + ticks)..close].Trim()) { FontFamily = Look.Mono, FontSize = size * .9, Foreground = Look.AccentHover, Background = Look.Panel };
                     i = close + ticks;
                     continue;
                 }
@@ -337,7 +346,7 @@ internal static partial class Markdown
                 i += reference.Length;
                 continue;
             }
-            if (c is '*' or '_' or '~')
+            if (c is '*' or '_' or '~' && depth < MaxDepth)
             {
                 var run = 1;
                 while (i + run < text.Length && text[i + run] == c) run++;
@@ -353,7 +362,7 @@ internal static partial class Markdown
                         : run == 1 ? new Italic() : new Bold();
                     var target = span;
                     if (c != '~' && run == 3) { var italic = new Italic(); span.Inlines.Add(italic); target = italic; }
-                    foreach (var inner in Inlines(text[(i + run)..close], links, repository, size)) target.Inlines.Add(inner);
+                    foreach (var inner in Inlines(text[(i + run)..close], links, repository, size, depth + 1)) target.Inlines.Add(inner);
                     yield return span;
                     i = close + run;
                     continue;
@@ -414,10 +423,11 @@ internal static partial class Markdown
 
     static Inline Link(string label, string url, Dictionary<IBrush, LinkRun> links)
     {
-        var safe = Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
-        if (!safe) return new Run(label);
+        Uri uri;
+        try { uri = Shell.SafeLink(url); }
+        catch (ArgumentException) { return new Run(label); }
         var brush = new SolidColorBrush(Look.AccentColor);
-        var link = new LinkRun(label, uri!.AbsoluteUri) { Foreground = brush, TextDecorations = TextDecorations.Underline };
+        var link = new LinkRun(label, uri.AbsoluteUri) { Foreground = brush, TextDecorations = TextDecorations.Underline };
         links[brush] = link;
         return link;
     }

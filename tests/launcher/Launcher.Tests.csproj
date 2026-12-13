@@ -9,4 +9,12 @@
     <ProjectReference Include="../../platform/pc/launcher/P3P3DS.Launcher.csproj" />
     <PackageReference Include="Avalonia.Headless" Version="12.2.1" />
   </ItemGroup>
+  <!-- Native AOT omits the referenced project's loose satellite assemblies.
+       Mirror the Launcher publish layout for language discovery. -->
+  <Target Name="CopyLauncherTranslations" AfterTargets="Publish" Condition="'$(PublishAot)' == 'true'">
+    <ItemGroup>
+      <Translation Include="$(TargetDir)**/P3P3DS.Launcher.resources.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Translation)" DestinationFolder="$(PublishDir)%(Translation.RecursiveDir)" />
+  </Target>
 </Project>
