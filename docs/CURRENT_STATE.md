@@ -2,6 +2,11 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Sequential AOT chaining evaluated (#209, part of #148, 2026-12-13)
+
+- [VERIFIED] PC production first battle, eight paired runs. The prototype reduced outer dispatch iterations by 13.91% but won only three pairs (mean 2.031 s baseline vs 2.071 s chained). The three busiest source units added 1,385 bytes of ARM object text in total. Keep the existing path. [UNVERIFIED] Console speed and stack high water. See [measurements and reproduction](VERIFICATION.md#sequential-chaining-experiment-209-2026-12-13).
+- [VERIFIED] Production WAV and PC matched at both vblank endpoints. The diagnostic generator output was identical and two 20M title replays matched (events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`). Next for #148 is the integer-leaf differential in #210.
+
 ## Sequential AOT exit census (#209, part of #148, 2026-12-13)
 
 - [VERIFIED] PC production, first battle, vblanks 22,165 to 32,165. Of 135 static sequential exits, 26 ran in the window, 94,572 crossings in total. The busiest target accounted for 52,152. Temporary counters only. See [VERIFICATION.md](VERIFICATION.md#sequential-aot-unit-exits-209-part-of-148-2026-12-13) for the procedure and hashes.

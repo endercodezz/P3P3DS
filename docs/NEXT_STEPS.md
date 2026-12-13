@@ -17,7 +17,7 @@ Updated 2026-12-13. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 
 [VERIFIED] S0, direct GPR destinations (#207) and Builder profile alignment (#208) are complete. See the #148, #207 and #208 entries in [CURRENT_STATE.md](CURRENT_STATE.md). The 11.6% S0 sample share combines unit entry and dispatch. It cannot be attributed to sequential exits alone.
 
-1. **#209** [VERIFIED] The [S0 window measurement](VERIFICATION.md#sequential-aot-unit-exits-209-part-of-148-2026-12-13) found 94,572 sequential exits. Prototype a guarded chain and count actual outer dispatches saved. Preserve exact entry, overrides, depth limits, invalidation, virtual time and diagnostics. Compare replays, ARM output, stack and battle time before retaining the change.
+1. **#209 complete** [VERIFIED] The [guarded prototype](VERIFICATION.md#sequential-chaining-experiment-209-2026-12-13) reduced outer dispatch iterations by 13.91% without a repeatable first-battle speedup on PC. Keep the existing sequential exits.
 2. **#210** Start with a hot, bounded integer leaf selected by decoded register use. Compare full context, delay slots and memory with the interpreter. Keep observable or unsupported paths on the current backend. Measure ARM context loads/stores, text size, stack and battle time.
 3. **#211** After integer parity, measure repeated RAM checks and FPR traffic separately. Test VRAM, aliases, write watches, alignment, fault PCs and floating-point bits. Require matching replays and compare the first battle in Azahar before S2.
 4. **#212** If S1 pays off, measure host stack peaks and thread lifetimes. Test checked returns and resumption across HLE calls, yields and callbacks with thread tests, title and first-day routes. Decide on fibers from those measurements.
