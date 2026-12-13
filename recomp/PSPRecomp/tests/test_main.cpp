@@ -795,6 +795,47 @@ static void test_automatic_cfg_and_codegen() {
     require(text.find("ctx.set_gpr(") == std::string::npos,
             "Automatic codegen retained set_gpr helper calls instead of direct constant GPR writes");
 
+    // #210: test the direct leaf separately from the unit fallback in the same file.
+    const auto integer_leaf = [&](std::uint32_t branch, std::uint32_t slot, std::uint32_t ret_slot,
+                                  const std::string &flags) {
+        auto fixture = bytes;
+        put32(fixture, 0x80, 0x0085400Au); // movz t0,a0,a1 (preserve t0 on false)
+        put32(fixture, 0x84, branch);
+        put32(fixture, 0x88, slot);
+        put32(fixture, 0x98, ret_slot);
+        { std::ofstream out(elf_path, std::ios::binary);
+          out.write(reinterpret_cast<const char *>(fixture.data()), static_cast<std::streamsize>(fixture.size())); }
+        require(std::system(shell_command(command + flags).c_str()) == 0, "Integer leaf generation failed");
+        std::ifstream generated(generated_dir / "generated_unit_0000.cpp");
+        const std::string source((std::istreambuf_iterator<char>(generated)), {});
+        const auto start = source.find("bool leaf_08804000(");
+        require(start != std::string::npos, "Missing direct integer leaf");
+        return source.substr(start, source.find("\n}", start) - start);
+    };
+    const std::string direct = " --no-transfer-records";
+    const auto locals = direct + " --local-integer-leaves";
+    auto leaf = integer_leaf(0x11000002u, 0x25080001u, 0x01001021u, locals);
+    const auto test = leaf.find("const bool branch_taken = g8 == 0u");
+    const auto increment = leaf.find("g8 = (g8 +");
+    const auto copy = leaf.find("g2 = (g8 + 0u)");
+    const auto flush = leaf.find("ctx.gpr[2] = g2");
+    require(leaf.find("std::uint32_t g8 = ctx.gpr[8]") != std::string::npos &&
+            leaf.find("if (g5 == 0u) g8 = (g4)") != std::string::npos &&
+            test < increment && increment < copy && copy < flush && flush < leaf.find("return true;") && leaf.find("return true;") != std::string::npos &&
+            leaf.find("ctx.gpr[8] = g8") != std::string::npos, "Integer leaf lost a conditional or slot write");
+    leaf = integer_leaf(0x51000002u, 0x25080001u, 0u, locals); // beql
+    require(leaf.find("if (g8 == 0u) {") < leaf.find("g8 = (g8 +") &&
+            leaf.find("g8 = (g8 +") < leaf.find("goto L_08804010;") &&
+            leaf.find("goto L_08804010;") != std::string::npos, "Likely slot escaped taken path");
+    for (const auto &fallback : {
+             integer_leaf(0x11000002u, 0x25080001u, 0u, direct),
+             integer_leaf(0x11000002u, 0x8C800004u, 0u, locals), // lw zero,4(a0)
+             integer_leaf(0x11000002u, 0u, 0xAC820000u, locals), // sw v0,0(a0)
+             integer_leaf(0x1100FFFEu, 0x25080001u, 0u, locals)}) // backward edge
+        require(fallback.find("std::uint32_t g8 =") == std::string::npos &&
+                fallback.find("ctx.gpr[8] = (ctx.gpr[4])") != std::string::npos,
+                "Unsafe or disabled leaf used local registers");
+
     // P3P3DS: an ignored destination must not suppress the load or its fault.
     // Exercise a conditional write and a link visible in the delay slot too.
     auto writes = bytes;

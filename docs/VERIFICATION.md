@@ -8,6 +8,29 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Integer leaf registers (#210)
+
+[VERIFIED] ULUS-10512, base `91333ed`. Run `psp_recomp profiles/p3p/game/eboot.elf --auto <out> 0x08804000 16384 build/generated/patches.txt --native-leaves profiles/p3p/config/native_leaves.txt --no-transfer-records` twice in distinct directories, adding `--local-integer-leaves` on the second run. The experiment changed 484 direct leaf bodies in 80 units. Normal production and transfer-recording output each matched the pre-change generator across 237 units, registry and header. The flag has no effect with transfer records on.
+
+- [VERIFIED] `recomp/PSPRecomp/tools/codegen_main.cpp::LeafRegisters` checks strict leaves up to 64 labels, including separately decoded slots. Only forward conditional branches, integer register operations and returns qualify. A written register keeps its entry value if a conditional write is skipped. `test_automatic_cfg_and_codegen` covers MOVZ, branch-before-slot order, a likely branch, return-slot flush, the default path, a loop and memory accesses in slots.
+- [VERIFIED] Temporary direct-call differential, all 484 changed symbols × 64 inputs = 30,976 cases. Load and relocate the same patched ELF in two runtimes. Use `mt19937(210)`, zero, all ones, sign-bit, low-range and full-range GPR inputs, randomized HI/LO, FPR bits, FCR31, VFPU lanes and controls. Check that the leaf returns true and leaves PC at entry, then apply the caller's return to the sentinel in RA. Compare every context field against `Interpreter::step` through the return, including 645 conditional transfers (256 nonsequential, 389 sequential). Compare all RAM and VRAM after each leaf's batch. No mismatches. The normal diagnostic differential exercises the dispatch path separately.
+
+[VERIFIED] Isolated ARM comparison. Compile the same 484 generated definitions together per variant with devkitARM, the 3DS CMake AOT defines and CPU flags, `-fstack-usage` and the indicated optimization. Count static `ldr*`/`str*` instructions addressed through r1 (context argument on entry) in `arm-none-eabi-objdump -drC`. This proxy excludes multiple-register transfers and other base registers. Text is from `arm-none-eabi-size`, stack is the largest individual GCC frame.
+
+| Flags | r1 loads/stores | Text bytes | Max frame bytes |
+| --- | ---: | ---: | ---: |
+| -Os | 571 → 568 | 12,972 → 12,996 | 4 → 12 |
+| -O2 | 583 → 572 | 13,076 → 13,024 | 4 → 4 |
+
+[VERIFIED] PC production, same first-battle procedure as #209. Two runs per build at each endpoint matched the census WAV hashes, stop PC and outer counts. Eight additional alternating pairs without heartbeat or WAV capture, vblanks 22,165 to 32,165. Mean 2.084 → 2.052 s, six pairs faster, median paired change −0.94%, range −10.33% to +3.42%.
+
+| Window time (ms) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 2117.858 | 2081.401 | 2066.821 | 2016.954 | 2013.578 | 2236.980 | 2116.639 | 2021.752 |
+| Local GPRs | 2099.971 | 2020.844 | 2029.182 | 2085.935 | 1992.840 | 2005.842 | 2100.750 | 2079.841 |
+
+Keep this opt-in. [UNVERIFIED] Speed on New 3DS and whether the small PC difference is attributable to register traffic. The size and stack regression at `-Os` needs investigation before rollout.
+
 ## Sequential chaining experiment (#209, 2026-12-13)
 
 **Decision: keep the dispatcher for sequential exits.** [VERIFIED] Eight paired PC runs on the first-battle route below, alternating baseline-first and prototype-first. Both stopped at vblank 32,165 at `0x08B7FE34`. The prototype won three pairs. Mean window time was 2.031 s baseline and 2.071 s chained, median 1.995 s and 2.049 s. Paired relative changes ranged from −8.66% to +13.21%. These runs establish no repeatable speedup. [UNVERIFIED] New 3DS timing and peak stack usage. The prototype was discarded.

@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Opt-in local integer registers (#210, part of #148, 2026-12-13)
+
+- [VERIFIED] `psp_recomp --auto` with `--no-transfer-records --local-integer-leaves` changed 484 leaf functions. The direct differential passed 30,976 cases. Eight paired PC first-battle windows averaged 2.084 s baseline and 2.052 s with locals. The largest isolated ARM frame at `-Os` grew from 4 to 12 bytes. Keep the option off by default. [UNVERIFIED] New 3DS speed. See [method and results](VERIFICATION.md#integer-leaf-registers-210).
+- [VERIFIED] Release CTest passed 49 tests, skipped `p3p_builder_update_notice`. Bootstrap passed. Two diagnostic 20M title runs stopped at the dispatch limit at `0x08A87150` with identical SHA-256 hashes for events (`633053b2d3845a5c08627106b980ddb46eb92a4bf4b35366ac4a457b6349bdd8`) and WAV (`ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20`).
+- Next: #211 measures RAM checks and FPR traffic. Memory operations and floating-point instructions still exclude a function from local integer lowering.
+
 ## Sequential AOT chaining evaluated (#209, part of #148, 2026-12-13)
 
 - [VERIFIED] PC production first battle, eight paired runs. The prototype reduced outer dispatch iterations by 13.91% but won only three pairs (mean 2.031 s baseline vs 2.071 s chained). The three busiest source units added 1,385 bytes of ARM object text in total. Keep the existing path. [UNVERIFIED] Console speed and stack high water. See [measurements and reproduction](VERIFICATION.md#sequential-chaining-experiment-209-2026-12-13).
