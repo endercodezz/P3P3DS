@@ -141,17 +141,13 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
             }
             entry += std::max<std::uint32_t>(length, 4u) * 4u;
         }
-        // Bind the EBOOT's imports of exported libraries.
-        std::uint32_t bound = 0u;
-        for (const auto &[library, nid, stub] : mm.host_imports()) {
-            if (auto it = module.exports.find({library, nid}); it != module.exports.end()) {
-                g_bound_stubs[stub] = it->second;
-                rt.register_function(stub, &bound_stub, library + "::bound");
-                ++bound;
-            }
-        }
+        // Keep the trace's "bound" count of matching EBOOT imports. Only
+        // StartModule may redirect their stubs (_PrologueModule in uOFW).
+        const auto bound = std::count_if(mm.host_imports().begin(), mm.host_imports().end(), [&](const auto &item) {
+            return module.exports.contains({std::get<0>(item), std::get<1>(item)});
+        });
         rt.event("module_load", {{"result", static_cast<std::uint32_t>(module.uid)}, {"base", module.base},
-            {"size", span}, {"exports", module.exports.size()}, {"bound", bound}, {"start", module.module_start}}, path);
+            {"size", span}, {"exports", module.exports.size()}, {"bound", static_cast<std::uint32_t>(bound)}, {"start", module.module_start}}, path);
         std::cout << "[MODULE LOAD] " << module.name << " base=0x" << std::hex << module.base << " start=0x"
                   << module.module_start << std::dec << " exports=" << module.exports.size() << " bound=" << bound << "\n";
         mm.modules[module.uid] = module;
@@ -182,9 +178,36 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         };
         // uOFW _StartModule: only a relocated (not yet started) module starts.
         if (module.started) { ctx.set_gpr(2, 0x80020001u); return; }
+        // uOFW modulemgr.c: _StartModule maps prologue errors to
+        // SCE_ERROR_KERNEL_ERROR. Check all library names before changing
+        // any binding. A retry waits for its existing start thread below.
+        if (!module.start_thread && !module.exports.empty()) {
+            for (const auto &[other_uid, other] : mm.modules) {
+                if (other_uid == uid || (!other.started && !other.start_thread)) continue;
+                // loadcore.c: duplicate strong libraries conflict by name,
+                // even for disjoint NIDs. No weak replacements in this profile.
+                for (const auto &[key, address] : module.exports) {
+                    const auto match = other.exports.lower_bound({key.first, 0u});
+                    if (match != other.exports.end() && match->first.first == key.first) {
+                        ctx.set_gpr(2, 0x80020001u);
+                        return;
+                    }
+                }
+            }
+        }
+        const auto bind_exports = [&] {
+            if (module.exports.empty()) return;
+            for (const auto &[library, nid, stub] : mm.host_imports()) {
+                const auto found = module.exports.find({library, nid});
+                if (found == module.exports.end()) continue;
+                g_bound_stubs[stub] = found->second;
+                rt.register_function(stub, &bound_stub, library + "::bound");
+            }
+        };
         // uOFW _StartModule: a module without an entry point starts with
         // SCE_KERNEL_START_SUCCESS and no thread.
         if (module.hle_only || (module.module_start == 0u && module.start_thread == 0)) {
+            bind_exports();
             module.started = true;
             write_status(0);
             ctx.set_gpr(2, static_cast<std::uint32_t>(uid));
@@ -218,6 +241,7 @@ void register_modulemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
         // SCE_KERNEL_MODULE_INIT_PRIORITY 0x20; [INFERRED] 256 KiB user stack.
         const auto thid = tm.create_thread("SceModmgrStart", module.module_start, 0x20, 0x40000u, 0x80000000u, 0u, rt.memory());
         if (thid < 0) { ctx.set_gpr(2, static_cast<std::uint32_t>(thid)); return; }
+        bind_exports();
         auto caller = ctx;
         const auto started = tm.start_thread(thid, arg_size, arg_ptr, rt.memory(), caller, false, module.gp);
         if (started < 0) {

@@ -1,5 +1,10 @@
 # P3P3DS current execution state
 
+## Duplicate PRX libraries (#99, 2026-12-13)
+
+- [VERIFIED] tests/test_guest_memory.cpp::duplicate_library_keeps_first_export failed five checks on 145bb89. The second load redirected the resident export before start. The local ISO test also found early binding. Both passed after moving binding to StartModule and checking library names before dispatch. See uOFW modulemgr.c (_PrologueModule, _StartModule) and loadcore.c (SCE_ERROR_KERNEL_LIBRARY_ALREADY_EXISTS). Weak export version replacement remains outside the observed profile.
+- [VERIFIED] Thread 2 loaded libsuppreacc.prx at stub 0x08B7FBD4 (UID 256), started it at 0x08B7FBCC and entered 0x09ED0B00 via 0x08B8019C. The module_load bound field counts matching imports. Release CTest passed 52, skipping p3p_builder_update_notice. Bootstrap passed. Both 20M-dispatch runs stopped at 0x08B7FD44 and matched 145bb89 (event SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed, WAV ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20).
+
 ## Mod Support audit (#235, 2026-12-13)
 
 - [VERIFIED] `profiles/p3p/config/mod_support.hpp` sizes work areas by TOC below volatile RAM. `mod_cpk.hpp` rejects a first-sector-only archive accepted by 5ddecc1. See VERIFICATION.md for memory, timing, timeout and translation evidence.

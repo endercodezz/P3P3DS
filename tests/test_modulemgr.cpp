@@ -48,15 +48,16 @@ int main() {
     CHECK(static_cast<std::int32_t>(uid) > 0);
     const auto &m = k.modules().modules.at(static_cast<std::int32_t>(uid));
     CHECK(m.name == "scesupPreAcc_library" && !m.hle_only && m.exports.size() == 8u && m.module_start == 0u);
+    CHECK(preacc_stub != 0u && !rt.has_function(preacc_stub));
+    // Entry-less module: StartModule returns its id with status 0, no thread.
+    rt.memory().store32(0x08910000u, 0xDEADBEEFu);
+    CHECK(call(0x50F0C1ECu, uid, 0u, 0u, 0x08910000u) == uid);
+    CHECK(rt.memory().load32(0x08910000u) == 0u);
     // The EBOOT's scesupPreAcc stub now jumps into the loaded module's code.
     CHECK(preacc_stub != 0u && rt.has_function(preacc_stub));
     ctx.pc = preacc_stub;
     rt.run(preacc_stub, 1u);
     CHECK(ctx.pc >= m.base && ctx.pc < m.base + m.size);
-    // Entry-less module: StartModule returns its id with status 0, no thread.
-    rt.memory().store32(0x08910000u, 0xDEADBEEFu);
-    CHECK(call(0x50F0C1ECu, uid, 0u, 0u, 0x08910000u) == uid);
-    CHECK(rt.memory().load32(0x08910000u) == 0u);
     CHECK(call(0x50F0C1ECu, uid) == 0x80020001u);           // already started
     // Encrypted Sony library accepted as an HLE module.
     const auto font = call(0x977DE386u, str("disc0:/PSP_GAME/USRDIR/module/libfont.prx"));

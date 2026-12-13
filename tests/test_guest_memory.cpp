@@ -247,7 +247,8 @@ void random_allocations() {
 // Minimal PSP PRX: code at 0 (module_start), module info at 0x40 and one
 // import stub at 0x20. Tables hold absolute addresses for load address kBase,
 // so it needs no relocations.
-std::vector<std::uint8_t> make_prx(std::uint32_t vaddr = 0u, std::uint32_t memory_size = 0x200u) {
+std::vector<std::uint8_t> make_prx(std::uint32_t vaddr = 0u, std::uint32_t memory_size = 0x200u,
+                                   std::uint32_t export_base = 0u) {
     constexpr std::uint32_t kImage = 0x100u, kImageSize = 0x200u;
     std::vector<std::uint8_t> f(kImage + kImageSize + 0x200u, 0u);
     auto w16 = [&](std::size_t at, std::uint32_t v) { for (int i = 0; i < 2; ++i) f[at + i] = static_cast<std::uint8_t>(v >> (8 * i)); };
@@ -265,6 +266,19 @@ std::vector<std::uint8_t> make_prx(std::uint32_t vaddr = 0u, std::uint32_t memor
     std::memcpy(f.data() + names + 24u, ".shstrtab", 10);
     w32(kImage, 0x03E00008u); // jr $ra
     std::memcpy(f.data() + kImage + 0x44u, "synthetic", 10);
+    if (export_base) {
+        // Two copies with absolute tables, one named export and no imports.
+        w32(kImage + 0x40u + 36u, export_base + 0x80u);
+        w32(kImage + 0x40u + 40u, export_base + 0x90u);
+        w32(kImage + 0x80u, export_base + 0xA0u);
+        f[kImage + 0x88u] = 4;
+        w16(kImage + 0x8Au, 1);
+        w32(kImage + 0x8Cu, export_base + 0xC0u);
+        std::memcpy(f.data() + kImage + 0xA0u, "TestLib", 8);
+        w32(kImage + 0xC0u, 123);
+        w32(kImage + 0xC4u, export_base + 0x10u);
+        return f;
+    }
     w32(kImage + 0x40u + 44u, kBase + 0x80u); w32(kImage + 0x40u + 48u, kBase + 0x94u); // import table
     w32(kImage + 0x80u, kBase + 0xA0u); f[kImage + 0x88u] = 5u; w16(kImage + 0x8Au, 1u);
     w32(kImage + 0x8Cu, kBase + 0xC0u); w32(kImage + 0x90u, kBase + 0x20u);
@@ -380,6 +394,31 @@ void unstartable_start_thread_counts_as_started() {
     CHECK(env.mm(kStartModule, {0x7777u, 0u, 0u, 0xDEADBEEFu, 0u}) == 0x800200D3u);
 }
 
+// #99: _PrologueModule registers a library at start. Loading another
+// copy or refusing its start must leave the resident export callable.
+void duplicate_library_keeps_first_export() {
+    ModuleEnv env;
+    constexpr auto stub = kStub + 0x40u;
+    env.k.modules().set_host_imports({{"TestLib", 123, stub}});
+    const auto dir = std::filesystem::path(".tmp") / "test_guest_memory";
+    ModuleEnv::write(dir / "first.prx", make_prx(0, 0x200u, kBase));
+    ModuleEnv::write(dir / "second.prx", make_prx(0, 0x200u, kBase + 0x200u));
+    const auto first = env.load("host0:/first.prx");
+    CHECK(!env.rt.has_function(stub));
+    CHECK(env.start(first, 0) == first);
+    const auto second = env.load("host0:/second.prx");
+    CHECK(env.k.modules().modules.at(second).base == kBase + 0x200u);
+    env.rt.run(stub, 1);
+    CHECK(env.rt.cpu().pc == kBase + 0x10u);
+    env.rt.memory().store32(kScratch, 0xABCDEFu);
+    CHECK(env.mm(kStartModule, {second, 0, 0, kScratch, 0}) == 0x80020001u);
+    CHECK(env.rt.memory().load32(kScratch) == 0xABCDEFu);
+    CHECK(env.k.threads().current_thread_id() == env.root);
+    CHECK(!env.k.modules().modules.at(second).started);
+    env.rt.run(stub, 1);
+    CHECK(env.rt.cpu().pc == kBase + 0x10u);
+}
+
 void module_size_does_not_wrap() {
     ModuleEnv env;
     CHECK(env.load("host0:/huge.prx") == kAllocFailed);
@@ -401,6 +440,7 @@ int main() {
         {"failed_module_start_can_be_repeated", failed_module_start_can_be_repeated},
         {"deleted_start_thread_still_reports_status", deleted_start_thread_still_reports_status},
         {"unstartable_start_thread_counts_as_started", unstartable_start_thread_counts_as_started},
+        {"duplicate_library_keeps_first_export", duplicate_library_keeps_first_export},
         {"module_size_does_not_wrap", module_size_does_not_wrap},
     };
     std::cout.setstate(std::ios::failbit); // the HLE logs every thread
