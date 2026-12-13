@@ -6,6 +6,11 @@
 - [VERIFIED] Release CTest passed 52 tests, with p3p_builder_update_notice skipped. Ten local ISO cases include masked and large indexes, four simultaneous CPKs, loose priority and original fallback. `p3p_mod_validation` also runs without a game. The devkitARM 3DSX built. Bootstrap passed and both 20M-dispatch runs reproduced the event and WAV hashes from 5ddecc1 (see below).
 - [UNVERIFIED] Hardware performance, arbitrary compressed payload contents and complete translation coverage.
 
+## Differential memory checks (#48, 2026-12-13)
+
+- [VERIFIED] At 145bb89, Windows Release test_interpreter_diff took 31.43 s standalone. Scanning all RAM/VRAM and saving only changed 4 KiB pages took 8.33, 7.83 and 7.46 s. Under three full ctest -j6 runs the test took 10.58, 12.63 and 11.83 s. Suite totals were 52.68, 15.45 and 14.02 s. Each passed 52 with p3p_builder_update_notice skipped.
+- [VERIFIED] All standalone summaries matched 145bb89 exactly (400 functions, 1200 cases, 0 failures, 22672 transfers, 400 interior starts, 400 fallback entries, 3108 fallback instructions, budget 21, import 75, left_code 314, memory_error 790). The issue's older counts refer to f876554. tests/test_interpreter_diff.cpp injects distinct RAM changes and checks detection and restoration. No runtime changes.
+
 ## Native Mod Support (#231, 2026-12-13)
 
 - [VERIFIED] Based on ca1fa59, the new `profiles/p3p/config/mod_support.hpp` registers layers through the original guest binder. The old INI, xdelta files, selection, converter and SDK patch list are gone. No third-party patch is required. This supersedes the release blocker below.

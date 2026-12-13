@@ -26,6 +26,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace psprecomp { void register_generated_functions(Runtime &); void apply_generated_patches(GuestMemory &); }
@@ -37,9 +38,27 @@ using psprecomp::Runtime;
 constexpr std::uint32_t kSentinelReturn = 0x00000004u; // outside guest memory
 constexpr std::uint32_t kScratch = 0x09000000u;        // pseudo-random pointers land here
 
+// Both engines start from the same image. Compare exact ordered deltas,
+// including offsets, so a write by just one engine is also a mismatch.
+// Scan every page, including writes through the generated fast memory view.
+using Bytes = std::vector<std::uint8_t>;
+using Changes = std::vector<std::pair<std::size_t, Bytes>>;
+
+Changes capture_and_restore(std::uint8_t *live, const Bytes &image) {
+    constexpr std::size_t page = 4096;
+    Changes changes;
+    for (std::size_t pos = 0; pos < image.size(); pos += page) {
+        const auto size = std::min(page, image.size() - pos);
+        if (std::memcmp(live + pos, image.data() + pos, size) == 0) continue;
+        changes.emplace_back(pos, Bytes(live + pos, live + pos + size));
+        std::memcpy(live + pos, image.data() + pos, size);
+    }
+    return changes;
+}
+
 struct Outcome {
     AllegrexContext cpu;
-    std::vector<std::uint8_t> ram, vram;
+    Changes ram, vram;
     psprecomp::ExecutedTransfer last;
     std::string kind;
     std::uint64_t transfers{};
@@ -116,10 +135,20 @@ int main(int argc, char **argv) {
 
         const std::vector<std::uint8_t> ram0 = rt.memory().bytes();
         const std::vector<std::uint8_t> vram0 = rt.memory().vram_bytes();
-        auto restore = [&] {
-            rt.memory().copy_in(psprecomp::GuestMemory::kPhysicalBase, ram0);
-            std::memcpy(rt.memory().raw_pointer(psprecomp::GuestMemory::kVramPhysicalBase, vram0.size()),
-                        vram0.data(), vram0.size()); // no VRAM-store diagnostics
+        auto *ram = rt.memory().raw_pointer(psprecomp::GuestMemory::kPhysicalBase, ram0.size());
+        auto *vram = rt.memory().raw_pointer(psprecomp::GuestMemory::kVramPhysicalBase, vram0.size());
+        if (!ram || !vram) throw std::runtime_error("guest memory is not contiguous");
+
+        // Inject identical byte changes at different offsets. Check both
+        // comparison and restoration before running the real cases.
+        ram[0] ^= 1;
+        const auto first = capture_and_restore(ram, ram0);
+        ram[4096] ^= 1;
+        const auto second = capture_and_restore(ram, ram0);
+        if (first.empty() || second.empty() || first == second || rt.memory().bytes() != ram0)
+            throw std::runtime_error("RAM delta self-test failed");
+
+        auto reset_diagnostics = [&] {
             rt.memory().reset_vram_writes();
             rt.events.clear();
             rt.recent_transfers.clear();
@@ -166,7 +195,7 @@ int main(int argc, char **argv) {
                 randomize(start, rng, module->gp);
 
                 auto execute = [&](bool aot) {
-                    restore();
+                    reset_diagnostics();
                     Outcome out;
                     bool hit_budget = false, error = false;
                     rt.cpu() = start;
@@ -189,8 +218,8 @@ int main(int argc, char **argv) {
                         error = true;
                     }
                     out.cpu = rt.cpu();
-                    out.ram = rt.memory().bytes();
-                    out.vram = rt.memory().vram_bytes();
+                    out.ram = capture_and_restore(ram, ram0);
+                    out.vram = capture_and_restore(vram, vram0);
                     out.last = rt.last_transfer;
                     out.kind = classify(rt, hit_budget, error);
                     out.transfers = rt.transfers_recorded;
