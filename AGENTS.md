@@ -105,6 +105,8 @@ No AI attribution in commits or pull requests: no `Co-Authored-By` naming an AI 
 
 ## 16. Git workflow: issue -> branch -> pull request
 
+**GitHub CLI only (maintainer rule).** All agents must use the authenticated `gh` CLI for every GitHub service operation, including reads, searches, issues, pull requests, comments, reviews, labels, releases and CI. Use `gh api` for REST or GraphQL. Never use GitHub Apps, connectors, MCP tools, browser automation, the web UI or direct HTTP clients for these operations. If `gh` is unavailable or unauthenticated, stop the affected operation and report the blocker. Never fall back to an integration. Use Git itself for local history and Git transport (fetch, pull and push) subject to the rules below.
+
 Every task has a GitHub issue and reaches `master` only through a pull request (maintainer decision, 2026-11-04).
 
 1. **Issue**: find it (`gh issue list`, `docs/NEXT_STEPS.md`) or open one: the problem, tagged evidence, how it will be verified.
