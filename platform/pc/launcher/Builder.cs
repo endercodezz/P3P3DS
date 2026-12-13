@@ -31,15 +31,19 @@ internal sealed class Settings
     internal string Cache => Work.Length > 0 ? Work : Path.Combine(Data, "work");
 
     internal static Settings Load() => File.Exists(Config)
-        ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(Config)) ?? new() : new();
+        ? JsonSerializer.Deserialize(File.ReadAllText(Config), SettingsJson.Default.Settings) ?? new() : new();
 
     internal void Save()
     {
         Directory.CreateDirectory(Data);
-        File.WriteAllText(Config + ".tmp", JsonSerializer.Serialize(this));
+        File.WriteAllText(Config + ".tmp", JsonSerializer.Serialize(this, SettingsJson.Default.Settings));
         File.Move(Config + ".tmp", Config, true);
     }
 }
+
+// Source-generated, so the settings file still loads in a trimmed or Native AOT build.
+[System.Text.Json.Serialization.JsonSerializable(typeof(Settings))]
+internal sealed partial class SettingsJson : System.Text.Json.Serialization.JsonSerializerContext;
 
 internal enum TaskKind { Build, Import, Export, Mod, Textures, Check }
 

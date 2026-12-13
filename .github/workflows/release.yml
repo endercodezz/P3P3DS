@@ -99,7 +99,8 @@ jobs:
         with:
           ref: ${{ env.REF }}
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14
+        # clang and zlib: the launcher's Native AOT link (#228).
+        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 clang zlib1g-dev
       - name: Build the mod tools (p3p-texpack and p3p-cpk static for musl)
         run: |
           for tool in texpack cpk; do
@@ -140,7 +141,9 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Launcher package (the Builder inside, Velopack update feed)
         shell: bash
-        run: python3 platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)" --previous github
       - uses: actions/upload-artifact@v7
         with:
           name: package-launcher-linux
@@ -210,7 +213,9 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Launcher package (the Builder inside, Velopack update feed)
         shell: bash
-        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)" --previous github
       - uses: actions/upload-artifact@v7
         with:
           name: package-launcher-windows
@@ -264,7 +269,9 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Launcher package (the Builder inside, Velopack update feed)
         shell: bash
-        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)" --previous github
       - uses: actions/upload-artifact@v7
         with:
           name: package-launcher-macos

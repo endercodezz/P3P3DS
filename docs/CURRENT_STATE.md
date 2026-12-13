@@ -2,6 +2,21 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Launcher: Native AOT and delta updates (#228, 2026-12-13)
+
+- [VERIFIED] Windows, the same Builder, `sdk/` and `tools/`. With Native AOT (`OptimizationPreference=Size`):
+  - `Setup.exe` goes from 62.7 to 32.2 MB, the update package from 55.2 to 24.7 MB, the installed size from 118 to 52 MB;
+  - the launcher is 5 files instead of 223;
+  - settings JSON now comes from the source generator;
+  - no trim or AOT warnings.
+- [VERIFIED] Headless launcher tests pass with the JIT and with the tests themselves compiled by Native AOT. The AOT build needs the launcher's `ru/` satellite next to the executable.
+- [VERIFIED] Local feed, AOT builds, `tests/launcher/update_e2e.py`:
+  - an installed portable 0.4.3 downloaded 0.4.4 in the background, applied it when its window closed, and 0.4.4 then started and recorded itself as updated;
+  - the portable zip has no base package, so the first update downloads the full package;
+  - 0.4.4 → 0.4.5 then used the 16 KB delta (only the version differed, so real deltas are larger).
+- `package.py --previous github` downloads the last release for the delta. With no launcher release yet, `vpk` finds none and the package is full only. The output keeps only this version's files.
+- [UNVERIFIED] AOT link on the Linux and macOS runners; a delta after a `Setup.exe` install.
+
 ## P3P3DS Launcher beta 0.4.2 (#174, 2026-12-13)
 
 - Planned for the next release, 0.4.2 (not tagged yet; 0.4.1 still ships the Builder): `platform/pc/launcher/` (C#, Avalonia 12, Velopack) replaces the Builder's wizard as the download. One Velopack package per system carries the launcher, the console Builder, `sdk/` and `tools/`, so they update together; `release.yml` publishes only these packages. `builder.rc` goes to 0.4.2.
