@@ -7,6 +7,26 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Launcher: hardening and cleanup (#230, 2026-12-13)
+
+- [VERIFIED] Based on GPL-3.0-or-later revision c237551 (#232). The window cancels its own notes and animations on close. Updates survive language changes until the final window closes. Picker results are disposed (LauncherWindow*.cs, Updates.cs).
+- [VERIFIED] Windows headless tests (tests/launcher/Program.cs) passed in Release JIT and Native AOT. After 60 navigation cycles the measured managed heap changed by +18 and +27 KiB respectively. CTest passed 50 with the update notice test skipped. Local update_e2e.py passed from 0.4.6 to 0.4.7 using test feeds.
+- [UNVERIFIED] Full pixel parity during transitions and device-specific file picker behaviour on macOS and Linux.
+- Security:
+  - links and folders reach the system only through `Shell`: http(s) links only; folders only as an existing full path, opened by the file manager (never ShellExecute of an arbitrary path);
+  - release notes are read with a size limit and an escaped tag;
+  - Markdown nesting is capped (`Markdown.MaxDepth`);
+  - Builder stderr is kept as a bounded tail, and `launcher.log` rotates to `launcher.log.1` past 2 MiB;
+  - malformed Builder events become a protocol error;
+  - argument ranges are checked;
+  - a relative Builder folder or update feed is refused.
+- Cleanup:
+  - product names, SD layout, limits and URLs are in `Product.cs`; colours and the monospace font in `Look`'s palette;
+  - the window is split into `LauncherWindow{,.Home,.Pages,.Updates}.cs`, and `Updates`/`ReleaseNotes` moved to `Updates.cs`;
+  - the dead Builder update check and 13 unused strings are gone.
+  - `launcher.json` keeps its format.
+- [VERIFIED] Headless launcher tests pass with the JIT and with Native AOT, with new checks for each guard above. The notes screens render pixel-identical to #228. The AOT self-update check `tests/launcher/update_e2e.py` passed (0.4.3 → 0.4.4).
+
 ## Launcher: Native AOT and delta updates (#228, 2026-12-13)
 
 - [VERIFIED] Windows, the same Builder, `sdk/` and `tools/`. With Native AOT (`OptimizationPreference=Size`):

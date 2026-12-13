@@ -27,9 +27,6 @@
   <data name="Backup" xml:space="preserve"><value>Прежний слот сохраняется в папке с окончанием .old.</value></data>
   <data name="Launcher" xml:space="preserve"><value>Лаунчер</value></data>
   <data name="AutoUpdate" xml:space="preserve"><value>Проверять обновления при запуске и загружать автоматически</value></data>
-  <data name="CheckLauncher" xml:space="preserve"><value>Проверить и установить при выходе</value></data>
-  <data name="BuilderRuntime" xml:space="preserve"><value>Builder и рантайм</value></data>
-  <data name="CheckBuilder" xml:space="preserve"><value>Проверить Builder</value></data>
   <data name="Releases" xml:space="preserve"><value>Все выпуски</value></data>
   <data name="Empty" xml:space="preserve"><value>Пока ничего не происходило.</value></data>
   <data name="Refresh" xml:space="preserve"><value>Обновить</value></data>
@@ -41,14 +38,9 @@
   <data name="Save" xml:space="preserve"><value>Сохранить настройки</value></data>
   <data name="Saved" xml:space="preserve"><value>Настройки сохранены.</value></data>
   <data name="GetTools" xml:space="preserve"><value>Скачать devkitPro</value></data>
-  <data name="UnknownVersion" xml:space="preserve"><value>Проверьте доступные выпуски.</value></data>
   <data name="Installed" xml:space="preserve"><value>Установлено  {0}</value></data>
-  <data name="Latest" xml:space="preserve"><value>Последний выпуск  {0}</value></data>
   <data name="Preparing" xml:space="preserve"><value>Подготовка…</value></data>
-  <data name="Unavailable" xml:space="preserve"><value>недоступно</value></data>
   <data name="Finished" xml:space="preserve"><value>Готово  {0}</value></data>
-  <data name="Offline" xml:space="preserve"><value>GitHub не ответил.</value></data>
-  <data name="Checked" xml:space="preserve"><value>Проверка обновлений завершена.</value></data>
   <data name="Copying" xml:space="preserve"><value>Копирование на SD-карту…</value></data>
   <data name="InstalledSD" xml:space="preserve"><value>Установлено на SD-карту.</value></data>
   <data name="Cancelled" xml:space="preserve"><value>Отменено.</value></data>
@@ -56,7 +48,6 @@
   <data name="Portable" xml:space="preserve"><value>Сборка для разработки: обновления работают в выпущенном лаунчере.</value></data>
   <data name="Checking" xml:space="preserve"><value>Проверка обновлений…</value></data>
   <data name="UpToDate" xml:space="preserve"><value>У вас последняя версия лаунчера.</value></data>
-  <data name="Downloading" xml:space="preserve"><value>Загрузка обновления…</value></data>
   <data name="Ready" xml:space="preserve"><value>Версия {0} готова. Перезапустите лаунчер или она установится при выходе.</value></data>
   <data name="DownloadCancelled" xml:space="preserve"><value>Загрузка отменена.</value></data>
   <data name="UpdateFailed" xml:space="preserve"><value>Не удалось проверить обновления. {0}</value></data>
@@ -84,7 +75,6 @@
   <data name="Log" xml:space="preserve"><value>Журнал</value></data>
   <data name="Settings" xml:space="preserve"><value>Настройки</value></data>
   <data name="Cancel" xml:space="preserve"><value>Отмена</value></data>
-  <data name="Back" xml:space="preserve"><value>Назад</value></data>
   <data name="Busy" xml:space="preserve"><value>Дождитесь завершения операции или отмените сборку.</value></data>
   <data name="Quit" xml:space="preserve"><value>Выход</value></data>
   <data name="Confirm" xml:space="preserve"><value>Выбрать</value></data>
@@ -96,7 +86,6 @@
   <data name="LogHint" xml:space="preserve"><value>Последние действия Builder.</value></data>
   <data name="SettingsHint" xml:space="preserve"><value>Builder, devkitPro и компилятор.</value></data>
   <data name="Version" xml:space="preserve"><value>бета {0}</value></data>
-  <data name="Platform" xml:space="preserve"><value>New Nintendo 3DS</value></data>
   <data name="SelectKey" xml:space="preserve"><value>↑ ↓</value></data>
   <data name="ConfirmKey" xml:space="preserve"><value>Enter</value></data>
   <data name="BackKey" xml:space="preserve"><value>Esc</value></data>
@@ -104,8 +93,6 @@
   <data name="ToolsName" xml:space="preserve"><value>devkitPro</value></data>
   <data name="PackExtension" xml:space="preserve"><value>.cpk</value></data>
   <data name="Seconds" xml:space="preserve"><value>{0}   {1:P0}</value></data>
-  <data name="BuilderName" xml:space="preserve"><value>P3P3DS-Builder</value></data>
-  <data name="Profile" xml:space="preserve"><value>ULUS-10512</value></data>
   <data name="Game" xml:space="preserve"><value>Persona 3 Portable</value></data>
   <data name="Region" xml:space="preserve"><value>ULUS-10512  /  PSP  →  New 3DS</value></data>
   <data name="IsoShort" xml:space="preserve"><value>Образ</value></data>
@@ -137,4 +124,8 @@
   <data name="WhatsNew" xml:space="preserve"><value>Что нового в v{0}</value></data>
   <data name="LanguageSetting" xml:space="preserve"><value>Язык</value></data>
   <data name="SystemLanguage" xml:space="preserve"><value>Как в системе</value></data>
+  <data name="UnsafeLink" xml:space="preserve"><value>Открываются только веб-ссылки (http, https): {0}</value></data>
+  <data name="NoFolder" xml:space="preserve"><value>Папка не существует или путь не полный: {0}</value></data>
+  <data name="Range" xml:space="preserve"><value>{0}: от {1} до {2}.</value></data>
+  <data name="BadEvent" xml:space="preserve"><value>Builder прислал сообщение, которое лаунчер не может прочитать.</value></data>
 </root>

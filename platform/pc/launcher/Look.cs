@@ -16,12 +16,26 @@ namespace P3P3DS.Launcher;
 // One palette, one type scale and one set of control states for every screen.
 internal static class Look
 {
-    internal static readonly Color NightColor = Color.Parse("#040A1E"), AccentColor = Color.Parse("#45E3FF");
-    internal static readonly IBrush Night = new SolidColorBrush(NightColor), Navy = Brush.Parse("#071535"),
+    // The palette: every colour of the launcher lives here, named by its role.
+    internal static readonly Color NightColor = Color.Parse("#040A1E"), NavyColor = Color.Parse("#071535"),
+        AccentColor = Color.Parse("#45E3FF"), AccentHoverColor = Color.Parse("#8CF0FF"),
+        InkColor = Color.Parse("#F2F8FF"), MutedColor = Color.Parse("#A3BCE6"), ErrorColor = Color.Parse("#FF6F8A");
+    internal static readonly IBrush Night = new SolidColorBrush(NightColor), Navy = new SolidColorBrush(NavyColor),
         Panel = Brush.Parse("#EE081639"), Card = Brush.Parse("#66102A66"), Line = Brush.Parse("#1D3F8F"),
-        Accent = new SolidColorBrush(AccentColor), AccentHover = Brush.Parse("#8CF0FF"), Selection = Brush.Parse("#0B2BD0"),
-        Ink = Brush.Parse("#F2F8FF"), Muted = Brush.Parse("#A3BCE6"), Faint = Brush.Parse("#5E7BB8"),
-        Mint = Brush.Parse("#5CF2C8"), Error = Brush.Parse("#FF6F8A"), Red = Brush.Parse("#FF2E5B");
+        Accent = new SolidColorBrush(AccentColor), AccentHover = new SolidColorBrush(AccentHoverColor),
+        AccentPressed = Brush.Parse("#2CC4E6"), Selection = Brush.Parse("#0B2BD0"),
+        Ink = new SolidColorBrush(InkColor), Muted = new SolidColorBrush(MutedColor), Faint = Brush.Parse("#5E7BB8"),
+        Mint = Brush.Parse("#5CF2C8"), Error = new SolidColorBrush(ErrorColor), Red = Brush.Parse("#FF2E5B");
+    // Chrome: input fields, button plates, navigation rows, rules and the page number.
+    internal static readonly IBrush Field = Brush.Parse("#E0030A22"), FieldHover = Brush.Parse("#F0061234"),
+        FieldFocus = Brush.Parse("#FF030A22"), FieldBorderHover = Brush.Parse("#3A66C8"), TextHighlight = Brush.Parse("#803DA8FF"),
+        Plate = Brush.Parse("#16357F"), PlateHover = Brush.Parse("#2148A8"), PlatePressed = Brush.Parse("#102A6A"),
+        PlateBorder = Brush.Parse("#2A55B8"), PlateBorderHover = Brush.Parse("#4C7EE0"),
+        Danger = Brush.Parse("#5A1030"), DangerHover = Brush.Parse("#7A1440"),
+        NavRest = Brush.Parse("#001A3A86"), NavHover = Brush.Parse("#14295E"), NavSelected = Brush.Parse("#1A3A86"),
+        Track = Brush.Parse("#401D3F8F"), Rule = Brush.Parse("#331D3F8F"), Strip = Brush.Parse("#D8040A1E"),
+        PageNumber = Brush.Parse("#2A4FA8");
+    internal static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace");
 
     internal static readonly TimeSpan Quick = TimeSpan.FromMilliseconds(120), Normal = TimeSpan.FromMilliseconds(180);
     static readonly Easing Out = new CubicEaseOut();
@@ -63,14 +77,14 @@ internal static class Look
             [ThemeVariant.Dark] = new ColorPaletteResources
             {
                 Accent = AccentColor,
-                RegionColor = Color.Parse("#071535"),
+                RegionColor = NavyColor,
                 AltHigh = NightColor,
-                BaseHigh = Color.Parse("#F2F8FF"),
-                BaseMedium = Color.Parse("#A3BCE6"),
+                BaseHigh = InkColor,
+                BaseMedium = MutedColor,
                 ChromeMedium = Color.Parse("#0B1D4A"),
                 ChromeMediumLow = Color.Parse("#0A1A42"),
                 ChromeLow = Color.Parse("#081639"),
-                ErrorText = Color.Parse("#FF6F8A")
+                ErrorText = ErrorColor
             }
         }
     };
@@ -78,13 +92,12 @@ internal static class Look
     // Keys the Fluent theme reads for text boxes, check boxes and spinners.
     internal static void Resources(IResourceDictionary r)
     {
-        var field = Brush.Parse("#E0030A22");
         r["ControlCornerRadius"] = new CornerRadius(2);
-        r["TextControlBackground"] = field;
-        r["TextControlBackgroundPointerOver"] = Brush.Parse("#F0061234");
-        r["TextControlBackgroundFocused"] = Brush.Parse("#FF030A22");
+        r["TextControlBackground"] = Field;
+        r["TextControlBackgroundPointerOver"] = FieldHover;
+        r["TextControlBackgroundFocused"] = FieldFocus;
         r["TextControlBorderBrush"] = Line;
-        r["TextControlBorderBrushPointerOver"] = Brush.Parse("#3A66C8");
+        r["TextControlBorderBrushPointerOver"] = FieldBorderHover;
         r["TextControlBorderBrushFocused"] = Accent;
         r["TextControlForeground"] = Ink;
         r["TextControlForegroundFocused"] = Ink;
@@ -92,11 +105,11 @@ internal static class Look
         r["TextControlPlaceholderForeground"] = Faint;
         r["TextControlPlaceholderForegroundPointerOver"] = Faint;
         r["TextControlPlaceholderForegroundFocused"] = Faint;
-        r["TextControlSelectionHighlightColor"] = Brush.Parse("#803DA8FF");
-        foreach (var (state, color) in new[] { ("", "#16357F"), ("PointerOver", "#2148A8"), ("Pressed", "#102A6A") })
+        r["TextControlSelectionHighlightColor"] = TextHighlight;
+        foreach (var (state, plate) in new[] { ("", Plate), ("PointerOver", PlateHover), ("Pressed", PlatePressed) })
         {
-            r["RepeatButtonBackground" + state] = Brush.Parse(color);
-            r["ButtonBackground" + state] = Brush.Parse(color);
+            r["RepeatButtonBackground" + state] = plate;
+            r["ButtonBackground" + state] = plate;
             r["RepeatButtonForeground" + state] = Ink;
             r["ButtonForeground" + state] = Ink;
             r["RepeatButtonBorderBrush" + state] = Line;
@@ -135,11 +148,11 @@ internal static class Look
             (Button.PaddingProperty, new Thickness(18, 8)), (Button.MinHeightProperty, 40.0),
             (Button.CursorProperty, new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand)),
             (Button.VerticalAlignmentProperty, VerticalAlignment.Center));
-        Add(x => Act(x).Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#16357F")),
-            (Border.BorderBrushProperty, Brush.Parse("#2A55B8")));
-        Add(x => Act(x, ":pointerover").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#2148A8")),
-            (Border.BorderBrushProperty, Brush.Parse("#4C7EE0")));
-        Add(x => Act(x, ":pressed").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#102A6A")),
+        Add(x => Act(x).Template().Name("plate"), (Border.BackgroundProperty, Plate),
+            (Border.BorderBrushProperty, PlateBorder));
+        Add(x => Act(x, ":pointerover").Template().Name("plate"), (Border.BackgroundProperty, PlateHover),
+            (Border.BorderBrushProperty, PlateBorderHover));
+        Add(x => Act(x, ":pressed").Template().Name("plate"), (Border.BackgroundProperty, PlatePressed),
             (Visual.RenderTransformProperty, TransformOperations.Parse("scale(0.97)")));
         Add(x => Act(x, ":focus-visible").Template().Name("plate"), (Border.BorderBrushProperty, Brushes.White));
         Add(x => Act(x, ":disabled"), (Visual.OpacityProperty, .45));
@@ -149,22 +162,22 @@ internal static class Look
         Add(x => Act(x, null, "primary").Template().Name("plate"), (Border.BackgroundProperty, Accent), (Border.BorderBrushProperty, Accent));
         Add(x => Act(x, ":pointerover", "primary").Template().Name("plate"), (Border.BackgroundProperty, AccentHover),
             (Border.BorderBrushProperty, AccentHover));
-        Add(x => Act(x, ":pressed", "primary").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#2CC4E6")));
+        Add(x => Act(x, ":pressed", "primary").Template().Name("plate"), (Border.BackgroundProperty, AccentPressed));
         Add(x => Act(x, ":focus-visible", "primary").Template().Name("plate"), (Border.BorderBrushProperty, Brushes.White));
-        Add(x => Act(x, null, "danger").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#5A1030")),
+        Add(x => Act(x, null, "danger").Template().Name("plate"), (Border.BackgroundProperty, Danger),
             (Border.BorderBrushProperty, Red));
-        Add(x => Act(x, ":pointerover", "danger").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#7A1440")));
+        Add(x => Act(x, ":pointerover", "danger").Template().Name("plate"), (Border.BackgroundProperty, DangerHover));
 
         // Side navigation: a full-width row, an accent bar on the selected one.
         Add(x => x.OfType<Button>().Class("nav"), (TemplatedControl.TemplateProperty, NavTemplate()),
             (Button.ForegroundProperty, Muted), (Button.FontSizeProperty, 15.0), (Button.FontWeightProperty, FontWeight.SemiBold),
             (Button.HorizontalAlignmentProperty, HorizontalAlignment.Stretch), (Button.HeightProperty, 44.0),
             (Button.CursorProperty, new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand)));
-        Add(x => x.OfType<Button>().Class("nav").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#001A3A86")));
+        Add(x => x.OfType<Button>().Class("nav").Template().Name("plate"), (Border.BackgroundProperty, NavRest));
         Add(x => x.OfType<Button>().Class("nav").Class(":pointerover"), (Button.ForegroundProperty, Ink));
-        Add(x => x.OfType<Button>().Class("nav").Class(":pointerover").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#14295E")));
+        Add(x => x.OfType<Button>().Class("nav").Class(":pointerover").Template().Name("plate"), (Border.BackgroundProperty, NavHover));
         Add(x => x.OfType<Button>().Class("nav").Class("selected"), (Button.ForegroundProperty, Ink));
-        Add(x => x.OfType<Button>().Class("nav").Class("selected").Template().Name("plate"), (Border.BackgroundProperty, Brush.Parse("#1A3A86")));
+        Add(x => x.OfType<Button>().Class("nav").Class("selected").Template().Name("plate"), (Border.BackgroundProperty, NavSelected));
         Add(x => x.OfType<Button>().Class("nav").Class("selected").Template().Name("mark"), (Visual.OpacityProperty, 1.0));
         Add(x => x.OfType<Button>().Class("nav").Class(":focus-visible").Template().Name("plate"), (Border.BorderBrushProperty, Brushes.White));
         Add(x => x.OfType<Button>().Class("nav").Class(":disabled"), (Visual.OpacityProperty, .45));
@@ -174,7 +187,7 @@ internal static class Look
         Add(x => x.OfType<TextBox>(), (TextBox.FontSizeProperty, 14.0), (TextBox.MinHeightProperty, 40.0),
             (TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center), (TextBox.PaddingProperty, new Thickness(12, 0)));
         Add(x => x.OfType<ProgressBar>(), (ProgressBar.ForegroundProperty, Accent),
-            (ProgressBar.BackgroundProperty, Brush.Parse("#401D3F8F")), (ProgressBar.MinHeightProperty, 3.0),
+            (ProgressBar.BackgroundProperty, Track), (ProgressBar.MinHeightProperty, 3.0),
             (ProgressBar.CornerRadiusProperty, new CornerRadius(0)));
         return styles;
     }
