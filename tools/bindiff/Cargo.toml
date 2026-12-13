@@ -2,7 +2,7 @@
 name = "p3p-bindiff"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-or-later"
 description = "Compares files byte by byte and ELF32 MIPS/PSP metadata (developer tool)"
 publish = false
 

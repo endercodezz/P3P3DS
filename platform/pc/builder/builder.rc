@@ -17,7 +17,7 @@ BEGIN
             VALUE "CompanyName", "enderlit aka endercodezz"
             VALUE "FileDescription", "P3P3DS Builder - Persona 3 Portable for New 3DS"
             VALUE "FileVersion", "0.4.2"
-            VALUE "LegalCopyright", "MIT License. Persona 3 Portable (c) ATLUS."
+            VALUE "LegalCopyright", "Copyright (C) 2026 enderlit (aka endercodezz) and contributors. GPL-3.0-or-later. Persona 3 Portable (c) ATLUS."
             VALUE "ProductName", "P3P3DS Builder"
             VALUE "ProductVersion", "0.4.2"
         END
