@@ -13,7 +13,13 @@ under it, which P3P3DS keeps here:
   - jaidynemma: pull requests #162 and #163
   - CosmoKnot-Billy: pull request #204
 
-recomp/PSPRecomp has its own MIT notice (recomp/PSPRecomp/LICENSE).
+These credits record changes submitted under MIT through 90b3235 only.
+Later contributions, including those by the same people, follow CONTRIBUTING.md.
+They do not extend this historical list.
+
+Jessica Natalia's upstream PSPRecomp and previously published MIT changes
+retain their MIT notice (LICENSE-PSPRecomp.txt in releases). New P3P3DS
+modifications to the fork are GPL-3.0-or-later.
 
 --------------------------------------------------------------------------------
 

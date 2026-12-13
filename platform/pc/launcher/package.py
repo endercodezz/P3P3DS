@@ -9,6 +9,7 @@ The launcher is published with Native AOT (#228); on Windows its linker needs vs
 the changes; the output then holds only this version's files and the merged release index.
 """
 import argparse
+from notices import write_notices
 import os
 import platform
 import sysconfig
@@ -63,6 +64,7 @@ def main():
                     "--self-contained", "true", "-p:DebugType=None", "-p:DebugSymbols=false",
                     f"-p:Version={version}", "--artifacts-path", ROOT / "build/launcher", "-o", stage],
                    check=True, env=env)  # restore stays on: AOT adds the ILCompiler packages
+    write_notices(ROOT / "build/launcher/obj/P3P3DS.Launcher/project.assets.json", rid, stage)
     # Some native packages ship their .pdb files as publish assets: 105 MB that nobody runs.
     for pdb in stage.rglob("*.pdb"):
         pdb.unlink()

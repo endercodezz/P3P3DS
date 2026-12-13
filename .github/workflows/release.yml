@@ -38,6 +38,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.REF }}
+      # #231: both the SDK and runtime include the unlicensed Mod Support patch.
+      - name: Check redistribution rights before uploading artifacts
+        run: |
+          selection=profiles/p3p/config/cwcheat_patches.txt
+          test -r "$selection"
+          if ! grep -Eq '^[[:space:]]*[^#[:space:]]' "$selection"; then exit 0; fi
+          echo "::error::Release blocked by #231 until Mod Support has permission or is replaced."
+          exit 1
       - id: version
         name: Version from builder.rc (a release tag must match it)
         run: |

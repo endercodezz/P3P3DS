@@ -1,5 +1,10 @@
 # P3P3DS current execution state
 
+## Licence audit (#231, 2026-12-13)
+
+- [VERIFIED] Windows Builder zip, Portable and full nupkg contain the four Builder notices. Launcher packages also carry THIRD-PARTY-NOTICES.txt (platform/pc/launcher/notices.py, resolved NuGet assets and LICENSES/launcher).
+- [VERIFIED] The Release workflow blocks uploads while the profile selects unlicensed community patches. Permission or replacement remains open. See VERIFICATION.md.
+
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
 ## Launcher: Native AOT and delta updates (#228, 2026-12-13)

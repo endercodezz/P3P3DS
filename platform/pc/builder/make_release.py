@@ -101,7 +101,8 @@ Licence
   Parts keep their own licences, whose notices are in this folder:
     LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
                            of the code contributed under it
-    LICENSE-PSPRecomp.txt  PSPRecomp by Jessica Natalia (MIT): sdk/bin,
+    LICENSE-PSPRecomp.txt  upstream PSPRecomp by Jessica Natalia (MIT),
+                           new P3P3DS changes GPL-3.0-or-later: sdk/bin,
                            sdk/include/psprecomp and its code in sdk/lib
     COPYING.LGPLv2.1.txt   the movie sound decoder, FFmpeg's ATRAC3plus decoder
                            by Maxim Poliakovski, under the GNU LGPL 2.1 or
@@ -167,7 +168,8 @@ Licence
   Parts keep their own licences, whose notices are in this folder:
     LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
                            of the code contributed under it
-    LICENSE-PSPRecomp.txt  PSPRecomp by Jessica Natalia (MIT): sdk/bin,
+    LICENSE-PSPRecomp.txt  upstream PSPRecomp by Jessica Natalia (MIT),
+                           new P3P3DS changes GPL-3.0-or-later: sdk/bin,
                            sdk/include/psprecomp and its code in sdk/lib
     COPYING.LGPLv2.1.txt   the movie sound decoder, FFmpeg's ATRAC3plus decoder
                            by Maxim Poliakovski, under the GNU LGPL 2.1 or

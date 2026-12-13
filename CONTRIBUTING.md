@@ -16,8 +16,9 @@ copyright of your work.
 - Code you did not write keeps its own licence and copyright notice. It may
   enter only if that licence is compatible with GPL-3.0-or-later; say where it
   comes from in the pull request and keep its notice beside it.
-- `recomp/PSPRecomp` is under the MIT License (`recomp/PSPRecomp/LICENSE`);
-  changes to it are contributed under MIT.
+- New P3P3DS changes to recomp/PSPRecomp are GPL-3.0-or-later.
+  Keep Jessica Natalia's upstream credit and recomp/PSPRecomp/LICENSE
+  for upstream and previously published MIT code.
 - `third_party/atrac3plus` is under the LGPL-2.1-or-later
   (`third_party/atrac3plus/COPYING.LGPLv2.1`); changes to it are contributed
   under that licence.
