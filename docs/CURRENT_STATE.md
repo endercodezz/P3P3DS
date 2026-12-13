@@ -2,6 +2,12 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## Sequential AOT exit census (#209, part of #148, 2026-12-13)
+
+- [VERIFIED] PC production, first battle, vblanks 22,165 to 32,165. Of 135 static sequential exits, 26 ran in the window, 94,572 crossings in total. The busiest target accounted for 52,152. Temporary counters only. See [VERIFICATION.md](VERIFICATION.md#sequential-aot-unit-exits-209-part-of-148-2026-12-13) for the procedure and hashes.
+- [VERIFIED] The uninstrumented diagnostic runner also reached vblank 32,165 at `0x08B7FE34` with WAV `b083cb347e1a036e...` and `late=0 clipped=2946`, matching the instrumented runs. The older #144 WAV `20e559297e275076...` differs. [UNVERIFIED] Cause of that historical difference. Host CTest passed 49 tests, skipped `p3p_builder_update_notice`. Bootstrap passed.
+- Next for #209: measure whether guarded chaining saves outer dispatches and battle time without changing replay results or exceeding stack limits. No runtime change or speed claim.
+
 ## Release 0.4.1 prepared (#221, 2026-12-13)
 
 - `platform/pc/builder/builder.rc` goes to 0.4.1; the tag `v0.4.1` is set by the maintainer after the merge. 0.5.0 waits for #198 and #179 (maintainer decision).
