@@ -118,6 +118,8 @@ P3P3DS runtime (core/)
 
 Kernel services implement only what P3P imports, with contracts from uOFW, PSPSDK and pspautotests hardware output. Details: [`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md), [`docs/ARCHITECTURE_OPTIONS.md`](docs/ARCHITECTURE_OPTIONS.md).
 
+For code generation experiments, add `--local-integer-leaves` to a `psp_recomp --auto` invocation with `--no-transfer-records`. This uses local variables for registers in small, forward-only integer functions without memory accesses or calls. The Builder and normal builds leave it off. See [the #210 measurements](docs/VERIFICATION.md#integer-leaf-registers-210).
+
 ### Mods and translations
 
 The runtime is language-neutral: no strings, fonts or translation hacks are built in. Mods load through the community CWCheat "Mod Support" patch (`p3p/p3p-patches`), applied by the recompiler; the runtime serves the paths the game opens, in this order:

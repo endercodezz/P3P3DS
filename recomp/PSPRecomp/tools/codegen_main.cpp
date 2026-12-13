@@ -25,6 +25,8 @@
 
 // P3P3DS: cleared by --no-transfer-records (see main).
 bool g_record_transfers = true;
+// Experimental S1 register lowering, disabled for traced or diagnostic code.
+bool g_local_integer_leaves = false;
 // P3P3DS: --block-trace (diagnostic builds only): every generated block stores
 // its guest address in psp_host_block for the New 3DS sampler.
 bool g_block_trace = false;
@@ -157,15 +159,20 @@ void load_native_leaves(const std::filesystem::path &path) {
 // P3P3DS: choose the destination while the decoded register is still known.
 // Both forms close with ")" after the expression. A write to $zero must
 // still evaluate its operand (including guest memory reads and faults).
-enum class GprMode { Checked, Direct };
+enum class GprMode { Checked, Direct, Local };
+
+std::string local_gpr(std::uint32_t index) {
+    return index ? "g" + std::to_string(index) : "0u";
+}
 
 std::string gpr_write(std::uint32_t index, GprMode mode) {
     if (mode == GprMode::Checked || index >= 32u)
         return "ctx.set_gpr(" + std::to_string(index) + ", ";
-    return index == 0u ? "(void)(" : reg(index) + " = (";
+    return index == 0u ? "(void)(" : (mode == GprMode::Local ? local_gpr(index) : reg(index)) + " = (";
 }
 
 std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t pc, GprMode mode = GprMode::Direct) {
+    const auto reg = mode == GprMode::Local ? local_gpr : ::reg;
     const auto imm = static_cast<std::int32_t>(d.immediate);
     const auto uimm = static_cast<std::uint16_t>(d.immediate);
     std::ostringstream out;
@@ -912,7 +919,8 @@ bool is_link_branch(psprecomp::OpcodeKind kind) {
     return kind == K::Bltzal || kind == K::Bgezal || kind == K::Bltzall || kind == K::Bgezall;
 }
 
-std::string branch_condition(const psprecomp::DecodedInstruction &d) {
+std::string branch_condition(const psprecomp::DecodedInstruction &d, GprMode mode = GprMode::Direct) {
+    const auto reg = mode == GprMode::Local ? local_gpr : ::reg;
     using K = psprecomp::OpcodeKind;
     switch (d.kind) {
     case K::Beq: case K::Beql: return reg(d.rs) + " == " + reg(d.rt);
@@ -1621,6 +1629,59 @@ bool classify_leaf(const psprecomp::FunctionAnalysis &f, const psprecomp::GuestM
     return returns;
 }
 
+// #210: opt-in, forward-only integer leaves. A slot need not be a label.
+// A conditional write (or a branch around a write) preserves the input value.
+struct LeafRegisters {
+    std::set<std::uint32_t> reads, writes;
+
+    bool include(const psprecomp::DecodedInstruction &d, bool slot) {
+        using K = psprecomp::OpcodeKind;
+        if (slot && d.is_control_flow()) return false;
+        switch (d.kind) {
+        case K::Nop: return true;
+        case K::Jr: return d.rs == 31u;
+        case K::Beq: case K::Bne: case K::Beql: case K::Bnel:
+            reads.insert(d.rt);
+            [[fallthrough]];
+        case K::Blez: case K::Bgtz: case K::Bltz: case K::Bgez:
+        case K::Blezl: case K::Bgtzl: case K::Bltzl: case K::Bgezl:
+            reads.insert(d.rs);
+            return d.immediate > 0;
+        case K::Lui:
+            writes.insert(d.rt);
+            break;
+        case K::Addiu: case K::Slti: case K::Sltiu: case K::Andi: case K::Ori: case K::Xori:
+            reads.insert(d.rs);
+            writes.insert(d.rt);
+            break;
+        case K::Addu: case K::Subu: case K::And: case K::Or: case K::Xor: case K::Nor:
+        case K::Slt: case K::Sltu: case K::Max: case K::Min: case K::Movz: case K::Movn:
+        case K::Sllv: case K::Srlv: case K::Srav: case K::Rotrv:
+            reads.insert(d.rs);
+            [[fallthrough]];
+        case K::Sll: case K::Srl: case K::Sra: case K::Rotr:
+            reads.insert(d.rt);
+            writes.insert(d.rd);
+            break;
+        default: return false; // Includes memory, traps, callbacks and non-GPR state.
+        }
+        return !writes.contains(31u);
+    }
+
+    bool collect(const psprecomp::FunctionAnalysis &f, const psprecomp::GuestMemory &memory) {
+        if (f.labels.size() > 64u) return false;
+        for (const auto pc : f.labels) {
+            const auto d = psprecomp::decode_allegrex(memory.load32(pc));
+            if (!include(d, false)) return false;
+            if (d.has_delay_slot() && !include(psprecomp::decode_allegrex(memory.load32(pc + 4u)), true))
+                return false;
+        }
+        writes.erase(0u);
+        reads.erase(0u);
+        return !writes.empty();
+    }
+};
+
 // Direct functions return true when they returned to their caller's return
 // address; false hands ctx.pc (already set) to the dispatcher: the caller
 // unwinds (a pure function whose restored $ra differs from the one it got).
@@ -1631,6 +1692,9 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
         return "bool leaf_" + psprecomp::hex32(f.entry).substr(2) +
                "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n    " +
                native->second.function + "(rt, ctx, aot_mem);\n    return true;\n}\n\n";
+    LeafRegisters regs;
+    const bool local = g_local_integer_leaves && !pure && !g_block_trace && regs.collect(f, memory);
+    const auto mode = local ? GprMode::Local : GprMode::Direct;
     std::set<std::uint32_t> starts{f.entry};
     for (const auto pc : f.labels) {
         const auto d = psprecomp::decode_allegrex(memory.load32(pc));
@@ -1651,6 +1715,14 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
     body << "bool leaf_" << psprecomp::hex32(f.entry).substr(2)
          << "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n"
          << "    (void)rt; (void)aot_mem;\n";
+    if (local) {
+        // Initialize even write-only destinations for paths that skip the write.
+        for (const auto r : regs.reads)
+            if (!regs.writes.contains(r))
+                body << "    const std::uint32_t " << local_gpr(r) << " = " << reg(r) << ";\n";
+        for (const auto r : regs.writes)
+            body << "    std::uint32_t " << local_gpr(r) << " = " << reg(r) << ";\n";
+    }
     if (pure) body << "    const std::uint32_t entry_ra = ctx.gpr[31];\n";
     body << "    goto " << label(f.entry) << ";\n";
     for (const auto start : starts) {
@@ -1667,7 +1739,7 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
                 const bool word_copy = d.kind == K::Lwl && emit_aligned_word_copy_packet(body, memory, f.labels, starts, pc);
                 const auto packet = word_copy ? kWordCopyPacketBytes :
                     emit_stack_packet(body, memory, f.labels, starts, pc);
-                if (!packet) body << emit_regular(d, pc);
+                if (!packet) body << emit_regular(d, pc, mode);
                 pc += packet ? packet : 4u;
                 if (starts.contains(pc)) { body << "    goto " << label(pc) << ";\n"; break; }
                 continue;
@@ -1675,24 +1747,24 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
             const auto slot = psprecomp::decode_allegrex(memory.load32(pc + 4u));
             if (is_branch(d.kind)) {
                 const std::uint32_t target = pc + 4u + static_cast<std::uint32_t>(static_cast<std::int32_t>(d.immediate) * 4);
-                const std::string condition = branch_condition(d);
+                const std::string condition = branch_condition(d, mode);
                 if (is_likely_branch(d.kind)) {
-                    body << "    if (" << condition << ") {\n" << emit_regular(slot, pc + 4u)
+                    body << "    if (" << condition << ") {\n" << emit_regular(slot, pc + 4u, mode)
                          << "        goto " << label(target) << ";\n    }\n"
                          << "    goto " << label(pc + 8u) << ";\n";
                 } else {
-                    body << "    { const bool branch_taken = " << condition << ";\n" << emit_regular(slot, pc + 4u)
+                    body << "    { const bool branch_taken = " << condition << ";\n" << emit_regular(slot, pc + 4u, mode)
                          << "      if (branch_taken) goto " << label(target) << ";\n"
                          << "      goto " << label(pc + 8u) << ";\n    }\n";
                 }
             } else if (d.kind == K::J) {
                 const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
-                body << emit_regular(slot, pc + 4u);
+                body << emit_regular(slot, pc + 4u, mode);
                 if (f.labels.contains(target)) body << "    goto " << label(target) << ";\n";
                 else body << "    return " << direct(target) << "; // tail call\n";
             } else if (d.kind == K::Jal) {
                 const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
-                body << "    " << gpr_write(31u, GprMode::Direct) << psprecomp::hex32(pc + 8u) << "u);\n" << emit_regular(slot, pc + 4u);
+                body << "    " << gpr_write(31u, GprMode::Direct) << psprecomp::hex32(pc + 8u) << "u);\n" << emit_regular(slot, pc + 4u, mode);
                 if (import_stubs != nullptr && import_stubs->contains(target)) {
                     // P3P3DS: run the import in place (Runtime::invoke_chained_import)
                     // and resume locally if it returned to pc + 8 on the same thread.
@@ -1704,11 +1776,15 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
                 }
                 body << "    goto " << label(pc + 8u) << ";\n";
             } else if (pure) { // jr $ra
-                body << "    { const std::uint32_t jump_target = ctx.gpr[31];\n" << emit_regular(slot, pc + 4u)
+                body << "    { const std::uint32_t jump_target = ctx.gpr[31];\n" << emit_regular(slot, pc + 4u, mode)
                      << "      if (jump_target != entry_ra) { ctx.pc = jump_target; return false; }\n"
                      << "      return true; }\n";
             } else { // jr $ra of a leaf (never writes $ra): back at the caller's return address
-                body << emit_regular(slot, pc + 4u) << "    return true;\n";
+                body << emit_regular(slot, pc + 4u, mode);
+                if (local)
+                    for (const auto r : regs.writes)
+                        body << "    " << reg(r) << " = " << local_gpr(r) << ";\n";
+                body << "    return true;\n";
             }
             break;
         }
@@ -2362,6 +2438,7 @@ int main(int argc, char **argv) {
             for (int i = 1; i < argc; ++i) {
                 if (std::string_view(argv[i]) == "--no-transfer-records") g_record_transfers = false;
                 else if (std::string_view(argv[i]) == "--native-leaves" && i + 1 < argc) load_native_leaves(argv[++i]);
+                else if (std::string_view(argv[i]) == "--local-integer-leaves") g_local_integer_leaves = true;
                 else if (std::string_view(argv[i]) == "--block-trace") g_block_trace = true;
                 else argv[out++] = argv[i];
             }
@@ -2385,7 +2462,8 @@ int main(int argc, char **argv) {
         if (argc == 4) return generate_manual(argv[1], argv[2], argv[3]);
         std::cerr << "Usage:\n"
                   << "  psp_recomp <ELF> <functions.csv> <generated_manifest.cpp>\n"
-                  << "  psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes]\n";
+                  << "  psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list]\n"
+                  << "    [--no-transfer-records [--local-integer-leaves]]\n";
         return 2;
     } catch (const std::exception &e) {
         std::cerr << "psp_recomp error: " << e.what() << "\n";
