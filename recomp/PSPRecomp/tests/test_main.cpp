@@ -428,6 +428,9 @@ static std::vector<std::uint8_t> make_divzero_codegen_test_elf() {
     const std::uint32_t code[] = {
         0x0080001Au, // div  a0, zero
         0x0080001Bu, // divu a0, zero
+        0x0085001Bu, // divu a0, a1
+        0x0085001Cu, // madd a0, a1
+        0x0085002Eu, // msub a0, a1
         0x03E00008u, // jr ra
         0x00000000u, // nop
     };
@@ -602,7 +605,7 @@ static void test_codegen_zero_divisor_constant_folding() {
 
     const auto bytes = make_divzero_codegen_test_elf();
     { std::ofstream out(elf_path, std::ios::binary); out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())); }
-    { std::ofstream out(csv_path); out << "name,address,size\ndivzero_test,0x08804000,0x00000010\n"; }
+    { std::ofstream out(csv_path); out << "name,address,size\ndivzero_test,0x08804000,0x0000001C\n"; }
 
     const std::filesystem::path codegen_path = PSPRECOMP_CODEGEN_PATH;
     const std::string command = shell_quote(codegen_path) + " " + shell_quote(elf_path) + " " + shell_quote(csv_path) + " " + shell_quote(cpp_path);
@@ -615,8 +618,13 @@ static void test_codegen_zero_divisor_constant_folding() {
     }
     require(text.find("const std::int32_t dividend = static_cast<std::int32_t>(ctx.gpr[4]); ctx.lo = dividend >= 0 ? 0xFFFFFFFFu : 1u") != std::string::npos,
             "DIV with $zero divisor did not lower directly to Allegrex divide-by-zero semantics");
-    require(text.find("const std::uint32_t dividend = ctx.gpr[4]; ctx.lo = 0xFFFFFFFFu; ctx.hi = dividend") != std::string::npos,
+    require(text.find("const std::uint32_t dividend = ctx.gpr[4]; ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend") != std::string::npos,
             "DIVU with $zero divisor did not lower directly to Allegrex divide-by-zero semantics");
+    require(text.find("if (divisor == 0u) { ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend;") != std::string::npos,
+            "DIVU with a register divisor missed the short quotient");
+    require(text.find("+ static_cast<std::uint64_t>(product)") != std::string::npos &&
+            text.find("- static_cast<std::uint64_t>(product)") != std::string::npos,
+            "MADD/MSUB must accumulate in unsigned arithmetic");
     require(text.find("divisor = static_cast<std::int32_t>(0u)") == std::string::npos &&
                 text.find("const std::uint32_t divisor = 0u") == std::string::npos,
             "$zero divisor must never be materialized as a compile-time zero divisor");

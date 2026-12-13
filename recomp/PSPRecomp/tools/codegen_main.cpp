@@ -321,27 +321,26 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
     case psprecomp::OpcodeKind::Divu:
         if (d.rt == 0u) {
             out << "    { const std::uint32_t dividend = " << reg(d.rs) << "; "
-                << "ctx.lo = 0xFFFFFFFFu; ctx.hi = dividend; }\n";
+                << "ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend; }\n";
         } else {
             out << "    { const std::uint32_t dividend = " << reg(d.rs) << "; const std::uint32_t divisor = " << reg(d.rt) << "; "
-                << "if (divisor == 0u) { ctx.lo = 0xFFFFFFFFu; ctx.hi = dividend; } "
+                << "if (divisor == 0u) { ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend; } "
                 << "else { ctx.lo = dividend / divisor; ctx.hi = dividend % divisor; } }\n";
         }
         break;
     case psprecomp::OpcodeKind::Madd:
-        out << "    { const std::int64_t acc = static_cast<std::int64_t>((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) + "
-            << "static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rs) << ")) * static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rt) << ")); "
-            << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(static_cast<std::uint64_t>(acc) >> 32u); }\n";
+    case psprecomp::OpcodeKind::Msub:
+        // P3P3DS: signed 32x32 product, unsigned HI:LO accumulation (#12).
+        out << "    { const std::int64_t product = static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rs)
+            << ")) * static_cast<std::int32_t>(" << reg(d.rt) << "); "
+            << "const std::uint64_t acc = ((static_cast<std::uint64_t>(ctx.hi) << 32u) | ctx.lo) "
+            << (d.kind == psprecomp::OpcodeKind::Madd ? "+" : "-") << " static_cast<std::uint64_t>(product); "
+            << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(acc >> 32u); }\n";
         break;
     case psprecomp::OpcodeKind::Maddu:
         out << "    { const std::uint64_t acc = ((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) + "
             << "static_cast<std::uint64_t>(" << reg(d.rs) << ") * static_cast<std::uint64_t>(" << reg(d.rt) << "); "
             << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(acc >> 32u); }\n";
-        break;
-    case psprecomp::OpcodeKind::Msub:
-        out << "    { const std::int64_t acc = static_cast<std::int64_t>((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) - "
-            << "static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rs) << ")) * static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rt) << ")); "
-            << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(static_cast<std::uint64_t>(acc) >> 32u); }\n";
         break;
     case psprecomp::OpcodeKind::Msubu:
         out << "    { const std::uint64_t acc = ((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) - "

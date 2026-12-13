@@ -258,15 +258,17 @@ bool Interpreter::execute_regular(Runtime &rt, AllegrexContext &ctx, const Decod
     }
     case K::Divu: {
         const std::uint32_t dividend = g[d.rs], divisor = g[d.rt];
-        if (divisor == 0u) { ctx.lo = 0xFFFFFFFFu; ctx.hi = dividend; }
+        // Allegrex returns a 16-bit quotient for a 16-bit dividend (cpu_div).
+        if (divisor == 0u) { ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend; }
         else { ctx.lo = dividend / divisor; ctx.hi = dividend % divisor; }
         break;
     }
     case K::Madd: case K::Msub: {
-        const std::int64_t acc = static_cast<std::int64_t>((static_cast<std::uint64_t>(ctx.hi) << 32u) | ctx.lo);
-        const std::int64_t p = static_cast<std::int64_t>(s32(g[d.rs])) * static_cast<std::int64_t>(s32(g[d.rt]));
-        const std::int64_t r = d.kind == K::Madd ? acc + p : acc - p;
-        ctx.lo = static_cast<std::uint32_t>(r); ctx.hi = static_cast<std::uint32_t>(static_cast<std::uint64_t>(r) >> 32u);
+        const std::uint64_t acc = (static_cast<std::uint64_t>(ctx.hi) << 32u) | ctx.lo;
+        const auto product = static_cast<std::int64_t>(s32(g[d.rs])) * s32(g[d.rt]);
+        const auto p = static_cast<std::uint64_t>(product); // HI:LO wraps modulo 2^64
+        const auto r = d.kind == K::Madd ? acc + p : acc - p;
+        ctx.lo = static_cast<std::uint32_t>(r); ctx.hi = static_cast<std::uint32_t>(r >> 32u);
         break;
     }
     case K::Maddu: case K::Msubu: {
