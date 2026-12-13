@@ -8,6 +8,49 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Sequential chaining experiment (#209, 2026-12-13)
+
+**Decision: keep the dispatcher for sequential exits.** [VERIFIED] Eight paired PC runs on the first-battle route below, alternating baseline-first and prototype-first. Both stopped at vblank 32,165 at `0x08B7FE34`. The prototype won three pairs. Mean window time was 2.031 s baseline and 2.071 s chained, median 1.995 s and 2.049 s. Paired relative changes ranged from −8.66% to +13.21%. These runs establish no repeatable speedup. [UNVERIFIED] New 3DS timing and peak stack usage. The prototype was discarded.
+
+| Window time (ms) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 1926.894 | 2209.875 | 2003.777 | 1971.393 | 1974.607 | 2152.260 | 2019.652 | 1985.821 |
+| Chained | 2056.366 | 2018.460 | 1998.543 | 2004.419 | 2120.623 | 2081.792 | 2040.686 | 2248.241 |
+
+- [VERIFIED] Temporary prototype at `6c6d27b`. In `emit_function_source` at the sequential exit below, require a nonzero span, an aligned next unit base, an exact nonzero entry ID and a non-import target. Only with transfer recording off and both production macros (`PSPRECOMP_AOT_PRODUCTION_FASTPATHS`, `PSPRECOMP_NO_FRONTIER_DIAGNOSTICS`) emit a call via `direct_unit_chain_expression` followed by a return. Keep the old PC assignment and return when chain observers or the starvation interval are active. This reuses the override, depth and invalidation checks in `Runtime::invoke_chained_direct`.
+- [VERIFIED] Compared both generators on ULUS-10512 with the same patches and native leaves. Only the 135 new guarded blocks differed in production. All 239 diagnostic sources matched. The PC comparison compiled both versions of the 135 units with the flags below and linked the same unchanged units and runner. Timing used a steady clock in the vblank callback at 22,165 and 32,165. Wall times exclude boot and shutdown. No sampler, heartbeat, WAV capture or rasterization during timing.
+- [VERIFIED] Isolated production test at `0x08A93FFC` in unit 0163 with synthetic RAM. The load populated `a0`, entry 1 in 0164 ran the indirect call and delay slot (`ra=0x08A94014`, `a2=42`). With a host override at the target, starvation interval 1 or `PSPRECOMP_NO_CHAIN=1`, execution instead returned at `0x08A94000` with the load complete and target registers untouched.
+
+[VERIFIED] devkitARM, cached 3DS CMake flags from `CMakeFiles/p3p_aot.dir/flags.make`, plus `-fstack-usage`. The three most frequent sources, measured with `arm-none-eabi-size` and GCC `.su` files. Text is per object before linking. Stack columns are individual static frame sizes in bytes, not a high-water measurement.
+
+| Source → target | Source text before → after (bytes) | Source frame, both | Direct helper | Target frame |
+| --- | ---: | ---: | ---: | ---: |
+| 0163 → 0164 | 137683 → 138148 | 88 | 40 | 88 |
+| 0034 → 0035 | 146774 → 147234 | 96 | 48 | 64 |
+| 0154 → 0155 | 78908 → 79368 | 56 | 48 | 80 |
+
+- [VERIFIED] PC production, two runs per endpoint per build with the heartbeat and WAV capture (same command as the census). The baseline reproduced the table below. Chaining changed the outer counts to 2,786,504 and 4,188,180. The difference between endpoints fell from 1,628,199 to 1,401,676 (−13.91%). This counts the entire dispatch loop, including changes to where nested calls unwind. It is not a count of individual edges bypassed.
+- [VERIFIED] All eight stops matched the census PC and the respective WAV hashes. At 22,165, both builds also matched the PC and WAV with chaining disabled (100,237,610 iterations each) and depth limited to 1 (57,187,630 vs 57,194,563). Equal vblank endpoints matter because equal production dispatch budgets can reach different guest states.
+- [VERIFIED] Unchanged diagnostic build, two 20M title replays with `--dump-events` and `--wav`: dispatch limit at `0x08A87150`, events SHA-256 `633053b2d3845a5c08627106b980ddb46eb92a4bf4b35366ac4a457b6349bdd8`, WAV `ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20`. Production has no event trace.
+
+## Sequential AOT unit exits (#209, part of #148, 2026-12-13)
+
+- [VERIFIED] ULUS-10512 at `3530a49`, PC Release, `P3P_PRODUCTION_RUNTIME=ON`, `P3P_AOT_OPT="-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2"`. In a temporary copy of `recomp/PSPRecomp/tools/codegen_main.cpp::emit_function_source`, instrument only the `!function.instructions.contains(next)` exit after regular or packet emission. Emit a function-local static counter at each site immediately before the PC assignment. Increment on execution and print the target and 64-bit count on process exit. A site never entered contributes zero. This excludes explicit jumps, calls, conditional branches and returns.
+- [VERIFIED] All 135 sites target the next unit's base and have a matching label there (check the unit index and `L_<target>:` using `profiles/p3p/config/aot_layout.cmake`). Removing only the emitted counter lines and added `<cstdio>` includes for comparison leaves all 239 generated files byte-identical to the #208 CMake reference (237 units, registry and header).
+- Reproduce with separate copies of the same 4/9 save. Run twice per endpoint and subtract per-target counts at 22,165 from those at 32,165 for the S0 window. Compare each pair's WAV and stop PC. Production disables event tracing, so this checks repeatability of those outputs only.
+
+```text
+p3p_pc_bootstrap --run-until-blocker --max-dispatches 200000000 --ms0 <copy> --savedata 1 --input profiles/p3p/input/local/first_battle.txt --render-from 9999999 --stop-vblank <endpoint> --wav <run.wav>
+```
+
+| Stop vblank | Sequential exits | Distinct targets | Last outer heartbeat | WAV SHA-256 |
+| ---: | ---: | ---: | ---: | --- |
+| 22,165 | 160,937 | 27 | 3,185,487 | `2a659b95908edabf4df7098d52f9154dd87ad90b656131cb13fa0ace9a651dcf` |
+| 32,165 | 255,509 | 30 | 4,813,686 | `b083cb347e1a036ec050deb7ee52cd032b020f8ef8e1fde67b20f8b98aaa44ea` |
+
+- [VERIFIED] Two further runs per endpoint set `set_runtime_heartbeat_hook` with interval 1 before `rt.run` and retained the last dispatch number (see `Runtime::run`, production loop). All four runs per endpoint agreed on the per-target counters, WAV and stop PC (`0x08B7FE34`). The heartbeat runs agreed on the dispatch numbers. The window contains 94,572 exits to 26 targets, or 9.4572 per vblank and 5.81 per 100 outer loop iterations. A nested return can resume within a caller. This ratio does not measure avoidable dispatches or CPU time.
+- [VERIFIED] The three busiest targets are `0x08A94000` (52,152), `0x08890000` (15,000) and `0x08A70000` (10,004). The first follows the load at `0x08A93FFC` in generated unit 0163. [INFERRED] The concentration warrants a bounded prototype with a fallback. [UNVERIFIED] Net benefit after extra checks, code size and stack costs on ARM.
+
 ## Builder native profile (#208, 2026-12-13)
 
 - [VERIFIED] Builder packaged by `make_release.py` from this tree, ULUS-10512, `--jobs 8`. Its `work/generated` equals `build/3ds/generated/auto` for all 237 units, the registry and the header; `auto_codegen_report.json` differs only in `rewritten_translation_units` and `registry_rewritten` (CMake rewrote an existing directory).

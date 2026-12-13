@@ -15,22 +15,27 @@ Updated 2026-12-13. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 
 ## PSPRecomp function-level generation ([#148](https://github.com/endercodezz/P3P3DS/issues/148))
 
-1. Emit GPR destinations directly (#207) and compare the three generation modes against their baselines. Builder packaging and cache inputs now match 3DS CMake (#208, done in #215).
-2. Measure sequential crossings between AOT units (#209). Retain the dispatcher at unsafe boundaries.
-3. Prototype local integer registers in eligible leaves (#210), then investigate memory and floating-point access (#211). Compare guest state and ARM output before expanding coverage.
-4. Gate non-leaf calls and thread resumption (#212) on the leaf measurements. Keep the existing backend available until replay, stack and New 3DS checks support rollout (#213).
+[VERIFIED] S0, direct GPR destinations (#207) and Builder profile alignment (#208) are complete. See the #148, #207 and #208 entries in [CURRENT_STATE.md](CURRENT_STATE.md). The 11.6% S0 sample share combines unit entry and dispatch. It cannot be attributed to sequential exits alone.
 
-## 1. Battle speed (priority) — [#16](https://github.com/endercodezz/P3P3DS/issues/16)
+1. **#209 complete** [VERIFIED] The [guarded prototype](VERIFICATION.md#sequential-chaining-experiment-209-2026-12-13) reduced outer dispatch iterations by 13.91% without a repeatable first-battle speedup on PC. Keep the existing sequential exits.
+2. **#210** Start with a hot, bounded integer leaf selected by decoded register use. Compare full context, delay slots and memory with the interpreter. Keep observable or unsupported paths on the current backend. Measure ARM context loads/stores, text size, stack and battle time.
+3. **#211** After integer parity, measure repeated RAM checks and FPR traffic separately. Test VRAM, aliases, write watches, alignment, fault PCs and floating-point bits. Require matching replays and compare the first battle in Azahar before S2.
+4. **#212** If S1 pays off, measure host stack peaks and thread lifetimes. Test checked returns and resumption across HLE calls, yields and callbacks with thread tests, title and first-day routes. Decide on fibers from those measurements.
+5. **#213** Record coverage, fallback counts, reproducibility, generated size, compiler memory and comparable New 3DS runs in #148. Keep the fallback and require a documented decision before switching defaults.
 
-2026-12-11, build beaf186 (0.4.0): 30 fps and 99-100 % of real time in the first battle on the maintainer's New 2DS XL, one drop to 29; CPU core 1 busy 53 % of the last 10 s. Next: measure later dungeons and large battles before more work here. Earlier: 16-25 fps / 63-86 % of real time on hardware (0.3.0); 0.2.7 measured 5-7.5 fps. Goal: the game's full 30 (in battle the game shows 30 frames per game second). With the GE on core 2 the game's thread rarely waits for the worker (`wait` 0.0-4.3 %) and `aot` is 63-70 %: the battle is bound by the game's own code [VERIFIED, `CURRENT_STATE.md` 2026-10-11].
+## Other performance work
 
-1. Profile a battle window on the PC production build (`--sample`, `tools/profile_symbols.py`) and on hardware (`sdmc:/p3p3ds/profile_seconds.txt`).
-2. Done in [#144](https://github.com/endercodezz/P3P3DS/issues/144): imports run inside generated code, one-instruction `MUL.S`/`TRUNC.W.S` and no address mask on ARM (Azahar battle 17.9 -> 19.2 fps); [#146](https://github.com/endercodezz/P3P3DS/issues/146): sampled HLE clock, GE state deltas to core 2 (19.9 fps; the interrupt pairs were ~3 %, mostly the report's clock). Candidates, each measured before it is kept: a function-level code generator with guest registers in host registers ([#148](https://github.com/endercodezz/P3P3DS/issues/148); S0 measured: 98 % of functions follow o32, 286 guest functions in the battle, the hottest 200 make 85 % of guest code); GE display lists on core 2 ([#150](https://github.com/endercodezz/P3P3DS/issues/150), opt-in `sdmc:/p3p3ds/ge_async.txt`: as fast as the default in Azahar, 19.9 vs 19.8 fps, because core 2 then limits the frame: busy 74 %; worth making the default only together with a cheaper core-2 draw path, `prep` 25.7 % of the time); hot guest units with `-O2` (40 units since 2026-12-09, -21 % time in battle on the PC; hardware not measured yet); larger code can use the 6.5 MiB of heap freed in [#18](https://github.com/endercodezz/P3P3DS/issues/18).
-3. Do not wait for the GPU every frame if GPU wait becomes visible on hardware.
+- **#179** is the priority for later gameplay. [VERIFIED] The player reports the largest drop during exploration near floor 25 ([issue and follow-up](https://github.com/endercodezz/P3P3DS/issues/179)). Compare the same save, camera and settings at session start and after extended play. Record frame rate, GE worker time, draws, vertices, uploads and free linear memory. [UNVERIFIED] Whether time in session explains the slowdown. Recheck field and first battle after any fix.
+- **#198 / #19** Measure movie decoding on hardware against reference frames before selecting a decoder. **#178** remains research after later scenes sustain the game's target rate.
+- **Host and tools** Measure Builder compile and link separately (#47), preserve differential coverage and deliberately detect a changed RAM byte (#48), then separate event overhead from rasterization (#49). Gate the ISPC experiment (#54) on identical frames and events. Compare three runs per variant for each task.
 
-## 2. Field at a stable 30 fps — [#17](https://github.com/endercodezz/P3P3DS/issues/17)
+## 1. Battle speed (#16, closed)
 
-Dorm 28-30 fps on hardware (0.3.0). Test first whether the UMD-speed read latency applied to every file (`IoManager::transfer_us`) loses frames in game time: dorm route on the PC runner with near-zero latency.
+[VERIFIED] The first battle reached 30 fps at the command menu on the maintainer's New 2DS XL (build `beaf186`), with one reported dip to 29 during battle. See [CURRENT_STATE.md](CURRENT_STATE.md), #175. Treat this scene as a regression check alongside #179. The opt-in GE experiment (#150) preceded the switch to core 2 by default (#160).
+
+## 2. Field speed (#17, closed)
+
+[VERIFIED] The same #175 report records 30 fps in the field at vblank 12,601. [UNVERIFIED] Sustained speed on later floors under the same settings. Use the #179 route above for that question.
 
 ## 3. Sound — [#14](https://github.com/endercodezz/P3P3DS/issues/14)
 
