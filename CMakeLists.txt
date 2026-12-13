@@ -475,6 +475,8 @@ add_test(NAME p3p_builder_profile
          COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_profile.py")
 add_test(NAME p3p_build_mac_script
          COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_build_mac_script.py")
+add_test(NAME p3p_license_notices
+         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_license_notices.py")
 add_test(NAME p3p_builder_mod_tools
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_builder_mod_tools.py"
                  --builder $<TARGET_FILE:p3p3ds_builder>

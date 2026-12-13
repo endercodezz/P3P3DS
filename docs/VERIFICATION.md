@@ -8,6 +8,13 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Relicensing to GPL-3.0-or-later (#231, 2026-12-13)
+
+- [VERIFIED] `LICENSE` is the GNU GPL v3 text unchanged: sha256 `3972dc97…36986`, 674 lines, the hash of gnu.org's `gpl-3.0.txt` (CTest `p3p_license_notices`).
+- [VERIFIED] MIT covered P3P3DS from 55c4f31 (2026-10-01, `git log -- LICENSE`) to 90b3235 (master, 2026-12-13), the last MIT revision; releases v0.1.0 to v0.4.1 (`gh release list`) keep it. Authors besides enderlit/endercodezz (`git log`, `gh pr list`): Dmitri Shimanski (PR 1), jaidynemma (PR 162, 163), CosmoKnot-Billy (PR 204), all after 55c4f31, so under MIT; credited with the notice in `LICENSES/MIT.txt`.
+- [INFERRED] MIT allows sublicensing and LGPL-2.1-or-later can be used under GPL-3.0 (FSF licence list), so the combined project can be distributed under GPL-3.0-or-later with `recomp/PSPRecomp` (MIT) and `third_party/atrac3plus` (LGPL) keeping their own licences. Not legal advice.
+- [VERIFIED] `p3p/p3p-patches` (zarroboogs/p3p-patches) has no licence upstream (`gh api repos/zarroboogs/p3p-patches`: `license: null`). Its "Mod Support" code (`profiles/p3p/config/cwcheat_patches.txt`) reaches `sdk/patches.txt` in every release and each built `p3p3ds.3dsx`; it includes a hand-written MIPS hook routine (`_L 0x20006DF0…`). Open: the author's permission or an own implementation.
+
 ## Integer leaf registers (#210)
 
 [VERIFIED] ULUS-10512, base `91333ed`. Run `psp_recomp profiles/p3p/game/eboot.elf --auto <out> 0x08804000 16384 build/generated/patches.txt --native-leaves profiles/p3p/config/native_leaves.txt --no-transfer-records` twice in distinct directories, adding `--local-integer-leaves` on the second run. The experiment changed 484 direct leaf bodies in 80 units. Normal production and transfer-recording output each matched the pre-change generator across 237 units, registry and header. The flag has no effect with transfer records on.

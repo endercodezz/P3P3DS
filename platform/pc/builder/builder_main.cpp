@@ -639,8 +639,10 @@ void create_controls() {
         L"You need: your Persona 3 Portable ISO, and devkitPro with the 3DS development tools installed. "
         L"The build takes about 5-15 minutes depending on your CPU.\n\n"
         L"The result contains code made from your game: it is for you only. Please do not share it.\n\n"
-        L"P3P3DS by enderlit aka endercodezz. Persona 3 Portable © ATLUS. This project is not affiliated with ATLUS or SEGA.",
-        SS_LEFT, left, y + 40, width, 260);
+        L"P3P3DS (C) 2026 enderlit (aka endercodezz) and contributors. Free software under the GNU GPL v3 or later, "
+        L"WITHOUT ANY WARRANTY; LICENSE.txt has the terms, github.com/endercodezz/P3P3DS the source.\n"
+        L"Persona 3 Portable © ATLUS. This project is not affiliated with ATLUS or SEGA.",
+        SS_LEFT, left, y + 40, width, 290);
     // Import
     add(Import, L"STATIC",
         L"Continue on the New 3DS where you stopped on a PSP or in PPSSPP, or the other way round. Saves of the North "

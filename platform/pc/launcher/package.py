@@ -20,6 +20,8 @@ from xml.etree import ElementTree
 
 PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT.parents[2]
+sys.path.insert(0, str(ROOT / "platform/pc/builder"))
+from make_release import NOTICES  # noqa: E402  the licence files the Builder folder holds
 
 
 def main():
@@ -50,7 +52,7 @@ def main():
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
-    for name in ["P3P3DS-Builder" + ext, "LICENSE.txt", "COPYING.LGPLv2.1.txt", "README.txt"]:
+    for name in ["P3P3DS-Builder" + ext, *NOTICES, "README.txt"]:
         shutil.copy2(package / name, stage)
     for name in ["sdk", "tools"]:
         shutil.copytree(package / name, stage / name)

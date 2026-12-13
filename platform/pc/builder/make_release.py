@@ -40,6 +40,15 @@ RUNTIME_OBJECTS = {
     "libp3p_atrac3plus.a": BUILD3DS / "libp3p_atrac3plus.a",  # LGPL-2.1-or-later, COPYING.LGPLv2.1.txt
 }
 
+# Licence notices shipped beside the Builder (README.txt names each); the launcher package
+# (platform/pc/launcher/package.py) carries the same files. CTest p3p_license_notices checks them.
+NOTICES = {
+    "LICENSE.txt": "LICENSE",  # GPL-3.0-or-later
+    "LICENSE-MIT.txt": "LICENSES/MIT.txt",  # P3P3DS up to 90b3235 and its contributors
+    "LICENSE-PSPRecomp.txt": "recomp/PSPRecomp/LICENSE",  # sdk/bin/psp_recomp, sdk/include/psprecomp
+    "COPYING.LGPLv2.1.txt": "third_party/atrac3plus/COPYING.LGPLv2.1",  # libp3p_atrac3plus.a
+}
+
 README_WINDOWS = """P3P3DS Builder {version}
 ==========================
 
@@ -82,12 +91,24 @@ keep it to yourself, do not share it.
 State of the port: see README.md on GitHub (sound and saves work, no
 opening movie yet).
 
-P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
-The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,
-under the GNU LGPL 2.1 or later (COPYING.LGPLv2.1.txt). It is linked into
-p3p3ds.3dsx from sdk/lib/libp3p_atrac3plus.a; its source, and the source of
-all of P3P3DS, is at github.com/endercodezz/P3P3DS (third_party/atrac3plus),
-so you can rebuild it with a changed decoder.
+Licence
+  P3P3DS {version}, Copyright (C) 2026 enderlit (aka endercodezz) and
+  contributors. It is free software: you can redistribute it and/or modify it
+  under the terms of the GNU General Public License as published by the Free
+  Software Foundation, either version 3 of the License, or (at your option)
+  any later version (LICENSE.txt). It comes WITHOUT ANY WARRANTY.
+  Its complete source is at github.com/endercodezz/P3P3DS, tag v{version}.
+  Parts keep their own licences, whose notices are in this folder:
+    LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
+                           of the code contributed under it
+    LICENSE-PSPRecomp.txt  PSPRecomp by Jessica Natalia (MIT): sdk/bin,
+                           sdk/include/psprecomp and its code in sdk/lib
+    COPYING.LGPLv2.1.txt   the movie sound decoder, FFmpeg's ATRAC3plus decoder
+                           by Maxim Poliakovski, under the GNU LGPL 2.1 or
+                           later. It is linked into p3p3ds.3dsx from
+                           sdk/lib/libp3p_atrac3plus.a; its source is in
+                           third_party/atrac3plus, so you can rebuild it with
+                           a changed decoder.
 Persona 3 Portable is (c) ATLUS. This project is not affiliated with ATLUS or SEGA.
 """
 
@@ -136,12 +157,24 @@ keep it to yourself, do not share it.
 State of the port: see README.md on GitHub (sound and saves work, no
 opening movie yet).
 
-P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
-The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,
-under the GNU LGPL 2.1 or later (COPYING.LGPLv2.1.txt). It is linked into
-p3p3ds.3dsx from sdk/lib/libp3p_atrac3plus.a; its source, and the source of
-all of P3P3DS, is at github.com/endercodezz/P3P3DS (third_party/atrac3plus),
-so you can rebuild it with a changed decoder.
+Licence
+  P3P3DS {version}, Copyright (C) 2026 enderlit (aka endercodezz) and
+  contributors. It is free software: you can redistribute it and/or modify it
+  under the terms of the GNU General Public License as published by the Free
+  Software Foundation, either version 3 of the License, or (at your option)
+  any later version (LICENSE.txt). It comes WITHOUT ANY WARRANTY.
+  Its complete source is at github.com/endercodezz/P3P3DS, tag v{version}.
+  Parts keep their own licences, whose notices are in this folder:
+    LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
+                           of the code contributed under it
+    LICENSE-PSPRecomp.txt  PSPRecomp by Jessica Natalia (MIT): sdk/bin,
+                           sdk/include/psprecomp and its code in sdk/lib
+    COPYING.LGPLv2.1.txt   the movie sound decoder, FFmpeg's ATRAC3plus decoder
+                           by Maxim Poliakovski, under the GNU LGPL 2.1 or
+                           later. It is linked into p3p3ds.3dsx from
+                           sdk/lib/libp3p_atrac3plus.a; its source is in
+                           third_party/atrac3plus, so you can rebuild it with
+                           a changed decoder.
 Persona 3 Portable is (c) ATLUS. This project is not affiliated with ATLUS or SEGA.
 """
 
@@ -231,8 +264,8 @@ def main() -> int:
     shutil.copytree(ROOT / "recomp/PSPRecomp/include/psprecomp", sdk / "include" / "psprecomp")
     package_native_profile(sdk)
     (sdk / "VERSION").write_text(f"{args.version} {git_version()}\n", encoding="utf-8", newline="\n")
-    shutil.copy2(ROOT / "LICENSE", out / "LICENSE.txt")
-    shutil.copy2(ROOT / "third_party/atrac3plus/COPYING.LGPLv2.1", out / "COPYING.LGPLv2.1.txt")
+    for notice, source in NOTICES.items():
+        shutil.copy2(ROOT / source, out / notice)
     readme = README_WINDOWS if WINDOWS else README_MACOS if MACOS else README_LINUX
     (out / "README.txt").write_text(readme.format(version=args.version), encoding="utf-8", newline="\r\n" if WINDOWS else "\n")
 

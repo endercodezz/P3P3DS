@@ -1,0 +1,40 @@
+P3P3DS was distributed under the MIT License from commit 55c4f31 (2026-10-01)
+to commit 90b3235ec3d091d8455cf574ac102310686b0b45 (2026-12-13), the last
+revision of master under it. The commit that follows it replaced LICENSE with
+the GNU General Public License, version 3 or later (issue #231); since then
+P3P3DS as a whole is distributed under GPL-3.0-or-later, which the MIT License
+permits for the code it covers.
+
+Revisions published before that commit, releases v0.1.0 to v0.4.1 included,
+keep the MIT License below. It also stays the notice of the code contributed
+under it, which P3P3DS keeps here:
+  - enderlit (aka endercodezz), the author of P3P3DS
+  - Dmitri Shimanski (yawaflua): pull request #1
+  - jaidynemma: pull requests #162 and #163
+  - CosmoKnot-Billy: pull request #204
+
+recomp/PSPRecomp has its own MIT notice (recomp/PSPRecomp/LICENSE).
+
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 endercodezz and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

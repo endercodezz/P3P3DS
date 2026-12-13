@@ -1,0 +1,31 @@
+# Licensing of every tracked file, in SPDX terms (REUSE.toml format,
+# https://reuse.software/spec-3.3/). The last annotation that matches a path wins.
+# CTest p3p_license_notices checks it.
+version = 1
+
+# P3P3DS: GPL-3.0-or-later since the commit after 90b3235 (2026-12-13, #231).
+# Earlier revisions and the code contributed under MIT: LICENSES/MIT.txt.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 enderlit (aka endercodezz) and contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# P3P3DS's fork of PSPRecomp by Jessica Natalia keeps its MIT License.
+[[annotations]]
+path = "recomp/PSPRecomp/**"
+SPDX-FileCopyrightText = ["2026 PSPRecomp contributors", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-License-Identifier = "MIT"
+
+# C++ port of FFmpeg's ATRAC3plus decoder; each file's header names its authors
+# (third_party/atrac3plus/README.md).
+[[annotations]]
+path = "third_party/atrac3plus/**"
+SPDX-FileCopyrightText = ["2006-2013 Maxim Poliakovski", "2006-2008 Benjamin Larsson", "2002 Fabrice Bellard", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# Community CWCheat list (github.com/zarroboogs/p3p-patches), published without
+# a licence: not P3P3DS code and not relicensed. Open question in #231.
+[[annotations]]
+path = "p3p/p3p-patches/**"
+SPDX-FileCopyrightText = "zarroboogs and the p3p-patches contributors"
+SPDX-License-Identifier = "LicenseRef-p3p-patches-unspecified"

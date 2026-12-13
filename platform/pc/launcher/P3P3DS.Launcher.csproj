@@ -8,6 +8,9 @@
     <BuilderResources>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../builder/builder.rc'))</BuilderResources>
     <Version>$([System.Text.RegularExpressions.Regex]::Match('$(BuilderResources)', '(?&lt;=VALUE "FileVersion", ")[0-9.]+').Value)</Version>
     <RepositoryUrl>https://github.com/endercodezz/P3P3DS</RepositoryUrl>
+    <Authors>enderlit (aka endercodezz) and contributors</Authors>
+    <Copyright>Copyright (C) 2026 enderlit (aka endercodezz) and contributors. GPL-3.0-or-later.</Copyright>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
     <!-- Native AOT (#228): published as one native executable without the .NET runtime, which
