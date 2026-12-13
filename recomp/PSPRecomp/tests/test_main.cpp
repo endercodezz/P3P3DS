@@ -1479,6 +1479,23 @@ int main() {
                     vdot_context.vfpu_ctrl[2] == 0u,
                 "VDOT.T did not consume VFPU prefixes");
 
+        // P3P3DS #12: the generator specializes VDOT to the _ct path.
+        // Compare result bits since float equality cannot distinguish +/-0.
+        const auto check_dot = [](const float (&s)[4], const float (&t)[4], std::uint32_t expected) {
+            psprecomp::AllegrexContext interpreted{};
+            interpreted.write_vfpu_vector(s, 0u, 4u);
+            interpreted.write_vfpu_vector(t, 4u, 4u);
+            auto generated = interpreted;
+            interpreted.execute_vfpu_vdot(0u, 0u, 4u, 4u);
+            generated.execute_vfpu_vdot_ct<0u, 0u, 4u, 4u>();
+            require(interpreted.vfpu_scalar_bits(0u) == expected, "VDOT.Q interpreter bits");
+            require(generated.vfpu_scalar_bits(0u) == expected, "VDOT.Q AOT bits");
+        };
+        check_dot({-0.f, -0.f, -0.f, -0.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
+        check_dot({0.f, 0.f, 0.f, 0.f}, {-1.f, -2.f, -3.f, -4.f}, 0u);
+        check_dot({1.f, 2.f, -1.f, -2.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
+        check_dot({1.f, 2.f, 3.f, 4.f}, {-1.f, -1.f, -1.f, -1.f}, 0xC1200000u);
+
         psprecomp::AllegrexContext vhdp_context{};
         vhdp_context.eat_vfpu_prefixes();
         const float vhdp_source[4]{2.0f, 3.0f, 4.0f, 5.0f};
@@ -2024,6 +2041,27 @@ int main() {
         fpu_context.set_fpu_condition(false);
         require(!fpu_context.fpu_condition(), "FCR31 condition clear failed");
         fpu_context.fcr31 = 0u;
+        // pspautotests cpu/fpu/roundmode.expected: unlike CVT.W.S, ROUND.W.S
+        // ignores the FCR31 rounding mode, including at negative ties.
+        for (std::uint32_t mode = 0; mode < 4; ++mode) {
+            psprecomp::AllegrexContext ctx{};
+            ctx.fcr31 = mode;
+            const auto check_round = [&](float value, std::uint32_t expected) {
+                require(ctx.fpu_float_to_word(value, 0u) == expected, "ROUND.W.S interpreter bits");
+                require(ctx.fpu_float_to_word_ct<0u>(value) == expected, "ROUND.W.S AOT bits");
+            };
+            check_round(0.5f, 0u);
+            check_round(-0.5f, 0u);
+            check_round(1.5f, 2u);
+            check_round(-1.5f, 0xFFFFFFFEu);
+            check_round(2.5f, 2u);
+            check_round(-2.5f, 0xFFFFFFFEu);
+            check_round(std::bit_cast<float>(0x3EFFFFFFu), 0u);
+            check_round(std::bit_cast<float>(0x3F000001u), 1u);
+            check_round(1e30f, 0x7FFFFFFFu);
+            check_round(-1e30f, 0x80000000u);
+            check_round(std::numeric_limits<float>::quiet_NaN(), 0x7FFFFFFFu);
+        }
         require(fpu_context.fpu_float_to_word(2.5f, 4u) == 2u, "CVT.W.S ties-to-even conversion failed");
         require(fpu_context.fpu_float_to_word(3.5f, 4u) == 4u, "CVT.W.S ties-to-even upward conversion failed");
         require(fpu_context.fpu_float_to_word(-2.75f, 1u) == static_cast<std::uint32_t>(-2), "TRUNC.W.S conversion failed");
