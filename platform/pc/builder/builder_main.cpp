@@ -199,7 +199,7 @@ Outcome run_export(const fs::path &source, const fs::path &to, bool replace) {
 
 // Console options of the Mods tab (#125).
 struct ModRequest {
-    fs::path texture_pack, mod, iso, sd;
+    fs::path texture_pack, mod, iso, sd, work;
     bool replace = false;
     unsigned max_size = 512;
     bool any() const { return !texture_pack.empty() || !mod.empty(); }
@@ -215,7 +215,9 @@ Outcome run_mod_install(const fs::path &exe_dir, const ModRequest &r) {
     }
     const std::atomic<bool> never{false};
     try {
-        const fs::path tools = exe_dir / "tools", work = exe_dir / "work" / "mods";
+        // An installed launcher may live on a read-only AppImage mount.
+        const fs::path tools = exe_dir / "tools";
+        const fs::path work = (r.work.empty() ? exe_dir / "work" : r.work) / "mods";
         InstallOptions options;
         options.replace = r.replace;
         options.create_folder = true; // named on the command line: no question to ask
@@ -1014,6 +1016,7 @@ int run_cli(int argc, wchar_t **argv) {
         else if (a == L"--install-texture-pack" && i + 1 < argc) mod.texture_pack = argv[++i];
         else if (a == L"--install-mod" && i + 1 < argc) mod.mod = argv[++i];
         else if (a == L"--iso" && i + 1 < argc) mod.iso = argv[++i];
+        else if (a == L"--work" && i + 1 < argc) mod.work = argv[++i];
         else if (a == L"--max-size" && i + 1 < argc) mod.max_size = static_cast<unsigned>(_wtoi(argv[++i]));
     }
     for (int i = 1; i < argc; ++i)
@@ -1261,6 +1264,7 @@ int main(int argc, char **argv) {
     const auto print_notice = [&] { if (check_updates) notice.print_if_ready(); };
     if (mod.any()) {
         mod.iso = s.iso;
+        mod.work = s.work;
         mod.sd = sd;
         mod.replace = replace;
         return run_mode(mod.mod.empty() ? "install-texture-pack" : "install-mod",

@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Browse" xml:space="preserve"><value>Browse</value></data>
+  <data name="TargetFolder" xml:space="preserve"><value>SD card or destination folder</value></data>
+  <data name="Image" xml:space="preserve"><value>Game image  /  ULUS-10512</value></data>
+  <data name="Replace" xml:space="preserve"><value>Allow replacement for this operation</value></data>
+  <data name="Output" xml:space="preserve"><value>Output file</value></data>
+  <data name="AlsoCopy" xml:space="preserve"><value>Copy the game and ISO to the SD card after building</value></data>
+  <data name="StartBuild" xml:space="preserve"><value>Build 3DSX</value></data>
+  <data name="Install" xml:space="preserve"><value>Install to SD</value></data>
+  <data name="BuildHelp" xml:space="preserve"><value>Choose the compiler and cache folder in Settings.</value></data>
+  <data name="ModSource" xml:space="preserve"><value>Mod or translation  /  folder or CPK file</value></data>
+  <data name="AddMod" xml:space="preserve"><value>Install mod</value></data>
+  <data name="PackFolder" xml:space="preserve"><value>PPSSPP texture pack  /  folder containing textures.ini</value></data>
+  <data name="Maximum" xml:space="preserve"><value>Maximum size</value></data>
+  <data name="AddTextures" xml:space="preserve"><value>Install textures</value></data>
+  <data name="ToolsFolder" xml:space="preserve"><value>Open tools folder</value></data>
+  <data name="ImportSource" xml:space="preserve"><value>PSP or PPSSPP save slot folder</value></data>
+  <data name="Import" xml:space="preserve"><value>Import to SD</value></data>
+  <data name="ExportSource" xml:space="preserve"><value>P3P3DS save slot folder</value></data>
+  <data name="ExportFolder" xml:space="preserve"><value>Memory stick or SAVEDATA folder</value></data>
+  <data name="Export" xml:space="preserve"><value>Export save</value></data>
+  <data name="Backup" xml:space="preserve"><value>The previous slot is kept in a folder ending in .old.</value></data>
+  <data name="Launcher" xml:space="preserve"><value>Launcher</value></data>
+  <data name="AutoUpdate" xml:space="preserve"><value>Check for updates on startup and download them automatically</value></data>
+  <data name="CheckLauncher" xml:space="preserve"><value>Check and install on exit</value></data>
+  <data name="BuilderRuntime" xml:space="preserve"><value>Builder and runtime</value></data>
+  <data name="CheckBuilder" xml:space="preserve"><value>Check Builder</value></data>
+  <data name="Releases" xml:space="preserve"><value>All releases</value></data>
+  <data name="Empty" xml:space="preserve"><value>No activity yet.</value></data>
+  <data name="Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="OpenFolder" xml:space="preserve"><value>Open folder</value></data>
+  <data name="BuilderPath" xml:space="preserve"><value>Folder containing P3P3DS-Builder and sdk</value></data>
+  <data name="Automatic" xml:space="preserve"><value>Detect automatically</value></data>
+  <data name="Work" xml:space="preserve"><value>Working folder</value></data>
+  <data name="Jobs" xml:space="preserve"><value>Compiler jobs  /  0 for automatic</value></data>
+  <data name="Save" xml:space="preserve"><value>Save settings</value></data>
+  <data name="Saved" xml:space="preserve"><value>Settings saved.</value></data>
+  <data name="GetTools" xml:space="preserve"><value>Get devkitPro</value></data>
+  <data name="UnknownVersion" xml:space="preserve"><value>Check for available releases.</value></data>
+  <data name="Installed" xml:space="preserve"><value>Installed  {0}</value></data>
+  <data name="Latest" xml:space="preserve"><value>Latest release  {0}</value></data>
+  <data name="Preparing" xml:space="preserve"><value>Preparing…</value></data>
+  <data name="Unavailable" xml:space="preserve"><value>unavailable</value></data>
+  <data name="Finished" xml:space="preserve"><value>Completed  {0}</value></data>
+  <data name="Offline" xml:space="preserve"><value>GitHub did not respond.</value></data>
+  <data name="Checked" xml:space="preserve"><value>Update check complete.</value></data>
+  <data name="Copying" xml:space="preserve"><value>Copying to the SD card…</value></data>
+  <data name="InstalledSD" xml:space="preserve"><value>Installed to the SD card.</value></data>
+  <data name="Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
+  <data name="Startup" xml:space="preserve"><value>Updates come from GitHub releases.</value></data>
+  <data name="Portable" xml:space="preserve"><value>Development build: updates work in the released launcher.</value></data>
+  <data name="Checking" xml:space="preserve"><value>Checking for updates…</value></data>
+  <data name="UpToDate" xml:space="preserve"><value>Your launcher is up to date.</value></data>
+  <data name="Downloading" xml:space="preserve"><value>Downloading the update…</value></data>
+  <data name="Ready" xml:space="preserve"><value>Version {0} is ready. Restart to install it, or it installs when you quit.</value></data>
+  <data name="DownloadCancelled" xml:space="preserve"><value>Download cancelled.</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>Update check failed. {0}</value></data>
+  <data name="PathRequired" xml:space="preserve"><value>Select an absolute path for {0}.</value></data>
+  <data name="NeedTarget" xml:space="preserve"><value>Choose a .3dsx output file.</value></data>
+  <data name="Cache" xml:space="preserve"><value>cache</value></data>
+  <data name="Source" xml:space="preserve"><value>source</value></data>
+  <data name="OrderError" xml:space="preserve"><value>Unexpected Builder event order.</value></data>
+  <data name="ProtocolError" xml:space="preserve"><value>Unsupported Builder protocol.</value></data>
+  <data name="ETA" xml:space="preserve"><value>{0:0} s remaining</value></data>
+  <data name="BuilderError" xml:space="preserve"><value>Builder failed.</value></data>
+  <data name="ExitError" xml:space="preserve"><value>Builder stopped without confirming success (exit {0}).</value></data>
+  <data name="NeedBuilder" xml:space="preserve"><value>Select your Builder folder in Settings.</value></data>
+  <data name="LaunchError" xml:space="preserve"><value>Could not start Builder.</value></data>
+  <data name="NeedCard" xml:space="preserve"><value>Select a connected SD card.</value></data>
+  <data name="NeedIso" xml:space="preserve"><value>Select the original ISO.</value></data>
+  <data name="NeedBuild" xml:space="preserve"><value>Build a .3dsx first.</value></data>
+  <data name="Conflict" xml:space="preserve"><value>Enable replacement to overwrite {0}.</value></data>
+  <data name="Title" xml:space="preserve"><value>P3P3DS Launcher Beta</value></data>
+  <data name="Home" xml:space="preserve"><value>Main menu</value></data>
+  <data name="Build" xml:space="preserve"><value>Build game</value></data>
+  <data name="Mods" xml:space="preserve"><value>Mods</value></data>
+  <data name="Saves" xml:space="preserve"><value>Saves</value></data>
+  <data name="Versions" xml:space="preserve"><value>Updates</value></data>
+  <data name="Log" xml:space="preserve"><value>Log</value></data>
+  <data name="Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Back" xml:space="preserve"><value>Back</value></data>
+  <data name="Busy" xml:space="preserve"><value>Wait for the operation to finish or cancel the build.</value></data>
+  <data name="Quit" xml:space="preserve"><value>Quit</value></data>
+  <data name="Confirm" xml:space="preserve"><value>Confirm</value></data>
+  <data name="Select" xml:space="preserve"><value>Select</value></data>
+  <data name="BuildHint" xml:space="preserve"><value>Build from your own game image or install to SD.</value></data>
+  <data name="ModsHint" xml:space="preserve"><value>Install mods, translations and texture packs.</value></data>
+  <data name="SavesHint" xml:space="preserve"><value>Transfer saves between PSP, PPSSPP and your SD card.</value></data>
+  <data name="VersionsHint" xml:space="preserve"><value>One package: the launcher and the Builder update together.</value></data>
+  <data name="LogHint" xml:space="preserve"><value>Review recent Builder activity.</value></data>
+  <data name="SettingsHint" xml:space="preserve"><value>Configure the Builder, devkitPro and compiler.</value></data>
+  <data name="Version" xml:space="preserve"><value>beta {0}</value></data>
+  <data name="Platform" xml:space="preserve"><value>New Nintendo 3DS</value></data>
+  <data name="SelectKey" xml:space="preserve"><value>↑ ↓</value></data>
+  <data name="ConfirmKey" xml:space="preserve"><value>Enter</value></data>
+  <data name="BackKey" xml:space="preserve"><value>Esc</value></data>
+  <data name="Product" xml:space="preserve"><value>P3P3DS</value></data>
+  <data name="ToolsName" xml:space="preserve"><value>devkitPro</value></data>
+  <data name="PackExtension" xml:space="preserve"><value>.cpk</value></data>
+  <data name="Seconds" xml:space="preserve"><value>{0}   {1:P0}</value></data>
+  <data name="BuilderName" xml:space="preserve"><value>P3P3DS-Builder</value></data>
+  <data name="Profile" xml:space="preserve"><value>ULUS-10512</value></data>
+  <data name="Game" xml:space="preserve"><value>Persona 3 Portable</value></data>
+  <data name="Region" xml:space="preserve"><value>ULUS-10512  /  PSP  →  New 3DS</value></data>
+  <data name="IsoShort" xml:space="preserve"><value>Image</value></data>
+  <data name="SdShort" xml:space="preserve"><value>SD</value></data>
+  <data name="NotSelected" xml:space="preserve"><value>not selected</value></data>
+  <data name="BuildNow" xml:space="preserve"><value>Build</value></data>
+  <data name="ChooseIso" xml:space="preserve"><value>Choose image</value></data>
+  <data name="ChooseSd" xml:space="preserve"><value>Choose SD card</value></data>
+  <data name="GameSection" xml:space="preserve"><value>Game</value></data>
+  <data name="SdSection" xml:space="preserve"><value>SD card</value></data>
+  <data name="ModSection" xml:space="preserve"><value>Mod or translation</value></data>
+  <data name="TextureSection" xml:space="preserve"><value>Texture pack</value></data>
+  <data name="ImportSection" xml:space="preserve"><value>Import from PSP or PPSSPP</value></data>
+  <data name="ExportSection" xml:space="preserve"><value>Export from P3P3DS</value></data>
+  <data name="LogFile" xml:space="preserve"><value>Log file</value></data>
+  <data name="BuilderSection" xml:space="preserve"><value>Builder and compiler</value></data>
+  <data name="Interface" xml:space="preserve"><value>Interface</value></data>
+  <data name="MotionSetting" xml:space="preserve"><value>Animations and background motion</value></data>
+  <data name="UpdateSection" xml:space="preserve"><value>P3P3DS</value></data>
+  <data name="CheckUpdates" xml:space="preserve"><value>Check for updates</value></data>
+  <data name="RestartUpdate" xml:space="preserve"><value>Update and restart</value></data>
+  <data name="UpdateTo" xml:space="preserve"><value>Update to v{0}</value></data>
+  <data name="DownloadingVersion" xml:space="preserve"><value>Downloading version {0}…  {1}%</value></data>
+  <data name="NotesFor" xml:space="preserve"><value>What's new in v{0}</value></data>
+  <data name="NoNotes" xml:space="preserve"><value>No release notes are published for v{0} yet.</value></data>
+  <data name="LoadingNotes" xml:space="preserve"><value>Loading release notes…</value></data>
+  <data name="NotesFailed" xml:space="preserve"><value>Could not load release notes: {0}</value></data>
+  <data name="UpdatedTo" xml:space="preserve"><value>Updated to v{0}.</value></data>
+  <data name="WhatsNew" xml:space="preserve"><value>What's new in v{0}</value></data>
+</root>

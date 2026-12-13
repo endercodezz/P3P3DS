@@ -1,4 +1,8 @@
-# P3P3DS Builder packages for Windows, Linux and macOS (Apple silicon). Pushing a tag v<version>
+# P3P3DS Launcher (beta) packages for Windows, Linux and macOS (Apple silicon). Each platform
+# builds the console Builder package first, then wraps it with the launcher into one Velopack
+# package (platform/pc/launcher/package.py): Setup/Portable for people to download and the
+# update feed (releases.<rid>.json, .nupkg) that installed launchers read to replace themselves.
+# Only the launcher packages are published; the Builder rides inside them. Pushing a tag v<version>
 # builds and publishes a GitHub release; the tag must match the version in
 # platform/pc/builder/builder.rc. Run by hand (Actions -> Release -> Run
 # workflow) it builds the packages of any ref as workflow artifacts without
@@ -131,6 +135,17 @@ jobs:
           name: package-linux
           if-no-files-found: error
           path: out/P3P3DS-Builder-*-linux.tar.gz
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Launcher package (the Builder inside, Velopack update feed)
+        shell: bash
+        run: python3 platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-launcher-linux
+          if-no-files-found: error
+          path: out/launcher/packages/*/*/*
 
   windows:
     name: Windows package
@@ -190,6 +205,17 @@ jobs:
           name: package-windows
           if-no-files-found: error
           path: out/P3P3DS-Builder-*.zip
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Launcher package (the Builder inside, Velopack update feed)
+        shell: bash
+        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-launcher-windows
+          if-no-files-found: error
+          path: out/launcher/packages/*/*/*
 
   macos:
     name: macOS package
@@ -233,6 +259,17 @@ jobs:
           name: package-macos
           if-no-files-found: error
           path: out/P3P3DS-Builder-*-macos.tar.gz
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Launcher package (the Builder inside, Velopack update feed)
+        shell: bash
+        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-launcher-macos
+          if-no-files-found: error
+          path: out/launcher/packages/*/*/*
 
   publish:
     name: Publish GitHub release
@@ -242,7 +279,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: package-*
+          pattern: package-launcher-*
           merge-multiple: true
           path: dist
       - name: Create or update the release
@@ -253,6 +290,6 @@ jobs:
           if gh release view "$REF" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$REF" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$REF" dist/* --repo "$GITHUB_REPOSITORY" --title "P3P3DS Builder ${{ needs.check.outputs.version }}" \
-              --notes "Builds P3P3DS from your own Persona 3 Portable (ULUS-10512) ISO: Windows (zip), Linux x86-64 and macOS on Apple silicon (tar.gz). See README.md for the current state of the port."
+            gh release create "$REF" dist/* --repo "$GITHUB_REPOSITORY" --title "P3P3DS Launcher ${{ needs.check.outputs.version }} (beta)" \
+              --notes "P3P3DS Launcher (beta) builds P3P3DS from your own Persona 3 Portable (ULUS-10512) ISO and updates itself from these releases. Windows: P3P3DS.Launcher-win-x64-Setup.exe or the Portable zip; Linux x86-64: the AppImage; macOS on Apple silicon: the pkg or Portable zip. The console Builder is inside the package. See README.md for the current state of the port."
           fi

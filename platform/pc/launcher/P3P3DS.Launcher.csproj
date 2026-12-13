@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- Share the release workflow's source of truth even in local builds. -->
+    <BuilderResources>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../builder/builder.rc'))</BuilderResources>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match('$(BuilderResources)', '(?&lt;=VALUE "FileVersion", ")[0-9.]+').Value)</Version>
+    <RepositoryUrl>https://github.com/endercodezz/P3P3DS</RepositoryUrl>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+</Project>

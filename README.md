@@ -31,14 +31,18 @@ You need:
 - your own *Persona 3 Portable* `ULUS-10512` ISO;
 - Windows 10/11, Linux x86-64 or macOS 13+ on Apple silicon with [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its **3DS Development** component (`dkp-pacman -S 3ds-dev` on Linux and macOS).
 
-### With the P3P3DS Builder
+### With the P3P3DS Launcher (beta)
 
-1. Download `P3P3DS-Builder-<version>.zip` from [Releases](https://github.com/endercodezz/P3P3DS/releases) and unpack it.
-2. Run `P3P3DS-Builder.exe`, choose your ISO and press **Build** (devkitPro is found when installed in the usual place).
-3. Wait 5-15 minutes; an interrupted build continues where it stopped.
-4. Let the Builder copy the result to your SD card, or copy it as shown [below](#on-the-sd-card).
+From **0.4.2** the release is the **P3P3DS Launcher**, a window for Windows, Linux and macOS that replaces the Builder's wizard. It is a **beta**: new in 0.4.2, not in any earlier release, so expect rough edges and report them in [Issues](https://github.com/endercodezz/P3P3DS/issues). The console Builder is inside its package and does the actual work.
 
-The Builder package contains no game data: the prebuilt 3DS runtime, the code generator, the community CWCheat patch list and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
+1. Download from [Releases](https://github.com/endercodezz/P3P3DS/releases): `P3P3DS.Launcher-win-x64-Setup.exe` (or the `Portable` zip) on Windows, the `linux-x64` AppImage on Linux, the `osx-arm64` package on a Mac with Apple silicon.
+2. Open **Build game**, choose your ISO and press **Build 3DSX** (devkitPro is found when installed in the usual place).
+3. Let the launcher copy the result to your SD card (**Install to SD**), or copy it as shown [below](#on-the-sd-card).
+4. **Mods**, **Saves**, **Updates**, **Log** and **Settings** cover the rest; the interface follows the system language (English, Russian).
+
+The launcher updates itself: at start it asks the GitHub releases for a newer version, downloads it in the background and offers **Update and restart**; otherwise the update installs when you quit (**Updates** page, on by default). After an update it offers **What's new**: the **Updates** page shows the release notes of the installed or the newer version, rendered from the release's Markdown. One package holds the launcher, the Builder, `sdk/` and `tools/`, so they always update together. Source: `platform/pc/launcher/` (C# and Avalonia, #174).
+
+The package contains no game data: the prebuilt 3DS runtime, the code generator, the community CWCheat patch list and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
 
 On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On a Mac with Apple silicon the same console Builder comes as `P3P3DS-Builder-<version>-macos.tar.gz`; it is not notarized, so run `xattr -dr com.apple.quarantine .` once in its folder. On Windows `--cli` runs the same build without the window. The Linux Builder asks GitHub for the latest release through the system's `curl` while it works and prints **Update: P3P3DS Builder X.Y.Z is available: <release page>** at the end of the run when there is one; without `curl` or offline it says nothing. `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
 
@@ -195,14 +199,14 @@ It compiles the Builder and its `sdk/` folder, then runs it. The result is `buil
 
 With the 3DS's SD card plugged in (or `SD=<folder>`) it asks first, then copies the `.3dsx` and your ISO onto the card. `tools/build_mac.sh --sdk-only [build folder]` builds only `psp_recomp` and `sdk/`, without an ISO.
 
-### Builder release
+### Launcher release
 
 ```bash
 cmake --build build --target p3p3ds_builder
 python platform/pc/builder/make_release.py --version <x.y.z> --devkitpro <devkitPro folder>
 ```
 
-`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux, macOS). Normally CI does this: bump `FileVersion` in `platform/pc/builder/builder.rc` in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds and publishes the release.
+`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux, macOS). `python platform/pc/launcher/package.py out/P3P3DS-Builder-<version>` then wraps that folder with the launcher into the Velopack package and update feed in `out/launcher/packages/<rid>/<version>/` (needs the .NET 10 SDK). Normally CI does both and publishes only the launcher packages: bump `FileVersion` in `platform/pc/builder/builder.rc` in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds and publishes the release.
 
 ### Continuous integration
 
