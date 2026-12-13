@@ -1,5 +1,12 @@
 # P3P3DS current execution state
 
+## VDOT signed zero and ROUND.W.S (#12, 2026-12-13)
+
+- [VERIFIED] At dd30926, four negative-zero products yielded 0x00000000 in the interpreter and 0x80000000 in specialized AOT. The initial codegen call is rewritten to execute_vfpu_vdot_ct in codegen_main.cpp. Both paths now use vdot_sum in allegrex_context.hpp and return +0. [INFERRED] The sign agrees with the behaviour reference (PPSSPP vfpu_dot_reference). The local PSP transcripts lack this specific case.
+- [VERIFIED] All 120 ROUND.W.S results in cpu/fpu/roundmode.expected match across four FCR31 modes after using round_ties_to_even in both helpers. Overall roundmode mismatches fell from 63 to 51. No regressions in 67 programs (tools/run_autotests.py). PSPRecomp tests cover signed zero, cancellation, ties, adjacent floats and saturation.
+- [VERIFIED] The vector PRX stops before VDOT at unsupported opcode 0xD0438480. An isolated PC comparison using the first five vector.c inputs for both operands and lengths 2/3/4 matched 73 of 75 VDOT rows in vector.expected before and after. The two operand orders of (-4,-5) and (-0.1,1000) give -4999.600098 versus PSP -4999.599609. This nonzero precision difference remains separate from the signed-zero fix.
+- [VERIFIED] Release CTest passed 53, skipping p3p_builder_update_notice. All 1200 differential cases passed. Bootstrap passed. Both 20M-dispatch runs stopped at 0x08B7FD44 and matched dd30926 (event SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed, WAV ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20).
+
 ## Allegrex integer arithmetic (#12, 2026-12-13)
 
 - [VERIFIED] At a518fbf, DIVU by zero disagreed with four lines in pspautotests cpu/cpu_alu/cpu_div.expected. The interpreter and both AOT divisor paths now use the short quotient for 16-bit dividends and leave the dividend in HI. The exact 0xFFFF/0x10000 boundary follows the behaviour reference (PPSSPP Core/MIPS/Interpreter.cpp, DIVU). The hardware transcript samples small and large values but omits that boundary.

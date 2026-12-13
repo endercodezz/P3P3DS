@@ -82,7 +82,9 @@ struct alignas(16) AllegrexContext {
 
         double converted{};
         switch (mode) {
-        case 0u: converted = std::floor(static_cast<double>(value) + 0.5); break; // ROUND.W.S
+        // P3P3DS: ROUND.W.S always rounds ties to even, independent of FCR31
+        // (pspautotests cpu/fpu/roundmode.expected).
+        case 0u: converted = round_ties_to_even(value); break;
         case 1u: converted = std::trunc(static_cast<double>(value)); break;       // TRUNC.W.S
         case 2u: converted = std::ceil(static_cast<double>(value)); break;        // CEIL.W.S
         case 3u: converted = std::floor(static_cast<double>(value)); break;       // FLOOR.W.S
@@ -145,7 +147,7 @@ struct alignas(16) AllegrexContext {
             if (input >= max_value) return static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max());
             return static_cast<std::uint32_t>(static_cast<std::int32_t>(input));
         } else if constexpr (Mode == 0u) {
-            return static_cast<std::uint32_t>(clamp_fpu_word(std::floor(input + 0.5)));
+            return static_cast<std::uint32_t>(clamp_fpu_word(round_ties_to_even(input)));
         } else if constexpr (Mode == 2u) {
             return static_cast<std::uint32_t>(clamp_fpu_word(std::ceil(input)));
         } else {
@@ -662,6 +664,15 @@ struct alignas(16) AllegrexContext {
         write_vfpu_vector_with_destination_prefix(result, destination_register, destination_length);
     }
 
+    // P3P3DS: start from +0 in both engines. Starting with the first
+    // product would leave -0 when all four products are negative zero.
+    static PSPRECOMP_CONTEXT_FORCEINLINE float vdot_sum(const float *source, const float *target) noexcept {
+        float sum = 0.0f;
+        for (std::uint32_t lane = 0; lane < 4; ++lane)
+            sum += source[lane] * target[lane];
+        return sum;
+    }
+
     template <std::uint32_t DestinationScalarRegister, std::uint32_t SourceRegister,
               std::uint32_t TargetRegister, std::uint32_t Length>
     PSPRECOMP_CONTEXT_FORCEINLINE void execute_vfpu_vdot_ct() noexcept {
@@ -673,10 +684,7 @@ struct alignas(16) AllegrexContext {
         // VDOT prefix semantics use a four-lane view even for a shorter encoded vector.
         apply_vfpu_source_prefix_ct<4u, 0u>(source);
         apply_vfpu_source_prefix_ct<4u, 1u>(target);
-        const float result[1]{
-            source[0] * target[0] + source[1] * target[1] +
-            source[2] * target[2] + source[3] * target[3]
-        };
+        const float result[1]{vdot_sum(source, target)};
         write_vfpu_vector_with_destination_prefix_ct<DestinationScalarRegister, 1u>(result);
     }
 
@@ -696,10 +704,7 @@ struct alignas(16) AllegrexContext {
         apply_vfpu_source_prefix(source, 4u, 0u);
         apply_vfpu_source_prefix(target, 4u, 1u);
 
-        float result[1]{0.0f};
-        for (std::uint32_t lane = 0u; lane < 4u; ++lane) {
-            result[0] += source[lane] * target[lane];
-        }
+        const float result[1]{vdot_sum(source, target)};
         write_vfpu_vector_with_destination_prefix(result, destination_scalar_register, 1u);
     }
 
