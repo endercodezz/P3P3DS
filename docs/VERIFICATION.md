@@ -8,12 +8,22 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Native mod binding (#231, 2026-12-13)
+
+- [VERIFIED] `docs/P3P_RESEARCH.md` section 5 records the original ELF call sites. `--extra-entry` seeds the directory function without changing the guest image. PC and 3DS generated registries have an empty `apply_generated_patches` body. The profile restores the original CPK entry after interception.
+- [VERIFIED] Reserving four work areas from the game's own partition caused a fault at 0x08A9B8B4. The original fixed slots in 5ddecc1 occupied up to 3.75 MiB plus 576 bytes of existing guest RAM, overlapping the future volatile partition. No heap leak was observed. The profile now uses [0x08000000, 0x08400000) in GuestMemory, below volatile RAM, the image and user SysMem. This assumes HLE without a resident guest kernel. Revisit if that changes.
+- [VERIFIED] `mod_cpk.hpp::work_bytes` checks the first sector and TOC in the prospective guest buffer. It bounds UTF schema, strings, rows, file ranges and sizes before the game sees them. No member data is decoded. A 320-byte TOC now uses 4416 work bytes. A 26,001-entry TOC (1,118,167 bytes) used 1,122,304 work bytes and delivered init.bin in a 5M-dispatch PC trial. [INFERRED] The 4096-byte margin covers the observed overhead for both original volumes. Additional CPK formats need separate testing.
+- [VERIFIED] `p3p_mod_validation` exercises malformed tables, the 4 GiB rejection, capacity, cold restart, status errors and 20,000 pending polls. The timeout returns the saved context to the original binder and skips remaining layers. It does not cancel a guest operation already submitted. `p3p_iofilemgr` checks an empty bind directory. On Windows, 10,000 warm calls to discover with a fixed empty HostFileSystem averaged 3.17 µs before and 3.46 µs after. No work buffer or interception was installed. This measures one startup step only.
+- [VERIFIED] A local Russian translation lacking TocSize was skipped directly. Using `p3p-cpk bind` produced 1369 files and 183 containers, leaving 70 unresolved resources. A 2M-dispatch PC trace read translated init.bin and init_free.bin from bind/. [UNVERIFIED] Rendering, full playthrough and New 3DS hardware timing.
+- [VERIFIED] `tests/test_mod_support.py` checks the read paths and byte counts with the user's original file. A CPK missing TocSize faulted in CRI at 0x08B47B60 before status polling. The profile now rejects that header and the test verifies base fallback. This check does not validate arbitrary archive contents.
+- [VERIFIED] Builder stamps include the directory seed. Changing from the old SDK forces regeneration. `tests/test_license_notices.py` checks that the old inputs and packaging steps are absent.
+
 ## Relicensing to GPL-3.0-or-later (#231, 2026-12-13)
 
 - [VERIFIED] `LICENSE` is the GNU GPL v3 text unchanged: sha256 `3972dc97…36986`, 674 lines, the hash of gnu.org's `gpl-3.0.txt` (CTest `p3p_license_notices`).
 - [VERIFIED] MIT covered P3P3DS from 55c4f31 (2026-10-01, `git log -- LICENSE`) to 90b3235 (master, 2026-12-13), the last MIT revision; releases v0.1.0 to v0.4.1 (`gh release list`) keep it. Authors besides enderlit/endercodezz (`git log`, `gh pr list`): Dmitri Shimanski (PR 1), jaidynemma (PR 162, 163), CosmoKnot-Billy (PR 204), all after 55c4f31, so under MIT; credited with the notice in `LICENSES/MIT.txt`.
 - [INFERRED] MIT allows sublicensing and LGPL-2.1-or-later can be used under GPL-3.0 (FSF licence list), so the combined project can be distributed under GPL-3.0-or-later with `recomp/PSPRecomp` (MIT upstream, GPL-3.0-or-later for new P3P3DS changes) and `third_party/atrac3plus` (LGPL) keeping their own licences. Not legal advice.
-- [VERIFIED] `p3p/p3p-patches` (zarroboogs/p3p-patches) has no licence upstream (`gh api repos/zarroboogs/p3p-patches`: `license: null`). Its "Mod Support" code (`profiles/p3p/config/cwcheat_patches.txt`) reaches `sdk/patches.txt` in every release and each built `p3p3ds.3dsx`; it includes a hand-written MIPS hook routine (`_L 0x20006DF0…`). Open: the author's permission or an own implementation.
+- [VERIFIED] `p3p/p3p-patches` (zarroboogs/p3p-patches) has no licence upstream (`gh api repos/zarroboogs/p3p-patches`: `license: null`). Its "Mod Support" code (`profiles/p3p/config/cwcheat_patches.txt`) reaches `sdk/patches.txt` in every release and each built `p3p3ds.3dsx`; it includes a hand-written MIPS hook routine (`_L 0x20006DF0…`). Historical finding at c237551. Resolved by the independent profile above.
 
 ## Integer leaf registers (#210)
 

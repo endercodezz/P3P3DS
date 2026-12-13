@@ -9,9 +9,8 @@ psp_recomp), the New 3DS build in build/3ds/ (runtime objects) and the mod
 tools: tools/texpack (`cargo build --release --locked`, build/texpack/release)
 and tools/cpk (the same, build/cpk/release). Nothing derived
 from the game goes into the package: sdk/ holds only the prebuilt P3P3DS
-runtime for the 3DS, the code generator, its headers and the CWCheat patch
-list, tools/ the two mod tools (#125), which are all project code or community
-data.
+runtime for the 3DS, the code generator and its headers. The tools/ folder
+holds the two mod tools (#125).
 
 Usage: python platform/pc/builder/make_release.py [--version 0.1.0]
            [--texpack <p3p-texpack>] [--cpk <p3p-cpk>]
@@ -97,6 +96,8 @@ Licence
   under the terms of the GNU General Public License as published by the Free
   Software Foundation, either version 3 of the License, or (at your option)
   any later version (LICENSE.txt). It comes WITHOUT ANY WARRANTY.
+  The game loads loose files from mods/bind, then mod.cpk and mod1.cpk
+  through mod3.cpk in mods, then its original archives. No patch list is needed.
   Its complete source is at github.com/endercodezz/P3P3DS, tag v{version}.
   Parts keep their own licences, whose notices are in this folder:
     LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
@@ -164,6 +165,8 @@ Licence
   under the terms of the GNU General Public License as published by the Free
   Software Foundation, either version 3 of the License, or (at your option)
   any later version (LICENSE.txt). It comes WITHOUT ANY WARRANTY.
+  The game loads loose files from mods/bind, then mod.cpk and mod1.cpk
+  through mod3.cpk in mods, then its original archives. No patch list is needed.
   Its complete source is at github.com/endercodezz/P3P3DS, tag v{version}.
   Parts keep their own licences, whose notices are in this folder:
     LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
@@ -239,7 +242,7 @@ def main() -> int:
     tools = {f"p3p-texpack{EXE}": args.texpack, f"p3p-cpk{EXE}": args.cpk}
     required = {builder: BUILD / builder,
                 recomp: BUILD / "recomp/PSPRecomp" / recomp,
-                "patches.txt": BUILD3DS / "generated/patches.txt", **RUNTIME_OBJECTS, **tools}
+                **RUNTIME_OBJECTS, **tools}
     missing = [name for name, path in required.items() if not path.exists()]
     if missing:
         print("missing build outputs: " + ", ".join(missing), file=sys.stderr)
@@ -257,7 +260,6 @@ def main() -> int:
     for tool, path in tools.items():  # the Mods tab runs them from here (mod_tools.hpp)
         shutil.copy2(path, out / "tools" / tool)
     shutil.copy2(required[recomp], sdk / "bin" / recomp)
-    shutil.copy2(required["patches.txt"], sdk / "patches.txt")
     strip = Path(args.devkitpro) / f"devkitARM/bin/arm-none-eabi-strip{EXE}" if args.devkitpro else None
     for obj, path in RUNTIME_OBJECTS.items():
         shutil.copy2(path, sdk / "lib" / obj)

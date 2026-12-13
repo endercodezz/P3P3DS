@@ -34,6 +34,9 @@ def main():
     parser.add_argument("--previous", help="'github' or a folder with the last release, for a delta package")
     args = parser.parse_args()
     package = args.builder.resolve()
+    # Refuse a stale SDK even when wrapping a manually supplied Builder.
+    if (package / "sdk/patches.txt").exists():
+        sys.exit("Old SDK with a patch list. Rebuild the Builder package first.")
     version = args.version or (package / "sdk/VERSION").read_text(encoding="utf-8").split()[0]
     channel = {"win32": "win", "linux": "linux", "darwin": "osx"}[sys.platform]
     arch = "x64" if sysconfig.get_platform() == "win-amd64" else {"x86_64": "x64", "arm64": "arm64"}[platform.machine()]

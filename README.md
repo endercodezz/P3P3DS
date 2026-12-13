@@ -48,7 +48,7 @@ The current release (0.4.1) ships the P3P3DS Builder.
 
 It is not in any release yet. The code is in `platform/pc/launcher/` (C# and Avalonia, #174) and still being finished, so if you build it from source, expect rough edges.
 
-The Builder package contains no game data: the prebuilt 3DS runtime, the code generator, the community CWCheat patch list and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
+The Builder package contains no game data: the prebuilt 3DS runtime, the code generator and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
 
 On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On a Mac with Apple silicon the same console Builder comes as `P3P3DS-Builder-<version>-macos.tar.gz`; it is not notarized, so run `xattr -dr com.apple.quarantine .` once in its folder. On Windows `--cli` runs the same build without the window. The Linux Builder asks GitHub for the latest release through the system's `curl` while it works and prints **Update: P3P3DS Builder X.Y.Z is available: <release page>** at the end of the run when there is one; without `curl` or offline it says nothing. `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
 
@@ -111,7 +111,7 @@ The runner creates `p3p3ds/ms0/` (memory stick, saves in `ms0/PSP/SAVEDATA/`), `
 ## Architecture
 
 ```text
-Decrypted P3P executable (Allegrex MIPS ELF) + community CWCheat patches
+Decrypted P3P executable (Allegrex MIPS ELF)
         │  psp_recomp --auto (recomp/PSPRecomp)
         ▼
 237 C++ units of 16 KiB  ──  GCC on PC, devkitARM GCC on the New 3DS
@@ -132,13 +132,15 @@ For code generation experiments, add `--local-integer-leaves` to a `psp_recomp -
 
 ### Mods and translations
 
-The runtime is language-neutral: no strings, fonts or translation hacks are built in. Mods load through the community CWCheat "Mod Support" patch (`p3p/p3p-patches`), applied by the recompiler; the runtime serves the paths the game opens, in this order:
+The runtime is language-neutral: no strings, fonts or translation hacks are built in. P3P3DS [registers mod layers](profiles/p3p/config/mod_support.hpp) with the game’s archive loader at startup. The game resolves files in this order without an external patch list:
 
 ```text
 sdmc:/p3p3ds/mods/bind/<path>          loose files (PSP: ms0:/PSP/P3P/bind/)
 sdmc:/p3p3ds/mods/mod.cpk, mod1-3.cpk  mod archives
 disc0:/PSP_GAME/USRDIR/umd0.cpk, umd1.cpk   original archives
 ```
+
+Direct loading requires a named CPK with a complete TOC header, including `TocSize`. Its index and workspace must fit in the remaining 4 MiB shared by the mod layers. Invalid or oversized indexes are skipped. For other layouts, try **Install mod** in Builder and check its report for unresolved files.
 
 On PC, `--mods <dir>` maps `ms0:/PSP/P3P` to a folder. Translations may need more than files (fonts, encoding tables, `.bmd`/`.bf` scripts, executable hooks).
 
@@ -261,7 +263,7 @@ P3P3DS is free software: you can redistribute it and/or modify it under the term
 - P3P3DS moved from the MIT License to the GPL on 2026-12-13 (#231): commit `90b3235` is the last revision under MIT. Earlier revisions, releases v0.1.0 to v0.4.1 included, keep the MIT License; from the next commit the combined project is distributed under GPL-3.0-or-later, as MIT permits. [`LICENSES/MIT.txt`](LICENSES/MIT.txt) keeps the MIT notice and credits everyone who contributed under it.
 - [`REUSE.toml`](REUSE.toml) gives the licence of every file in SPDX terms. New contributions are accepted under GPL-3.0-or-later: see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-`recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia with new P3P3DS modifications under GPL-3.0-or-later. Upstream and earlier MIT code retain the MIT license and original copyright notice ([`recomp/PSPRecomp/LICENSE`](recomp/PSPRecomp/LICENSE)); upstream's unused GTA: Vice City Stories profile is not included. The Launcher ships dependency notices in THIRD-PARTY-NOTICES.txt. Release uploads are blocked pending permission for or replacement of Mod Support (#231). Third-party code here keeps its own license: `p3p/p3p-patches` (community CWCheat list, published upstream without a license; not relicensed, see #231) and [`third_party/atrac3plus`](third_party/atrac3plus/README.md), a C++ port of FFmpeg's ATRAC3plus decoder for the movie sound, which is under the **GNU LGPL 2.1 or later** ([`COPYING.LGPLv2.1`](third_party/atrac3plus/COPYING.LGPLv2.1)); P3P3DS links it statically, and the release ships its licence and keeps it a separate library so it can be relinked. Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
+`recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia with new P3P3DS modifications under GPL-3.0-or-later. Upstream and earlier MIT code retain the MIT license and original copyright notice ([`recomp/PSPRecomp/LICENSE`](recomp/PSPRecomp/LICENSE)); upstream's unused GTA: Vice City Stories profile is not included. The Launcher ships dependency notices in THIRD-PARTY-NOTICES.txt. The separately licensed audio component is [`third_party/atrac3plus`](third_party/atrac3plus/README.md), a C++ port of FFmpeg's ATRAC3plus decoder for the movie sound, which is under the **GNU LGPL 2.1 or later** ([`COPYING.LGPLv2.1`](third_party/atrac3plus/COPYING.LGPLv2.1)); P3P3DS links it statically, and the release ships its licence and keeps it a separate library so it can be relinked. Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
 
 ## Legal notice
 

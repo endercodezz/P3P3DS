@@ -2,7 +2,7 @@
 
 This document contains a structured inventory of all repositories currently integrated into the **P3P3DS** research/development workspace, as well as an evaluation of evaluated and rejected candidate projects.
 
-Since 2026-10-03 the research sources are not tracked in git (`.gitignore`): `references/`, `psp/`, `3ds/`, `p3p/Persona-3-Portable-Mod-Menu`, every recompiler in `recomp/` except PSPRecomp, and the asset tools in `tools/<project>/`. `python tools/fetch_references.py` clones them (shallow, default branch) into the paths below. Tracked: `recomp/PSPRecomp`, P3P3DS's fork of PSPRecomp by Jessica Natalia (developed here since 2026-12-10, original MIT license and copyright kept, #153), the third-party `p3p/p3p-patches` (CWCheat list) and `third_party/atrac3plus`, a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder by Maxim Poliakovski, under the LGPL-2.1-or-later (#200, #202; origin and the hashes of the upstream files in its README).
+Since 2026-10-03 the research sources are not tracked in git (`.gitignore`): `references/`, `psp/`, `3ds/`, `p3p/Persona-3-Portable-Mod-Menu`, every recompiler in `recomp/` except PSPRecomp, and the asset tools in `tools/<project>/`. `python tools/fetch_references.py` clones them (shallow, default branch) into the paths below. Tracked: `recomp/PSPRecomp`, P3P3DS's fork of PSPRecomp by Jessica Natalia (developed here since 2026-12-10, original MIT license and copyright kept, #153) and `third_party/atrac3plus`, a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder by Maxim Poliakovski, under the LGPL-2.1-or-later (#200, #202; origin and the hashes of the upstream files in its README).
 
 ---
 
@@ -34,7 +34,6 @@ Since 2026-10-03 the research sources are not tracked in git (`.gitignore`): `re
 | [devkitPro/picasso](https://github.com/devkitPro/picasso) | `3ds/picasso` | `3DS PLATFORM`, `SHADER TOOL` | **HIGH** | MIT | [VERIFIED] PICA200 shader assembler used to inspect or build target shader programs after a measured GE workload exists. | `source/picasso_assembler.cpp`, `Manual.md` | Vendored & examined |
 | [neobrain/nihstro](https://github.com/neobrain/nihstro) | `3ds/nihstro` | `3DS PLATFORM`, `SHADER TOOL` | **MEDIUM** | BSD-3-Clause | [VERIFIED] Independent shader assembler/disassembler to cross-check PICA200 shader encoding. | `src/assembler.cpp`, `src/disassembler.cpp` | Vendored & examined |
 | [kynex7510/GLASS](https://github.com/kynex7510/GLASS) | `references/GLASS` | `3DS PLATFORM`, `PICA200`, `GRAPHICS API` | **LOW** | MPL-2.0 header; no root license file | [VERIFIED] Work-in-progress OpenGL ES 2 interface and PICA extensions for platform research; no demonstrated P3P3DS performance benefit. | `Include/GLASS.h`, `Include/GLASS/Defs.h`, `Docs/MISC.md` | Vendored & examined |
-| [zarroboogs/p3p-patches](https://github.com/zarroboogs/p3p-patches) | `p3p/p3p-patches` | `P3P-SPECIFIC`, `MODDING`, `REVERSE ENGINEERING` | **CRITICAL** | Unspecified / Public | CWCheat and xdelta patches for Persona 3 Portable (ULUS-10512). Documents key addresses for intro skipping and the canonical `ms0:/PSP/GAME/P3P/` mod loader hook. | `ULUS10512.ini` | Cloned & Analyzed |
 | [DniweTamp/Persona-3-Portable-Mod-Menu](https://github.com/DniweTamp/Persona-3-Portable-Mod-Menu) | `p3p/Persona-3-Portable-Mod-Menu` | `P3P-SPECIFIC`, `MODDING`, `REVERSE ENGINEERING` | **HIGH** | Public Domain / Open | Mod menu written in Atlus Flow script (`.flow`) hooking into original event scripts (`.bf`). Maps all in-game field event script IDs (`h06_01` to `h37_02`). | `ModMenu.flow`, `hook/`, `Utilities.flow` | Cloned & Analyzed |
 | [tge-was-taken/Atlus-Script-Tools](https://github.com/tge-was-taken/Atlus-Script-Tools) | `tools/Atlus-Script-Tools` | `ASSET TOOLS`, `P3P-SPECIFIC`, `MODDING` | **HIGH** | MIT | AtlusScriptCompiler suite for compiling and decompiling Atlus `.flow` / `.msg` into binary `.bf` / `.bmd` script formats. Necessary for custom event scripting and dialogue patching. | `Source/AtlusScriptCompiler/` | Cloned & Evaluated |
 | [TekkaGB/AemulusModManager](https://github.com/TekkaGB/AemulusModManager) | `tools/AemulusModManager` | `MODDING`, `ASSET TOOLS`, `P3P-SPECIFIC` | **MEDIUM** | GPL-3.0 | Modern mod manager for Persona games. Handles multi-mod merging, CPK virtual file overriding, and package prioritization. | `AemulusModManager/` | Cloned & Evaluated |
@@ -103,8 +102,7 @@ P3P3DS/
 ├── docs/                       # Architectural analysis and development guides
 ├── experiments/                # Sandboxed test harnesses
 ├── p3p/
-│   ├── Persona-3-Portable-Mod-Menu/
-│   └── p3p-patches/
+│   └── Persona-3-Portable-Mod-Menu/
 ├── psp/
 │   ├── ghidra-allegrex/
 │   ├── psp-ghidra-scripts/

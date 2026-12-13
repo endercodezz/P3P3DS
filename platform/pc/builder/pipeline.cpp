@@ -326,11 +326,10 @@ void Pipeline::generate() {
     gen_ = s_.work / "generated";
     const fs::path stamp = gen_ / "builder.stamp";
     const auto recomp = tool(s_.sdk / "bin", "psp_recomp");
-    const auto patches = s_.sdk / "patches.txt";
     const auto leaves = s_.sdk / "native_leaves.txt";
     const std::string want = std::string(kExpectedElfSha256) + " " + profile::kAotLoadBase + " " +
                              profile::kAotUnitSpan + " " + input_hash(s_.sdk / "VERSION") +
-                             input_hash(recomp) + input_hash(patches) + input_hash(leaves);
+                             input_hash(recomp) + profile::kModDirectoryEntry + input_hash(leaves);
     if (fs::exists(stamp) && read_text(stamp, 400) == want) {
         if (log_) log_("Generated code is up to date.");
         return;
@@ -340,7 +339,7 @@ void Pipeline::generate() {
     fs::remove_all(gen_, ec);
     fs::create_directories(gen_);
     const Args cmd = {recomp, elf_, "--auto", gen_, profile::kAotLoadBase, profile::kAotUnitSpan,
-                      patches, "--no-transfer-records", "--native-leaves", leaves};
+                      "--no-transfer-records", "--extra-entry", profile::kModDirectoryEntry, "--native-leaves", leaves};
     const fs::path log = s_.work / "generate.log";
     if (run_tool(cmd, log) != 0) throw std::runtime_error("Code generation failed:\n" + read_text(log));
     unsigned units = 0;

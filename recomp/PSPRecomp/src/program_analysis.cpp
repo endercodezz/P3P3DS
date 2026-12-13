@@ -1,5 +1,6 @@
 #include "psprecomp/program_analysis.hpp"
 
+#include "psprecomp/common.hpp"
 #include "psprecomp/decoder.hpp"
 
 #include <algorithm>
@@ -411,10 +412,17 @@ bool is_executable_address(const std::vector<ExecutableRange> &ranges, std::uint
 ProgramAnalysis analyze_program(const Elf32Image &elf,
                                 const GuestMemory &memory,
                                 std::uint32_t load_base,
-                                std::size_t max_instructions_per_function) {
+                                std::size_t max_instructions_per_function,
+                                const std::vector<std::uint32_t> &extra_entries) {
     ProgramAnalysis program{};
     program.executable_ranges = executable_ranges(elf, load_base);
     program.seeds = collect_initial_seeds(elf, memory, load_base, program.executable_ranges);
+    // P3P3DS: a host profile can call guest routines with no incoming guest edge.
+    for (const auto entry : extra_entries) {
+        if ((entry & 3u) || !is_executable_address(program.executable_ranges, entry))
+            throw Error("Extra entry outside executable code");
+        program.seeds.emplace(entry, "profile");
+    }
     program.functions.reserve(program.seeds.size());
 
     std::unordered_map<std::uint32_t, std::size_t> label_owners;

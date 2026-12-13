@@ -13,6 +13,8 @@
 set(P3P_AOT_LOAD_BASE "0x08804000")
 set(P3P_AOT_UNIT_SPAN "16384")
 set(P3P_AOT_UNIT_COUNT 237)
+# [VERIFIED] The original directory binder is only called by our mod profile.
+set(P3P_MOD_DIRECTORY_ENTRY "0x08B38B10")
 
 # Shared by the release Builder and fresh 3DS CMake builds. Keep cache
 # overrides local to the developer build (docs/3DS_PLATFORM.md section 8.5).

@@ -9,7 +9,7 @@
 #include "host_input.hpp"
 #include "p3p3ds/profile.hpp"
 #include "sampler.hpp"
-#include "mod_paths.hpp"
+#include "mod_support.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -26,7 +26,6 @@
 #include <tuple>
 #include <memory>
 #include <vector>
-namespace psprecomp {void register_generated_functions(Runtime &); void apply_generated_patches(GuestMemory &);}
 int main(int argc,char **argv) {
     try {
         std::filesystem::path elf_path="profiles/p3p/game/eboot.elf", events_path, umd_path, io_trace_path,
@@ -99,9 +98,6 @@ int main(int argc,char **argv) {
         const auto entry=elf.runtime_entry();
         psprecomp::Runtime rt;
         const auto reloc=elf.load_and_relocate(rt.memory());
-        // Profile CWCheat patches baked into the generated AOT (see
-        // profiles/p3p/config/cwcheat_patches.txt) must also patch the image.
-        psprecomp::apply_generated_patches(rt.memory());
         const auto module=elf.find_module_info(rt.memory());
         if(!module)throw std::runtime_error("missing module info");
         const auto sp=p3p3ds::profile::stack_top-0x100;
@@ -148,6 +144,9 @@ int main(int argc,char **argv) {
                 std::cout<<"Mods: "<<p3p3ds::profile::kModPrefix<<" -> "<<mods_path.string()<<"\n";
             }
         }
+#ifdef P3P_AUTO_MOD_SUPPORT
+        p3p3ds::profile::mods::install(rt, kernel);
+#endif
         kernel.threads().init_root_thread("root",entry,sp,module->gp);
         {
             std::set<std::uint32_t> stubs;

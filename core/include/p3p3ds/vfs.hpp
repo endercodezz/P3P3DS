@@ -71,7 +71,7 @@ private:
 // A directory on the host (loose-file overrides, extracted data, ms0:).
 // fixed_contents: the tree does not change while the game runs (read-only
 // mod folders). Each directory is then listed from the host once and lookups
-// are answered from memory: the Mod Support patch stats ms0:/PSP/P3P/bind/<file>
+// are answered from memory: the game checks ms0:/PSP/P3P/bind/<file>
 // before every game file it loads (voices, scripts), almost always missing,
 // and each host lookup costs several SD card operations on the 3DS.
 class HostFileSystem final : public FileSystem {

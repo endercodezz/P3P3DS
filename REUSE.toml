@@ -28,13 +28,6 @@ path = "third_party/atrac3plus/**"
 SPDX-FileCopyrightText = ["2006-2013 Maxim Poliakovski", "2006-2008 Benjamin Larsson", "2002 Fabrice Bellard", "2026 enderlit (aka endercodezz) and contributors"]
 SPDX-License-Identifier = "LGPL-2.1-or-later"
 
-# Community CWCheat list (github.com/zarroboogs/p3p-patches), published without
-# a licence: not P3P3DS code and not relicensed. Open question in #231.
-[[annotations]]
-path = "p3p/p3p-patches/**"
-SPDX-FileCopyrightText = "zarroboogs and the p3p-patches contributors"
-SPDX-License-Identifier = "LicenseRef-p3p-patches-unspecified"
-
 # Copies of dependency notices shipped with the Launcher.
 [[annotations]]
 path = ["LICENSES/launcher/avalonia.txt", "LICENSES/launcher/microcom.runtime.txt", "LICENSES/launcher/tmds.dbus.protocol.txt", "LICENSES/launcher/velopack.txt"]
