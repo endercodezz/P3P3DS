@@ -1,5 +1,12 @@
 # P3P3DS current execution state
 
+## Allegrex integer arithmetic (#12, 2026-12-13)
+
+- [VERIFIED] At a518fbf, DIVU by zero disagreed with four lines in pspautotests cpu/cpu_alu/cpu_div.expected. The interpreter and both AOT divisor paths now use the short quotient for 16-bit dividends and leave the dividend in HI. The exact 0xFFFF/0x10000 boundary follows the behaviour reference (PPSSPP Core/MIPS/Interpreter.cpp, DIVU). The hardware transcript samples small and large values but omits that boundary.
+- [VERIFIED] core/src/interpreter.cpp and PSPRecomp tools/codegen_main.cpp now use signed 32x32 products and unsigned 64-bit MADD/MSUB accumulation to avoid signed overflow. 17 cases passed in test_allegrex_integer and in a local four-function generated ELF fixture. Of 237 regenerated units, 66 changed. Normalizing only the three instruction expansions reproduced all original unit hashes.
+- [VERIFIED] tools/run_autotests.py --update improved cpu_div to 56/56, cpu_alu stayed 83/83, no regressions across 67 programs. Release CTest passed 53 with p3p_builder_update_notice skipped. All 1200 differential cases passed. Bootstrap and two 20M-dispatch runs matched a518fbf at 0x08B7FD44 (events SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed, WAV ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20).
+- [UNVERIFIED] Remaining floating-point issues need separate hardware comparisons. Both VDOT paths now call execute_vfpu_vdot. ROUND.W.S currently uses floor(x + 0.5) in both conversion helpers. The earlier code review below predates these observations.
+
 ## Duplicate PRX libraries (#99, 2026-12-13)
 
 - [VERIFIED] tests/test_guest_memory.cpp::duplicate_library_keeps_first_export failed five checks on 145bb89. The second load redirected the resident export before start. The local ISO test also found early binding. Both passed after moving binding to StartModule and checking library names before dispatch. See uOFW modulemgr.c (_PrologueModule, _StartModule) and loadcore.c (SCE_ERROR_KERNEL_LIBRARY_ALREADY_EXISTS). Weak export version replacement remains outside the observed profile.
