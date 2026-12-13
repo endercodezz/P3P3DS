@@ -135,4 +135,6 @@
   <data name="NotesFailed" xml:space="preserve"><value>Не удалось загрузить список изменений: {0}</value></data>
   <data name="UpdatedTo" xml:space="preserve"><value>Лаунчер обновлён до v{0}.</value></data>
   <data name="WhatsNew" xml:space="preserve"><value>Что нового в v{0}</value></data>
+  <data name="LanguageSetting" xml:space="preserve"><value>Язык</value></data>
+  <data name="SystemLanguage" xml:space="preserve"><value>Как в системе</value></data>
 </root>

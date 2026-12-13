@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -56,7 +57,9 @@ internal sealed class LauncherWindow : Window
     readonly TextBlock status = Text("", 14, Look.Muted);
     readonly ProgressBar progress = new() { Maximum = 1, Height = 3, Margin = new(40, 0, 36, 0) };
     readonly Button cancel;
-    readonly Updates updates = new();
+    readonly Updates updates;
+    bool swapping;
+    readonly bool reopened;
     readonly CancellationTokenSource lifetime = new();
     readonly Settings config;
     readonly bool preview;
@@ -94,14 +97,20 @@ internal sealed class LauncherWindow : Window
         return button;
     }
 
-    public LauncherWindow(bool preview = false)
+    public LauncherWindow(bool preview = false) : this(preview, null, null) { }
+
+    // A language switch reopens the window with the same settings and update state.
+    LauncherWindow(bool preview, Updates? shared, Settings? settings)
     {
         this.preview = preview;
+        updates = shared ?? new();
+        updates.Refresh = RefreshUpdates;
+        reopened = shared != null;
         Title = T("Title");
         Width = 1200; Height = 720; MinWidth = 900; MinHeight = 590;
         Background = Look.Night;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        try { config = preview ? new() : Settings.Load(); }
+        try { config = settings ?? (preview ? new() : Settings.Load()); }
         catch (Exception ex) { config = new(); ShowError(ex); }
         Motion.Enabled = config.Motion && !preview;
         cancel = ActionButton(T("Cancel"), () => job?.Cancel(), "danger");
@@ -134,7 +143,7 @@ internal sealed class LauncherWindow : Window
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
-            if (preview) return;
+            if (preview || reopened) return;
             // First start after an update: offer its release notes once.
             if (config.Seen != Updates.Version)
             {
@@ -144,11 +153,11 @@ internal sealed class LauncherWindow : Window
                 if (fresh) Done(T("UpdatedTo", Updates.Version));
                 RefreshUpdates();
             }
-            if (config.AutoUpdate) _ = updates.Check(RefreshUpdates, lifetime.Token);
+            if (config.AutoUpdate) _ = updates.Check(lifetime.Token);
         };
         Closing += (_, e) =>
         {
-            if (preview) return;
+            if (preview || swapping) return;
             if (job != null) { e.Cancel = true; status.Text = T("Busy"); return; }
             lifetime.Cancel();
             motion?.Cancel();
@@ -486,6 +495,41 @@ internal sealed class LauncherWindow : Window
         input.ValueChanged += (_, _) => change((int)(input.Value ?? min));
         return input;
     }
+    Control LanguagePicker()
+    {
+        var languages = Strings.Languages();
+        var picker = new ComboBox { MinWidth = 220, MinHeight = 40 };
+        picker.Items.Add(T("SystemLanguage"));
+        foreach (var culture in languages) picker.Items.Add(Strings.Native(culture));
+        picker.SelectedIndex = languages.ToList().FindIndex(c => c.Name == config.Language) + 1;
+        picker.SelectionChanged += (_, _) =>
+        {
+            var language = picker.SelectedIndex <= 0 ? "" : languages[picker.SelectedIndex - 1].Name;
+            if (language != config.Language) Avalonia.Threading.Dispatcher.UIThread.Post(() => SwitchLanguage(language));
+        };
+        return picker;
+    }
+
+    // Rebuilds the window in another language, keeping the settings and a running update download.
+    internal LauncherWindow? SwitchLanguage(string language)
+    {
+        if (job != null) { status.Text = T("Busy"); return null; }
+        config.Language = language;
+        if (!preview) try { config.Save(); } catch (Exception ex) { ShowError(ex); }
+        Strings.Use(language);
+        var next = new LauncherWindow(preview, updates, config)
+        {
+            Width = Width, Height = Height, Position = Position, WindowStartupLocation = WindowStartupLocation.Manual, WindowState = WindowState
+        };
+        next.Navigate(Screen.Settings);
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = next;
+        next.Show();
+        swapping = true;
+        motion?.Cancel();
+        Close();
+        return next;
+    }
+
     static void Open(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     Control SdField() => Field(T("TargetFolder"), config.Sd, v => config.Sd = v);
     Control IsoField() => Field(T("Image"), config.Iso, v => config.Iso = v, "iso");
@@ -528,12 +572,12 @@ internal sealed class LauncherWindow : Window
                 updateBar = new ProgressBar { Maximum = 100, Height = 3, MinHeight = 3 };
                 restartNow = ActionButton(T("RestartUpdate"), RestartToUpdate, "primary");
                 Add(Card(T("UpdateSection"), Text(T("Installed", Updates.Version), 20, Look.Ink, true), updateText, updateBar,
-                        Row(restartNow, ActionButton(T("CheckUpdates"), () => _ = updates.Check(RefreshUpdates, lifetime.Token)),
+                        Row(restartNow, ActionButton(T("CheckUpdates"), () => _ = updates.Check(lifetime.Token)),
                             ActionButton(T("Releases"), () => Open(Updates.Repository + "/releases"))),
                         Toggle(T("AutoUpdate"), config.AutoUpdate, v =>
                         {
                             config.AutoUpdate = v;
-                            if (v) _ = updates.Check(RefreshUpdates, lifetime.Token);
+                            if (v) _ = updates.Check(lifetime.Token);
                         })),
                     Card(T("NotesFor", NotesVersion), Notes()));
                 fresh = false;
@@ -561,7 +605,7 @@ internal sealed class LauncherWindow : Window
                         Field(T("ToolsName"), config.Tools, v => config.Tools = v, "folder", T("Automatic")),
                         Field(T("Work"), config.Work, v => config.Work = v, "folder", config.Cache),
                         Pair(Text(T("Jobs"), 13, Look.Muted, true), Number(config.Jobs, 0, 256, v => config.Jobs = v))),
-                    Card(T("Interface"), Toggle(T("MotionSetting"), config.Motion, v =>
+                    Card(T("Interface"), Pair(Text(T("LanguageSetting"), 13, Look.Muted, true), LanguagePicker()), Toggle(T("MotionSetting"), config.Motion, v =>
                     {
                         config.Motion = v;
                         Motion.Enabled = v && !preview;

@@ -16,6 +16,8 @@ internal sealed class Settings
     public bool CopyToSd { get; set; }
     public bool AutoUpdate { get; set; } = true;
     public bool Motion { get; set; } = true;
+    // Interface language: "" follows the system, otherwise a culture name such as "ru".
+    public string Language { get; set; } = "";
     // The version that last ran: a different one means the launcher was just updated.
     public string Seen { get; set; } = "";
 

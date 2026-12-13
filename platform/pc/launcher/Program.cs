@@ -15,6 +15,7 @@ internal sealed class App : Application
     public static void Main(string[] args)
     {
         VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
+        try { Strings.Use(Settings.Load().Language); } catch { }
         AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime(args);
     }
 
@@ -72,8 +73,12 @@ internal sealed class Updates
     };
 
     // Look for a newer release and download it in the background; it is installed by Restart or on exit.
-    internal async Task Check(Action refresh, CancellationToken token)
+    // The window to repaint; a language switch hands the running download to the new window.
+    internal Action Refresh { get; set; } = () => { };
+
+    internal async Task Check(CancellationToken token)
     {
+        void refresh() => Refresh();
         if (Busy || Ready) return;
         try
         {

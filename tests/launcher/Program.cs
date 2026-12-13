@@ -119,6 +119,33 @@ foreach (var culture in new[] { "en", "ru" })
         window.Close();
     }
 }
+// Languages come from the shipped translations; switching rebuilds the window in place.
+{
+    var languages = Strings.Languages();
+    Assert(languages.Select(c => c.Name).SequenceEqual(["en", "ru"]));
+    Assert(languages.Select(Strings.Native).SequenceEqual(["English", "Русский"]));
+    Strings.Use("en");
+    var window = new LauncherWindow(true) { Width = 1200, Height = 720 };
+    window.Show();
+    window.Navigate(Screen.Settings);
+    Dispatcher.UIThread.RunJobs();
+    var picker = window.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
+    Assert(picker.SelectedIndex == 0 && picker.ItemCount == 3);
+    picker.SelectedIndex = 2;
+    Dispatcher.UIThread.RunJobs();
+    Assert(!window.IsVisible && CultureInfo.CurrentUICulture.Name == "ru");
+    var next = window.SwitchLanguage("ru")!; // already Russian: reopening again must also work
+    next.Width = 1200; next.Height = 720;
+    Dispatcher.UIThread.RunJobs();
+    Assert(next.CurrentPage == Screen.Settings);
+    var texts = next.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text).ToList();
+    Assert(texts.Contains("Язык") && !texts.Contains("Language"));
+    Assert(next.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single().SelectedIndex == 2);
+    using var frame = next.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
+    frame.Save(Path.Combine(output, "ru-language.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    next.Close();
+    Strings.Use("");
+}
 CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 Console.WriteLine($"Scene layers built in {Classroom.LastBuild.TotalMilliseconds:0} ms");
 

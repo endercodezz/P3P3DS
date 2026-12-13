@@ -135,4 +135,6 @@
   <data name="NotesFailed" xml:space="preserve"><value>Could not load release notes: {0}</value></data>
   <data name="UpdatedTo" xml:space="preserve"><value>Updated to v{0}.</value></data>
   <data name="WhatsNew" xml:space="preserve"><value>What's new in v{0}</value></data>
+  <data name="LanguageSetting" xml:space="preserve"><value>Language</value></data>
+  <data name="SystemLanguage" xml:space="preserve"><value>As in the system</value></data>
 </root>
