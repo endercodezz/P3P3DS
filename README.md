@@ -33,10 +33,20 @@ You need:
 
 ### With the P3P3DS Builder
 
+The current release (0.4.1) ships the P3P3DS Builder.
+
 1. Download `P3P3DS-Builder-<version>.zip` from [Releases](https://github.com/endercodezz/P3P3DS/releases) and unpack it.
 2. Run `P3P3DS-Builder.exe`, choose your ISO and press **Build** (devkitPro is found when installed in the usual place).
 3. Wait 5-15 minutes; an interrupted build continues where it stopped.
 4. Let the Builder copy the result to your SD card, or copy it as shown [below](#on-the-sd-card).
+
+**Coming in the next update (0.4.2): the P3P3DS Launcher (beta).** It is a new window for Windows, Linux and macOS that replaces the Builder's wizard; the console Builder stays inside it and does the actual work. Its features:
+- pages for building, mods, saves, updates, the log and settings;
+- English and Russian, chosen in Settings;
+- self-update from GitHub releases;
+- release notes shown in the launcher.
+
+It is not in any release yet. The code is in `platform/pc/launcher/` (C# and Avalonia, #174) and still being finished, so if you build it from source, expect rough edges.
 
 The Builder package contains no game data: the prebuilt 3DS runtime, the code generator, the community CWCheat patch list and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
 
@@ -202,7 +212,7 @@ cmake --build build --target p3p3ds_builder
 python platform/pc/builder/make_release.py --version <x.y.z> --devkitpro <devkitPro folder>
 ```
 
-`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux, macOS). Normally CI does this: bump `FileVersion` in `platform/pc/builder/builder.rc` in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds and publishes the release.
+`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux, macOS). `python platform/pc/launcher/package.py out/P3P3DS-Builder-<version>` then wraps that folder with the launcher into the Velopack package and update feed in `out/launcher/packages/<rid>/<version>/` (needs the .NET 10 SDK). Normally CI does this; from the next release (0.4.2) it does both and publishes only the launcher packages: bump `FileVersion` in `platform/pc/builder/builder.rc` in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds and publishes the release.
 
 ### Continuous integration
 

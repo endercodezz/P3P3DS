@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Browse" xml:space="preserve"><value>Обзор</value></data>
+  <data name="TargetFolder" xml:space="preserve"><value>SD-карта или папка назначения</value></data>
+  <data name="Image" xml:space="preserve"><value>Образ игры  /  ULUS-10512</value></data>
+  <data name="Replace" xml:space="preserve"><value>Разрешить замену для этой операции</value></data>
+  <data name="Output" xml:space="preserve"><value>Выходной файл</value></data>
+  <data name="AlsoCopy" xml:space="preserve"><value>После сборки скопировать игру и ISO на SD-карту</value></data>
+  <data name="StartBuild" xml:space="preserve"><value>Собрать 3DSX</value></data>
+  <data name="Install" xml:space="preserve"><value>Установить на SD</value></data>
+  <data name="BuildHelp" xml:space="preserve"><value>Компилятор и папку кэша можно выбрать в настройках.</value></data>
+  <data name="ModSource" xml:space="preserve"><value>Мод или перевод  /  папка или CPK-файл</value></data>
+  <data name="AddMod" xml:space="preserve"><value>Установить мод</value></data>
+  <data name="PackFolder" xml:space="preserve"><value>Набор текстур PPSSPP  /  папка с textures.ini</value></data>
+  <data name="Maximum" xml:space="preserve"><value>Максимальный размер</value></data>
+  <data name="AddTextures" xml:space="preserve"><value>Установить текстуры</value></data>
+  <data name="ToolsFolder" xml:space="preserve"><value>Открыть папку инструментов</value></data>
+  <data name="ImportSource" xml:space="preserve"><value>Папка слота сохранения PSP или PPSSPP</value></data>
+  <data name="Import" xml:space="preserve"><value>Импортировать на SD</value></data>
+  <data name="ExportSource" xml:space="preserve"><value>Папка слота сохранения P3P3DS</value></data>
+  <data name="ExportFolder" xml:space="preserve"><value>Карта памяти или папка SAVEDATA</value></data>
+  <data name="Export" xml:space="preserve"><value>Экспортировать</value></data>
+  <data name="Backup" xml:space="preserve"><value>Прежний слот сохраняется в папке с окончанием .old.</value></data>
+  <data name="Launcher" xml:space="preserve"><value>Лаунчер</value></data>
+  <data name="AutoUpdate" xml:space="preserve"><value>Проверять обновления при запуске и загружать автоматически</value></data>
+  <data name="CheckLauncher" xml:space="preserve"><value>Проверить и установить при выходе</value></data>
+  <data name="BuilderRuntime" xml:space="preserve"><value>Builder и рантайм</value></data>
+  <data name="CheckBuilder" xml:space="preserve"><value>Проверить Builder</value></data>
+  <data name="Releases" xml:space="preserve"><value>Все выпуски</value></data>
+  <data name="Empty" xml:space="preserve"><value>Пока ничего не происходило.</value></data>
+  <data name="Refresh" xml:space="preserve"><value>Обновить</value></data>
+  <data name="OpenFolder" xml:space="preserve"><value>Открыть папку</value></data>
+  <data name="BuilderPath" xml:space="preserve"><value>Папка с P3P3DS-Builder и sdk</value></data>
+  <data name="Automatic" xml:space="preserve"><value>Определить автоматически</value></data>
+  <data name="Work" xml:space="preserve"><value>Рабочая папка</value></data>
+  <data name="Jobs" xml:space="preserve"><value>Потоки компилятора  /  0 — автоматически</value></data>
+  <data name="Save" xml:space="preserve"><value>Сохранить настройки</value></data>
+  <data name="Saved" xml:space="preserve"><value>Настройки сохранены.</value></data>
+  <data name="GetTools" xml:space="preserve"><value>Скачать devkitPro</value></data>
+  <data name="UnknownVersion" xml:space="preserve"><value>Проверьте доступные выпуски.</value></data>
+  <data name="Installed" xml:space="preserve"><value>Установлено  {0}</value></data>
+  <data name="Latest" xml:space="preserve"><value>Последний выпуск  {0}</value></data>
+  <data name="Preparing" xml:space="preserve"><value>Подготовка…</value></data>
+  <data name="Unavailable" xml:space="preserve"><value>недоступно</value></data>
+  <data name="Finished" xml:space="preserve"><value>Готово  {0}</value></data>
+  <data name="Offline" xml:space="preserve"><value>GitHub не ответил.</value></data>
+  <data name="Checked" xml:space="preserve"><value>Проверка обновлений завершена.</value></data>
+  <data name="Copying" xml:space="preserve"><value>Копирование на SD-карту…</value></data>
+  <data name="InstalledSD" xml:space="preserve"><value>Установлено на SD-карту.</value></data>
+  <data name="Cancelled" xml:space="preserve"><value>Отменено.</value></data>
+  <data name="Startup" xml:space="preserve"><value>Обновления приходят из релизов на GitHub.</value></data>
+  <data name="Portable" xml:space="preserve"><value>Сборка для разработки: обновления работают в выпущенном лаунчере.</value></data>
+  <data name="Checking" xml:space="preserve"><value>Проверка обновлений…</value></data>
+  <data name="UpToDate" xml:space="preserve"><value>У вас последняя версия лаунчера.</value></data>
+  <data name="Downloading" xml:space="preserve"><value>Загрузка обновления…</value></data>
+  <data name="Ready" xml:space="preserve"><value>Версия {0} готова. Перезапустите лаунчер или она установится при выходе.</value></data>
+  <data name="DownloadCancelled" xml:space="preserve"><value>Загрузка отменена.</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>Не удалось проверить обновления. {0}</value></data>
+  <data name="PathRequired" xml:space="preserve"><value>Выберите полный путь: {0}.</value></data>
+  <data name="NeedTarget" xml:space="preserve"><value>Выберите выходной файл .3dsx.</value></data>
+  <data name="Cache" xml:space="preserve"><value>кэш</value></data>
+  <data name="Source" xml:space="preserve"><value>источник</value></data>
+  <data name="OrderError" xml:space="preserve"><value>Неожиданный порядок событий Builder.</value></data>
+  <data name="ProtocolError" xml:space="preserve"><value>Неподдерживаемый протокол Builder.</value></data>
+  <data name="ETA" xml:space="preserve"><value>осталось {0:0} с</value></data>
+  <data name="BuilderError" xml:space="preserve"><value>Ошибка Builder.</value></data>
+  <data name="ExitError" xml:space="preserve"><value>Builder завершился без подтверждения успеха (код {0}).</value></data>
+  <data name="NeedBuilder" xml:space="preserve"><value>Укажите папку Builder в настройках.</value></data>
+  <data name="LaunchError" xml:space="preserve"><value>Не удалось запустить Builder.</value></data>
+  <data name="NeedCard" xml:space="preserve"><value>Выберите подключённую SD-карту.</value></data>
+  <data name="NeedIso" xml:space="preserve"><value>Выберите оригинальный ISO.</value></data>
+  <data name="NeedBuild" xml:space="preserve"><value>Сначала соберите .3dsx.</value></data>
+  <data name="Conflict" xml:space="preserve"><value>Включите замену, чтобы перезаписать {0}.</value></data>
+  <data name="Title" xml:space="preserve"><value>P3P3DS Launcher Beta</value></data>
+  <data name="Home" xml:space="preserve"><value>Главное меню</value></data>
+  <data name="Build" xml:space="preserve"><value>Сборка</value></data>
+  <data name="Mods" xml:space="preserve"><value>Моды</value></data>
+  <data name="Saves" xml:space="preserve"><value>Сохранения</value></data>
+  <data name="Versions" xml:space="preserve"><value>Обновления</value></data>
+  <data name="Log" xml:space="preserve"><value>Журнал</value></data>
+  <data name="Settings" xml:space="preserve"><value>Настройки</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="Back" xml:space="preserve"><value>Назад</value></data>
+  <data name="Busy" xml:space="preserve"><value>Дождитесь завершения операции или отмените сборку.</value></data>
+  <data name="Quit" xml:space="preserve"><value>Выход</value></data>
+  <data name="Confirm" xml:space="preserve"><value>Выбрать</value></data>
+  <data name="Select" xml:space="preserve"><value>Навигация</value></data>
+  <data name="BuildHint" xml:space="preserve"><value>Соберите игру из своего образа или установите её на SD.</value></data>
+  <data name="ModsHint" xml:space="preserve"><value>Устанавливайте моды, переводы и наборы текстур.</value></data>
+  <data name="SavesHint" xml:space="preserve"><value>Переносите сохранения между PSP, PPSSPP и SD-картой.</value></data>
+  <data name="VersionsHint" xml:space="preserve"><value>Один пакет: лаунчер и Builder обновляются вместе.</value></data>
+  <data name="LogHint" xml:space="preserve"><value>Последние действия Builder.</value></data>
+  <data name="SettingsHint" xml:space="preserve"><value>Builder, devkitPro и компилятор.</value></data>
+  <data name="Version" xml:space="preserve"><value>бета {0}</value></data>
+  <data name="Platform" xml:space="preserve"><value>New Nintendo 3DS</value></data>
+  <data name="SelectKey" xml:space="preserve"><value>↑ ↓</value></data>
+  <data name="ConfirmKey" xml:space="preserve"><value>Enter</value></data>
+  <data name="BackKey" xml:space="preserve"><value>Esc</value></data>
+  <data name="Product" xml:space="preserve"><value>P3P3DS</value></data>
+  <data name="ToolsName" xml:space="preserve"><value>devkitPro</value></data>
+  <data name="PackExtension" xml:space="preserve"><value>.cpk</value></data>
+  <data name="Seconds" xml:space="preserve"><value>{0}   {1:P0}</value></data>
+  <data name="BuilderName" xml:space="preserve"><value>P3P3DS-Builder</value></data>
+  <data name="Profile" xml:space="preserve"><value>ULUS-10512</value></data>
+  <data name="Game" xml:space="preserve"><value>Persona 3 Portable</value></data>
+  <data name="Region" xml:space="preserve"><value>ULUS-10512  /  PSP  →  New 3DS</value></data>
+  <data name="IsoShort" xml:space="preserve"><value>Образ</value></data>
+  <data name="SdShort" xml:space="preserve"><value>SD</value></data>
+  <data name="NotSelected" xml:space="preserve"><value>не выбрано</value></data>
+  <data name="BuildNow" xml:space="preserve"><value>Собрать</value></data>
+  <data name="ChooseIso" xml:space="preserve"><value>Выбрать образ</value></data>
+  <data name="ChooseSd" xml:space="preserve"><value>Выбрать SD-карту</value></data>
+  <data name="GameSection" xml:space="preserve"><value>Игра</value></data>
+  <data name="SdSection" xml:space="preserve"><value>SD-карта</value></data>
+  <data name="ModSection" xml:space="preserve"><value>Мод или перевод</value></data>
+  <data name="TextureSection" xml:space="preserve"><value>Набор текстур</value></data>
+  <data name="ImportSection" xml:space="preserve"><value>Импорт из PSP или PPSSPP</value></data>
+  <data name="ExportSection" xml:space="preserve"><value>Экспорт из P3P3DS</value></data>
+  <data name="LogFile" xml:space="preserve"><value>Файл журнала</value></data>
+  <data name="BuilderSection" xml:space="preserve"><value>Builder и компилятор</value></data>
+  <data name="Interface" xml:space="preserve"><value>Интерфейс</value></data>
+  <data name="MotionSetting" xml:space="preserve"><value>Анимации и движение фона</value></data>
+  <data name="UpdateSection" xml:space="preserve"><value>P3P3DS</value></data>
+  <data name="CheckUpdates" xml:space="preserve"><value>Проверить обновления</value></data>
+  <data name="RestartUpdate" xml:space="preserve"><value>Обновить и перезапустить</value></data>
+  <data name="UpdateTo" xml:space="preserve"><value>Обновить до v{0}</value></data>
+  <data name="DownloadingVersion" xml:space="preserve"><value>Загрузка версии {0}…  {1}%</value></data>
+  <data name="NotesFor" xml:space="preserve"><value>Что нового в v{0}</value></data>
+  <data name="NoNotes" xml:space="preserve"><value>Для v{0} список изменений ещё не опубликован.</value></data>
+  <data name="LoadingNotes" xml:space="preserve"><value>Загружаем список изменений…</value></data>
+  <data name="NotesFailed" xml:space="preserve"><value>Не удалось загрузить список изменений: {0}</value></data>
+  <data name="UpdatedTo" xml:space="preserve"><value>Лаунчер обновлён до v{0}.</value></data>
+  <data name="WhatsNew" xml:space="preserve"><value>Что нового в v{0}</value></data>
+  <data name="LanguageSetting" xml:space="preserve"><value>Язык</value></data>
+  <data name="SystemLanguage" xml:space="preserve"><value>Как в системе</value></data>
+</root>

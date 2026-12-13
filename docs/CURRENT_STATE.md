@@ -2,6 +2,13 @@
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 
+## P3P3DS Launcher beta 0.4.2 (#174, 2026-12-13)
+
+- Planned for the next release, 0.4.2 (not tagged yet; 0.4.1 still ships the Builder): `platform/pc/launcher/` (C#, Avalonia 12, Velopack) replaces the Builder's wizard as the download. One Velopack package per system carries the launcher, the console Builder, `sdk/` and `tools/`, so they update together; `release.yml` publishes only these packages. `builder.rc` goes to 0.4.2.
+- [VERIFIED] Windows, local feed (`P3P3DS_UPDATE_FEED`): an installed portable 0.4.1 found 0.4.2, downloaded it in the background, and *Update and restart* replaced itself (`current/sq.version` = 0.4.2). The Updates page shows the release notes (GitHub Markdown) of the newer version, or of the installed one after updating; the first start after an update offers *What's new*. Settings has a language choice (system, English, Russian), built from the translations shipped with the launcher; switching rebuilds the window and keeps a running update download.
+- [VERIFIED] `tests/launcher`, headless: en/ru key and placeholder parity, 7 screens at 1200x720, 900x590 and 1600x900, the Markdown renderer (blocks, links, `#n` references, dropped HTML, `javascript:` links not clickable), 60 navigation cycles under 4 MiB, Builder protocol, cancellation and SD staging. Scene layers build in about 22 ms.
+- [UNVERIFIED] `vpk pack` on the Linux and macOS runners, and the GitHub feed with a real tag: needs a `workflow_dispatch` release run. The launcher tests are not yet in `ci.yml`.
+
 ## Opt-in local integer registers (#210, part of #148, 2026-12-13)
 
 - [VERIFIED] `psp_recomp --auto` with `--no-transfer-records --local-integer-leaves` changed 484 leaf functions. The direct differential passed 30,976 cases. Eight paired PC first-battle windows averaged 2.084 s baseline and 2.052 s with locals. The largest isolated ARM frame at `-Os` grew from 4 to 12 bytes. Keep the option off by default. [UNVERIFIED] New 3DS speed. See [method and results](VERIFICATION.md#integer-leaf-registers-210).
