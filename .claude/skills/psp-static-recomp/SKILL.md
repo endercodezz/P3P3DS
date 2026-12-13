@@ -9,7 +9,7 @@ Use when analysing the decrypted executable, changing control-flow analysis, jum
 
 ## 1. What the build does
 
-- `P3P_AOT_MODE=AUTO` (default): `tools/cwcheat_patches.py` -> patch list -> `psp_recomp <elf> --auto build/generated/auto 0x08804000 16384 patches.txt [--no-transfer-records]` -> `tools/verify_aot_layout.py`. The layout is pinned in `profiles/p3p/config/aot_layout.cmake`: **237 units of 16 KiB** plus a registry (larger units cost too much compiler time and memory: the largest already needs 21 s / 570 MiB at `-O2`).
+- `P3P_AOT_MODE=AUTO` (default): `psp_recomp <elf> --auto build/generated/auto 0x08804000 16384 --extra-entry 0x08B38B10 [--no-transfer-records]` -> `tools/verify_aot_layout.py`. The layout is pinned in `profiles/p3p/config/aot_layout.cmake`: **237 units of 16 KiB** plus a registry (larger units cost too much compiler time and memory: the largest already needs 21 s / 570 MiB at `-O2`).
 - PCs without an AOT entry run in the interpreter fallback (`core/src/interpreter.cpp`), whose semantics mirror `codegen_main.cpp`; seeds are not chased by hand.
 - `--no-transfer-records` drops the per-branch `rt.record_transfer` diagnostics (PC: -9.6 % text, -17 % run time, same output); keep them for frontier tooling.
 

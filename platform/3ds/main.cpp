@@ -50,7 +50,7 @@
 #include "p3p_attack_motion.hpp"
 #include "p3p_field_walk.hpp"
 #include "native_overrides.hpp" // profiles/p3p/config: minimap constants
-#include "mod_paths.hpp"
+#include "mod_support.hpp"
 #include "gpu_renderer.hpp"
 #include "ndsp_audio.hpp"
 #include "p3p3ds/ge/async_renderer.hpp"
@@ -81,7 +81,6 @@
 
 namespace psprecomp {
 void register_generated_functions(Runtime &);
-void apply_generated_patches(GuestMemory &);
 } // namespace psprecomp
 
 // libctru: main thread stack. Translated guest code chains through host calls.
@@ -672,7 +671,6 @@ void bottom_credits() {
         by_line("credits.by"),
         "",
         "PSPRecomp: Jessica Natalia",
-        "CWCheat patches: zarroboogs/p3p-patches",
         "libctru, citro3d: devkitPro",
         "",
         "~" + tr("credits.legal", "Persona 3 Portable belongs to ATLUS. P3P3DS is not affiliated with ATLUS, SEGA, Sony or Nintendo. "
@@ -1660,7 +1658,6 @@ int main(int argc, char **argv) {
             const auto elf = psprecomp::Elf32Image::from_file("romfs:/eboot.elf");
             entry = elf.runtime_entry();
             (void)elf.load_and_relocate(rt.memory());
-            psprecomp::apply_generated_patches(rt.memory());
             stats.field_pad_tuned = g_stick_assist && psprecomp::tune_field_pad(rt.memory());
             const auto module = elf.find_module_info(rt.memory());
             if (!module) throw std::runtime_error("missing module info");
@@ -1683,6 +1680,7 @@ int main(int argc, char **argv) {
             kernel.savedata().root = ms0 + "/PSP/SAVEDATA";
             // Read-only and unchanged while the game runs: lookups cached (vfs.hpp).
             kernel.io().alias(p3p3ds::profile::kModPrefix, std::make_shared<p3p3ds::vfs::HostFileSystem>(std::string(kBase) + "/mods", true));
+            p3p3ds::profile::mods::install(rt, kernel);
             kernel.threads().init_root_thread("root", entry, sp, module->gp);
             std::set<std::uint32_t> stubs;
             std::vector<std::tuple<std::string, std::uint32_t, std::uint32_t>> imports;

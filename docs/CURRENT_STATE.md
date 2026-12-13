@@ -1,9 +1,16 @@
 # P3P3DS current execution state
 
+## Native Mod Support (#231, 2026-12-13)
+
+- [VERIFIED] Based on ca1fa59, the new `profiles/p3p/config/mod_support.hpp` registers layers through the original guest binder. The old INI, xdelta files, selection, converter and SDK patch list are gone. No third-party patch is required. This supersedes the release blocker below.
+- [VERIFIED] `p3p_mod_support` used the local ISO's init.bin in eight PC trials. Loose files, each CPK in order, base fallback and two invalid archive cases passed. The extra directory entry produced 237 AOT units on both targets. Bootstrap passed. Two 20M-dispatch runs without mods stopped at 0x08B7FD44 with identical events (SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed) and identical PCM WAVs.
+- [VERIFIED] Release CTest passed 51 tests with the Windows update notice skipped. Built devkitARM runtime objects. Windows Builder ZIP, Portable and full nupkg contained no legacy patch files. Release now checks the source and packaging paths before building.
+- [UNVERIFIED] A physical New 3DS and a full fan translation still need testing (#23). Instruction-changing mods require separate profile work.
+
 ## Licence audit (#231, 2026-12-13)
 
 - [VERIFIED] Windows Builder zip, Portable and full nupkg contain the four Builder notices. Launcher packages also carry THIRD-PARTY-NOTICES.txt (platform/pc/launcher/notices.py, resolved NuGet assets and LICENSES/launcher).
-- [VERIFIED] The Release workflow blocks uploads while the profile selects unlicensed community patches. Permission or replacement remains open. See VERIFICATION.md.
+- [VERIFIED] At c237551 the Release workflow blocked uploads while the profile selected unlicensed community patches. Superseded by the native implementation above. See VERIFICATION.md.
 
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
 

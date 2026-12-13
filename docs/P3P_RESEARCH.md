@@ -80,28 +80,13 @@ Persona 3 Portable is built upon Atlus's proprietary PS2 RPG engine (used in *Sh
 
 ---
 
-## 5. Verified Hooks & Memory Addresses (ULUS-10512)
+## 5. ULUS-10512 archive binding
 
-Analysis of `p3p/p3p-patches/ULUS10512.ini` and `p3p/Persona-3-Portable-Mod-Menu` reveals key engine anchor addresses in the US release:
+[VERIFIED] With the original ELF identified in `profiles/p3p/config/aot_layout.cmake`, the first volume setup formats the umd0 path at 0x08804770. The call at 0x088047C0 passes the binder in a0, zero in a1, the path in a2, work buffer in a3, size in t0 and output ID pointer in t1. Thread 2 returned to 0x088047C8 with the original work size 235745 (PC `mod_start` trace). The game polls the ID at 0x088047DC and tests for status 2. A second binder handles umd1 at 0x08804878.
 
-### 5.1. Intro Movies Skip Patch
-- Address: `0x08A594A4` (Virtual: `0x002594A4` offset from base `0x08800000`)
-- Original MIPS: Checks video playback state machine.
-- Patch: `0x24020006` (`li $v0, 6`) — forces engine state immediately into main title screen.
+[VERIFIED] `mod_support.hpp` saves that first call and registers the existing layers with the same binder. The directory routine at 0x08B38B10 is seeded explicitly for AOT. The initial directory call, CPK registrations and status polls resume through the dispatcher, so the guest can yield. The original call runs after these bindings. No guest instructions are replaced. `tests/test_mod_support.py` verifies precedence with actual reads.
 
-### 5.2. Canonical File Redirection / Mod Loader Hook
-In retail P3P, file open calls resolve paths against UMD `disc0:/PSP_GAME/USRDIR/data.cpk`.
-The standard P3P Mod Support patch (by *zarroboogs* / modding community) hooks into the CRI file resolver:
-- **Base String Hook Address:** `0x08B95EE4` (replaces path prefix with `ms0:/PSP/GAME/P3P/%s`)
-- **Mod Directory Search Sequence (Injection at `0x08806DF0` – `0x08807C58`):**
-  1. `bind/` (Loose files directory)
-  2. `mod.cpk` (Primary user mod archive)
-  3. `mod1.cpk` (Secondary mod archive)
-  4. `mod2.cpk` (Tertiary mod archive)
-  5. `mod3.cpk` (Quaternary mod archive)
-  6. Original UMD game data (`data.cpk`)
-
-### 5.3. In-Game Event Script Hooks (Mod Menu)
+### 5.1. In-Game Event Script Hooks (Mod Menu)
 As demonstrated in `p3p/Persona-3-Portable-Mod-Menu`:
 - Mod menus hook into field shortcut triggers (`h06_01.flow` through `h37_02.flow`).
 - When the player presses the menu key (Square on PSP / X or Y on 3DS), the event engine intercepts `CallOriginalSquareMenu()` and invokes `ModMenuInit()`.
@@ -112,7 +97,7 @@ As demonstrated in `p3p/Persona-3-Portable-Mod-Menu`:
 ## 6. Architecture for Mods & Russification (Русификатор)
 
 ### 6.1. Multi-Tiered Virtual File System (VFS)
-In **P3P3DS**, the HLE `IoFileMgr` subsystem will intercept all game file requests (`sceIoOpen`) and implement our priority fallback pipeline natively:
+The game resolves files through CRI. `IoFileMgr` serves the selected paths through the VFS.
 
 ```text
                Game requests: "data/field/pack/f006.bin"
@@ -128,13 +113,13 @@ In **P3P3DS**, the HLE `IoFileMgr` subsystem will intercept all game file reques
                          └── NO
                                  │
                                  ▼
-             Does f006.bin exist inside SD:/p3p3ds/mods/mod1.cpk?
-                         ├── YES ──► Stream file from mod1.cpk
+             Try mod1.cpk, mod2.cpk, mod3.cpk in order
+                         ├── YES ──► Stream file from the matching archive
                          └── NO
                                  │
                                  ▼
         Fallback: original archives disc0:/PSP_GAME/USRDIR/umd0.cpk, umd1.cpk
-        (ULUS-10512 has no data.cpk; the chain itself is the CWCheat "Mod Support" patch)
+        (ULUS-10512 has no data.cpk)
 ```
 
 ### 6.2. Russification & Font Handling
@@ -153,7 +138,7 @@ Search of the decrypted EBOOT for strings seen on the first-day screens:
 - **Not in the EBOOT:** dialogue such as "You are tired today..." and "Welcome to the world of P3P." (archive scripts/messages, i.e. a CPK/`bind/` mod). `[VERIFIED]`
 - **Neither:** "PRESS ANY BUTTON", "LOAD GAME" — drawn from textures, so a translation replaces images. `[INFERRED]`
 
-Consequence for P3P3DS: assets of a translation work unchanged through the mod chain (`--mods`, VFS verified with a CPK). EBOOT changes split in two kinds: pure data (string bytes, tables) can be applied to guest memory at load because AOT code reads data at run time; any change to instructions (including `lui`/`addiu` pairs that build string addresses, which is how MIPS code references data) must reach the code generator. Today `profiles/p3p/config/cwcheat_patches.txt` patches are applied before AOT generation (`apply_generated_patches`), so a code-patching translation means a rebuild per patch set — unless patched code ranges are routed to the interpreter fallback at run time (interpreter: ~29 M instructions/s on the PC host, measured with `p3p_autotest`; 3DS speed `[UNVERIFIED]`). The Russian translation v0.8.3 needs the code kind: its EBOOT patch changes 2 `.text` bytes besides data (`[VERIFIED]`, section 6.2).
+Consequence for P3P3DS: assets of a translation work unchanged through the mod chain (`--mods`, VFS verified with a CPK). EBOOT changes split in two kinds: pure data (string bytes, tables) can be applied to guest memory at load because AOT code reads data at run time; any change to instructions (including `lui`/`addiu` pairs that build string addresses, which is how MIPS code references data) must reach the code generator. The native mod loader binds files only. A translation that changes instructions still needs separate profile work. The Russian translation v0.8.3 needs the code kind: its EBOOT patch changes 2 `.text` bytes besides data (`[VERIFIED]`, section 6.2).
 
 ### 6.4. Known fan translations of the PSP release (2026-12-12)
 Web search of translators' pages and catalogs; only the Russian package was examined here. The rest is `[INFERRED]` from the teams' own descriptions until a package is checked.

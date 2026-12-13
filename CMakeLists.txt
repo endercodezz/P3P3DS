@@ -90,10 +90,6 @@ elseif(P3P_AOT_MODE STREQUAL "AUTO")
     if(NOT P3P_AOT_TRANSFER_RECORDS)
         set(P3P_RECOMP_FLAGS "--no-transfer-records")
     endif()
-    # Community CWCheat codes applied to the EBOOT before generation and load.
-    set(P3P_CWCHEAT_INI "${CMAKE_CURRENT_SOURCE_DIR}/p3p/p3p-patches/ULUS10512.ini")
-    set(P3P_CWCHEAT_SELECTION "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/cwcheat_patches.txt")
-    set(P3P_PATCH_LIST "${P3P_GENERATED_DIR}/patches.txt")
     set(P3P_AUTO_SOURCES "${P3P_AUTO_DIR}/generated_registry.cpp")
     math(EXPR _p3p_last_unit "${P3P_AOT_UNIT_COUNT} - 1")
     foreach(_unit RANGE 0 ${_p3p_last_unit})
@@ -104,13 +100,12 @@ elseif(P3P_AOT_MODE STREQUAL "AUTO")
     endforeach()
     add_custom_command(
         OUTPUT ${P3P_AUTO_SOURCES} "${P3P_AUTO_DIR}/generated_units.hpp"
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/cwcheat_patches.py" "${P3P_CWCHEAT_INI}" "${P3P_CWCHEAT_SELECTION}" "${P3P_PATCH_LIST}"
-        COMMAND psp_recomp "${P3P_ELF}" --auto "${P3P_AUTO_DIR}" "${P3P_AOT_LOAD_BASE}" "${P3P_AOT_UNIT_SPAN}" "${P3P_PATCH_LIST}" ${P3P_RECOMP_FLAGS}
-                --native-leaves "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/native_leaves.txt"
+        COMMAND psp_recomp "${P3P_ELF}" --auto "${P3P_AUTO_DIR}" "${P3P_AOT_LOAD_BASE}" "${P3P_AOT_UNIT_SPAN}" ${P3P_RECOMP_FLAGS}
+                --extra-entry "${P3P_MOD_DIRECTORY_ENTRY}" --native-leaves "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/native_leaves.txt"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify_aot_layout.py" "${P3P_AUTO_DIR}" "${P3P_AOT_UNIT_COUNT}" "${P3P_AOT_UNIT_SPAN}"
         DEPENDS psp_recomp "${P3P_ELF}" "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/aot_layout.cmake"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify_aot_layout.py" "${CMAKE_CURRENT_SOURCE_DIR}/tools/cwcheat_patches.py"
-                "${P3P_CWCHEAT_INI}" "${P3P_CWCHEAT_SELECTION}" "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/native_leaves.txt"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify_aot_layout.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/profiles/p3p/config/native_leaves.txt"
         COMMENT "Generating whole-.text P3P AOT units (${P3P_AOT_UNIT_COUNT} x ${P3P_AOT_UNIT_SPAN} bytes)..."
         VERBATIM
     )
@@ -168,6 +163,9 @@ add_executable(p3p_pc_bootstrap
     ${P3P_AOT_RUNNER_SOURCES}
 )
 
+if(P3P_AOT_MODE STREQUAL "AUTO")
+    target_compile_definitions(p3p_pc_bootstrap PRIVATE P3P_AUTO_MOD_SUPPORT=1)
+endif()
 target_include_directories(p3p_pc_bootstrap PRIVATE
     core/include
     recomp/PSPRecomp/include
@@ -340,6 +338,10 @@ add_test(NAME p3p_frontier_workflow COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CUR
 if(P3P_HAVE_GAME AND P3P_AOT_MODE STREQUAL "AUTO")
     add_executable(test_interpreter_diff tests/test_interpreter_diff.cpp)
     target_link_libraries(test_interpreter_diff PRIVATE p3p_aot p3p3ds_core)
+    add_test(NAME p3p_mod_support
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mod_support.py"
+                $<TARGET_FILE:p3p_pc_bootstrap> "${CMAKE_CURRENT_SOURCE_DIR}/build/cpk/release/p3p-cpk${CMAKE_EXECUTABLE_SUFFIX}")
+    set_tests_properties(p3p_mod_support PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" SKIP_RETURN_CODE 77)
     add_test(NAME p3p_interpreter_differential COMMAND test_interpreter_diff "${P3P_ELF}")
     set_tests_properties(p3p_interpreter_differential PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" SKIP_RETURN_CODE 77)

@@ -25,6 +25,7 @@
 
 // P3P3DS: cleared by --no-transfer-records (see main).
 bool g_record_transfers = true;
+std::vector<std::uint32_t> g_extra_entries;
 // Experimental S1 register lowering, disabled for traced or diagnostic code.
 bool g_local_integer_leaves = false;
 // P3P3DS: --block-trace (diagnostic builds only): every generated block stores
@@ -2111,8 +2112,8 @@ bool write_text_if_changed(const std::filesystem::path &path, const std::string 
     return true;
 }
 
-// P3P3DS: profile patch list ("<address> <value> <width>" hex lines, see
-// tools/cwcheat_patches.py), applied after relocation so generated code and
+// P3P3DS: optional patch list ("<address> <value> <width>" hex lines),
+// applied after relocation so generated code and
 // the runtime image (apply_generated_patches) both see the patched EBOOT.
 std::vector<ImagePatch> load_patches(const std::filesystem::path &path) {
     std::vector<ImagePatch> patches;
@@ -2158,7 +2159,7 @@ int generate_auto(const std::filesystem::path &elf_path,
     if (const auto module = elf.find_module_info(memory, load_base)) imports = elf.scan_imports(memory, *module);
     std::set<std::uint32_t> import_stubs;
     for (const auto &import : imports) import_stubs.insert(import.stub_address);
-    auto program = psprecomp::analyze_program(elf, memory, load_base);
+    auto program = psprecomp::analyze_program(elf, memory, load_base, 131072u, g_extra_entries);
     // P3P3DS: never emit the 8-byte import stubs (`jr ra` + delay slot) as
     // ordinary code. Their PCs belong to the import wrappers; a local JR or
     // dispatch-table entry into the stub body would silently skip the HLE.
@@ -2437,6 +2438,14 @@ int main(int argc, char **argv) {
             int out = 1;
             for (int i = 1; i < argc; ++i) {
                 if (std::string_view(argv[i]) == "--no-transfer-records") g_record_transfers = false;
+                else if (std::string_view(argv[i]) == "--extra-entry") {
+                    if (++i == argc) throw psprecomp::Error("Missing --extra-entry address");
+                    const std::string arg(argv[i]);
+                    std::size_t end = 0;
+                    const auto pc = std::stoull(arg, &end, 0);
+                    if (end != arg.size() || pc > 0xFFFFFFFFu) throw psprecomp::Error("Invalid --extra-entry address");
+                    g_extra_entries.push_back(static_cast<std::uint32_t>(pc));
+                }
                 else if (std::string_view(argv[i]) == "--native-leaves" && i + 1 < argc) load_native_leaves(argv[++i]);
                 else if (std::string_view(argv[i]) == "--local-integer-leaves") g_local_integer_leaves = true;
                 else if (std::string_view(argv[i]) == "--block-trace") g_block_trace = true;
@@ -2446,7 +2455,7 @@ int main(int argc, char **argv) {
         }
         if (argc >= 4 && std::string_view(argv[2]) == "--auto") {
             if (argc > 7) {
-                std::cerr << "Usage: psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list]\n";
+                std::cerr << "Usage: psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list] [--extra-entry address]\n";
                 return 2;
             }
             const std::uint32_t load_base = argc >= 5
@@ -2462,7 +2471,7 @@ int main(int argc, char **argv) {
         if (argc == 4) return generate_manual(argv[1], argv[2], argv[3]);
         std::cerr << "Usage:\n"
                   << "  psp_recomp <ELF> <functions.csv> <generated_manifest.cpp>\n"
-                  << "  psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list]\n"
+                  << "  psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list] [--extra-entry address]\n"
                   << "    [--no-transfer-records [--local-integer-leaves]]\n";
         return 2;
     } catch (const std::exception &e) {

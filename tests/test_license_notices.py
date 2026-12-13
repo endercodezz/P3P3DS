@@ -4,8 +4,7 @@
 - LICENSE is the GNU GPL v3 text from gnu.org, unchanged (no added terms).
 - LICENSES/MIT.txt keeps the MIT notice the project used before the move.
 - LICENSES/MIT.txt names the last MIT commit and credits the authors who contributed under it.
-- REUSE.toml: GPL-3.0-or-later by default, PSPRecomp GPL with MIT upstream, the ATRAC3plus module LGPL,
-  p3p/p3p-patches without a licence (not relicensed).
+- REUSE.toml: GPL-3.0-or-later by default, PSPRecomp GPL with MIT upstream, the ATRAC3plus module LGPL.
 - make_release.py ships every notice, the launcher package carries the same list, and the
   Cargo manifests say GPL-3.0-or-later.
 """
@@ -47,7 +46,7 @@ check(annotations.get("GPL-3.0-or-later AND MIT", {}).get("path") == "recomp/PSP
       "fork must preserve MIT alongside GPL changes")
 check(annotations.get("LGPL-2.1-or-later", {}).get("path") == "third_party/atrac3plus/**",
       "REUSE.toml: ATRAC3plus is not LGPL-2.1-or-later")
-check(set(annotations) == {"OFL-1.1", "GPL-3.0-or-later", "GPL-3.0-or-later AND MIT", "MIT", "LGPL-2.1-or-later", "LicenseRef-p3p-patches-unspecified"},
+check(set(annotations) == {"OFL-1.1", "GPL-3.0-or-later", "GPL-3.0-or-later AND MIT", "MIT", "LGPL-2.1-or-later"},
       f"REUSE.toml: unexpected licences {sorted(annotations)}")
 check("90b3235ec3d091d8455cf574ac102310686b0b45" in mit, "LICENSES/MIT.txt does not name the last MIT commit")
 for author in ["enderlit", "Dmitri Shimanski", "jaidynemma", "CosmoKnot-Billy"]:
@@ -69,6 +68,17 @@ for name in [*notices.UPSTREAM.values(), "inter"]:
     notice = text(f"LICENSES/launcher/{name}.txt")
     check(b"Copyright" in notice and (b"Permission is hereby granted" in notice or
           b"SIL OPEN FONT LICENSE" in notice), f"incomplete notice for {name}")
+
+# Keep the unlicensed inputs out of the source and all release paths.
+for retired in ("p3p/p3p-patches", "profiles/p3p/config/cwcheat_patches.txt", "tools/cwcheat_patches.py"):
+    check(not (ROOT / retired).exists(), f"retired mod dependency restored: {retired}")
+for path in ("CMakeLists.txt", "platform/3ds/CMakeLists.txt", "platform/pc/builder/pipeline.cpp",
+             "platform/pc/builder/make_release.py", "tools/build_mac.sh", ".github/workflows/release.yml",
+             "platform/pc/main.cpp", "platform/3ds/main.cpp"):
+    contents = text(path)
+    for marker in (b"p3p-patches", b"cwcheat_patches", b"patches.txt", b"apply_generated_patches"):
+        check(marker not in contents, f"{path}: retired mod input {marker!r}")
+check(b"GPL-3.0-or-later" in text("profiles/p3p/config/mod_support.hpp"), "mod loader licence missing")
 
 for manifest in sorted((ROOT / "tools").glob("*/Cargo.toml")):
     licence = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"].get("license")

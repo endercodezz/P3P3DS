@@ -8,12 +8,19 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 
 ---
 
+## Native mod binding (#231, 2026-12-13)
+
+- [VERIFIED] `docs/P3P_RESEARCH.md` section 5 records the original ELF call sites. `--extra-entry` seeds the directory function without changing the guest image. PC and 3DS generated registries have an empty `apply_generated_patches` body. The profile restores the original CPK entry after interception.
+- [VERIFIED] Reserving four work areas from the game's own partition caused a fault at 0x08A9B8B4. The profile now uses 0x08400000 through 0x087FFFFF below the loaded image, outside SysMem's user allocation range. Up to four 960 KiB index work areas and a 256-byte directory area fit there. If volatile partition support is added, revisit this reservation first.
+- [VERIFIED] `tests/test_mod_support.py` checks the read paths and byte counts with the user's original file. A CPK missing TocSize faulted in CRI at 0x08B47B60 before status polling. The profile now rejects that header and the test verifies base fallback. This check does not validate arbitrary archive contents.
+- [VERIFIED] Builder stamps include the directory seed. Changing from the old SDK forces regeneration. `tests/test_license_notices.py` checks that the old inputs and packaging steps are absent.
+
 ## Relicensing to GPL-3.0-or-later (#231, 2026-12-13)
 
 - [VERIFIED] `LICENSE` is the GNU GPL v3 text unchanged: sha256 `3972dc97…36986`, 674 lines, the hash of gnu.org's `gpl-3.0.txt` (CTest `p3p_license_notices`).
 - [VERIFIED] MIT covered P3P3DS from 55c4f31 (2026-10-01, `git log -- LICENSE`) to 90b3235 (master, 2026-12-13), the last MIT revision; releases v0.1.0 to v0.4.1 (`gh release list`) keep it. Authors besides enderlit/endercodezz (`git log`, `gh pr list`): Dmitri Shimanski (PR 1), jaidynemma (PR 162, 163), CosmoKnot-Billy (PR 204), all after 55c4f31, so under MIT; credited with the notice in `LICENSES/MIT.txt`.
 - [INFERRED] MIT allows sublicensing and LGPL-2.1-or-later can be used under GPL-3.0 (FSF licence list), so the combined project can be distributed under GPL-3.0-or-later with `recomp/PSPRecomp` (MIT upstream, GPL-3.0-or-later for new P3P3DS changes) and `third_party/atrac3plus` (LGPL) keeping their own licences. Not legal advice.
-- [VERIFIED] `p3p/p3p-patches` (zarroboogs/p3p-patches) has no licence upstream (`gh api repos/zarroboogs/p3p-patches`: `license: null`). Its "Mod Support" code (`profiles/p3p/config/cwcheat_patches.txt`) reaches `sdk/patches.txt` in every release and each built `p3p3ds.3dsx`; it includes a hand-written MIPS hook routine (`_L 0x20006DF0…`). Open: the author's permission or an own implementation.
+- [VERIFIED] `p3p/p3p-patches` (zarroboogs/p3p-patches) has no licence upstream (`gh api repos/zarroboogs/p3p-patches`: `license: null`). Its "Mod Support" code (`profiles/p3p/config/cwcheat_patches.txt`) reaches `sdk/patches.txt` in every release and each built `p3p3ds.3dsx`; it includes a hand-written MIPS hook routine (`_L 0x20006DF0…`). Historical finding at c237551. Resolved by the independent profile above.
 
 ## Integer leaf registers (#210)
 

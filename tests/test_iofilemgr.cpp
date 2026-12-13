@@ -4,6 +4,7 @@
 #include "p3p3ds/hle/hle_modules.hpp"
 #include "p3p3ds/kernel_state.hpp"
 #include "p3p3ds/vfs.hpp"
+#include "../profiles/p3p/config/mod_support.hpp"
 #include "psprecomp/runtime.hpp"
 
 #include <cctype>
@@ -213,7 +214,11 @@ int main() {
     m.store8(kBuf + 9u, 0u);
     CHECK(env.call(0x6A638D83u, {mfd, kBuf, 9u}) == 9u && m.read_c_string(kBuf, 16u) == "mods-copy");
     CHECK(env.call(0x109F50BCu, {env.str("ms0:/PSP/P3P/mod1.cpk"), 1u, 0u}) == SCE_ERROR_ERRNO_FILE_NOT_FOUND);
-    // Mod Support patch lookup of a missing bind file.
+    // Only the directory is usable here. The nine-byte placeholder is not a CPK.
+    const auto plan = p3p3ds::profile::mods::discover(env.k.io());
+    CHECK(plan.blocks[0] != 0 && plan.blocks[1] == 0 && plan.blocks[4] == 0);
+    CHECK(p3p3ds::profile::mods::discover(IoManager{}).size == 0);
+    // Missing loose file falls through to the archives.
     CHECK(env.call(0xACE946E8u, {env.str("ms0:/PSP/P3P/bind/data/sound/voice/v450001.afs"), kBuf}) == SCE_ERROR_ERRNO_FILE_NOT_FOUND);
 
     // Cached host lookups (fixed_contents) answer like uncached ones.

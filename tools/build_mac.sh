@@ -112,7 +112,6 @@ printf '%s\n' platform/3ds/{main,gpu_renderer}.cpp |
     compile "$SDK/lib" "$ARM-g++" $FLAGS -std=gnu++20 $INC -I"$CTR" "-DP3P3DS_BUILD_ID=\"$ID\""
 
 cp -R recomp/PSPRecomp/include/psprecomp "$SDK/include/"
-python3 tools/cwcheat_patches.py p3p/p3p-patches/ULUS10512.ini profiles/p3p/config/cwcheat_patches.txt "$SDK/patches.txt"
 # native_leaves.txt and the profile headers, exactly as the release package has them.
 python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "platform/pc/builder")
 from make_release import package_native_profile; package_native_profile(Path(sys.argv[1]))' "$SDK"
