@@ -105,6 +105,13 @@
   <data name="GameSection" xml:space="preserve"><value>Game</value></data>
   <data name="SdSection" xml:space="preserve"><value>SD card</value></data>
   <data name="ModSection" xml:space="preserve"><value>Mod or translation</value></data>
+  <data name="InstalledSection" xml:space="preserve"><value>Installed on the SD card</value></data>
+  <data name="NothingInstalled" xml:space="preserve"><value>No mods or texture packs in this folder.</value></data>
+  <data name="InstalledInfo" xml:space="preserve"><value>{0}  ·  files: {1}  ·  {2:0.0} MB</value></data>
+  <data name="Remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="RemoveSure" xml:space="preserve"><value>Delete for good?</value></data>
+  <data name="Removing" xml:space="preserve"><value>Removing…</value></data>
+  <data name="Removed" xml:space="preserve"><value>Removed.</value></data>
   <data name="TextureSection" xml:space="preserve"><value>Texture pack</value></data>
   <data name="ImportSection" xml:space="preserve"><value>Import from PSP or PPSSPP</value></data>
   <data name="ExportSection" xml:space="preserve"><value>Export from P3P3DS</value></data>

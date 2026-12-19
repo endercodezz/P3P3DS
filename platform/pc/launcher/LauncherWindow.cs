@@ -57,6 +57,8 @@ internal sealed partial class LauncherWindow : Window
     // The log page follows a running task.
     readonly Avalonia.Threading.DispatcherTimer follow = new() { Interval = TimeSpan.FromSeconds(1) };
     TextBox? logText;
+    StackPanel? installed;
+    CancellationTokenSource? reading;
     readonly Updates updates;
     bool swapping;
     readonly bool reopened;
@@ -243,58 +245,82 @@ internal sealed partial class LauncherWindow : Window
     void ShowError(Exception ex) { status.Foreground = Look.Error; status.Text = ex.Message; }
     void Done(string text) { status.Foreground = Look.Mint; status.Text = text; }
 
-    internal async Task Run(Request request, bool installOnly = false)
+    internal Task Run(Request request, bool installOnly = false)
+    {
+        var overwrite = replace;
+        return Work(token => Perform(request, installOnly, overwrite, token));
+    }
+
+    // Starts a step of a task and returns its progress report.
+    Action<double> Step(string text)
+    {
+        status.Foreground = Look.Accent;
+        status.Text = T(text);
+        progress.Value = 0;
+        progress.IsIndeterminate = true;
+        double shown = 0;
+        return fraction =>
+        {
+            if (fraction - shown < .005 && fraction < 1) return;
+            shown = fraction;
+            progress.IsIndeterminate = false;
+            progress.Value = fraction;
+            status.Text = T("Seconds", T(text), fraction);
+        };
+    }
+
+    async Task Perform(Request request, bool installOnly, bool overwrite, CancellationToken token)
+    {
+        config.Save();
+        bool install = installOnly || (request.Kind == TaskKind.Build && config.CopyToSd), image = false;
+        // The card is checked first: a conflict must not wait for the end of a long build.
+        if (install) image = await Builder.NeedsImage(config, overwrite, Step("CheckingCard"), token);
+        if (!installOnly)
+        {
+            Step("Preparing");
+            var result = await Builder.Run(config, request, (step, fraction) =>
+            {
+                progress.IsIndeterminate = false;
+                progress.Value = fraction;
+                status.Text = T("Seconds", step, fraction);
+            }, token);
+            if (request.Kind is TaskKind.Mod or TaskKind.Textures)
+                try { Installed.Remember(config.Sd, request.Kind == TaskKind.Mod ? "mods/bind" : "textures", request.Source); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // only its name is lost
+            Done(T("Finished", result.Output));
+        }
+        if (install)
+        {
+            await Builder.Install(config, image, Step("Copying"), token);
+            Done(T("InstalledSD"));
+        }
+    }
+
+    internal Task Remove(string part) => Work(async token =>
+    {
+        Step("Removing");
+        var sd = config.Sd;
+        await Task.Run(() => Installed.Remove(sd, part), CancellationToken.None);
+        Done(T("Removed"));
+    }, cancellable: false);
+
+    // One task at a time: the status strip, Cancel and the log follow it.
+    async Task Work(Func<CancellationToken, Task> action, bool cancellable = true)
     {
         if (job != null) return;
-        var overwrite = replace;
         replace = false;
         using var cts = new CancellationTokenSource();
         job = cts;
         status.Foreground = Look.Accent; progress.Value = 0;
         progress.IsIndeterminate = true;
         status.Text = T("Preparing");
-        cancel.IsVisible = true;
+        cancel.IsVisible = cancellable;
         nav[(int)Screen.Home].IsEnabled = false;
         follow.Start();
         try
         {
             Navigate(CurrentPage);
-            config.Save();
-            bool install = installOnly || (request.Kind == TaskKind.Build && config.CopyToSd), image = false;
-            Action<double> Step(string text)
-            {
-                status.Foreground = Look.Accent;
-                status.Text = T(text);
-                progress.Value = 0;
-                progress.IsIndeterminate = true;
-                double shown = 0;
-                return fraction =>
-                {
-                    if (fraction - shown < .005 && fraction < 1) return;
-                    shown = fraction;
-                    progress.IsIndeterminate = false;
-                    progress.Value = fraction;
-                    status.Text = T("Seconds", T(text), fraction);
-                };
-            }
-            // The card is checked first: a conflict must not wait for the end of a long build.
-            if (install) image = await Builder.NeedsImage(config, overwrite, Step("CheckingCard"), cts.Token);
-            if (!installOnly)
-            {
-                Step("Preparing");
-                var result = await Builder.Run(config, request, (step, fraction) =>
-                {
-                    progress.IsIndeterminate = false;
-                    progress.Value = fraction;
-                    status.Text = T("Seconds", step, fraction);
-                }, cts.Token);
-                Done(T("Finished", result.Output));
-            }
-            if (install)
-            {
-                await Builder.Install(config, image, Step("Copying"), cts.Token);
-                Done(T("InstalledSD"));
-            }
+            await action(cts.Token);
             progress.Value = 1;
         }
         catch (OperationCanceledException) { progress.Value = 0; status.Foreground = Look.Muted; status.Text = T("Cancelled"); }
