@@ -1,5 +1,7 @@
 #pragma once
 
+#include "psprecomp/vfpu_trig.hpp" // P3P3DS
+
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -1214,9 +1216,8 @@ struct alignas(16) AllegrexContext {
         read_vfpu_vector_with_source_prefix(source, source_register, 1u, 0u);
         const float original_source =
             std::bit_cast<float>(vfpu_scalar_bits(source_register & 0x7Fu));
-        constexpr float half_pi = 1.57079632679489661923f;
-        float sine = std::sin(source[0] * half_pi);
-        const float original_cosine = std::cos(original_source * half_pi);
+        float sine = vfpu_sin(source[0]);
+        const float original_cosine = vfpu_cos(original_source);
         if ((immediate & 0x10u) != 0u)
             sine = std::bit_cast<float>(std::bit_cast<std::uint32_t>(sine) ^ 0x80000000u);
 
@@ -1234,7 +1235,7 @@ struct alignas(16) AllegrexContext {
             const std::size_t source_index = vfpu_scalar_index(source_register & 0x7Fu);
             for (std::uint32_t lane = 0u; lane < length && lane < 4u; ++lane) {
                 if (vfpu_vector_lane_index(destination_register, length, lane) == source_index) {
-                    cosine = std::cos(value[lane] * half_pi);
+                    cosine = vfpu_cos(value[lane]);
                     break;
                 }
             }
