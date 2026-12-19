@@ -2056,14 +2056,21 @@ int main() {
                 require(ctx.fpu_float_to_word(value, 0u) == expected, "ROUND.W.S interpreter bits");
                 require(ctx.fpu_float_to_word_ct<0u>(value) == expected, "ROUND.W.S AOT bits");
             };
-            check_round(0.5f, 0u);
-            check_round(-0.5f, 0u);
-            check_round(1.5f, 2u);
-            check_round(-1.5f, 0xFFFFFFFEu);
-            check_round(2.5f, 2u);
-            check_round(-2.5f, 0xFFFFFFFEu);
-            check_round(std::bit_cast<float>(0x3EFFFFFFu), 0u);
-            check_round(std::bit_cast<float>(0x3F000001u), 1u);
+            // Extend the transcript's ties through +/-3.5 and bracket each
+            // with its immediate binary32 neighbours in both directions.
+            const auto check_tie = [&](float tie, int below, int even, int above) {
+                check_round(std::nextafter(tie, tie - 1.f), static_cast<std::uint32_t>(below));
+                check_round(tie, static_cast<std::uint32_t>(even));
+                check_round(std::nextafter(tie, tie + 1.f), static_cast<std::uint32_t>(above));
+            };
+            check_tie(0.5f, 0, 0, 1);
+            check_tie(-0.5f, -1, 0, 0);
+            check_tie(1.5f, 1, 2, 2);
+            check_tie(-1.5f, -2, -2, -1);
+            check_tie(2.5f, 2, 2, 3);
+            check_tie(-2.5f, -3, -2, -2);
+            check_tie(3.5f, 3, 4, 4);
+            check_tie(-3.5f, -4, -4, -3);
             check_round(1e30f, 0x7FFFFFFFu);
             check_round(-1e30f, 0x80000000u);
             check_round(std::numeric_limits<float>::quiet_NaN(), 0x7FFFFFFFu);
