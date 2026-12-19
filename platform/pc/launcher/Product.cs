@@ -36,6 +36,12 @@ internal static class Product
     internal const string FeedVariable = "P3P3DS_UPDATE_FEED";
     internal const string DevkitProGuide = "https://devkitpro.org/wiki/Getting_Started";
 
+    // ftpd on the console (source/ftpConfig.cpp). Wi-Fi on the 3DS is slow, so blocks are small
+    // enough for the progress to move.
+    internal const int FtpPort = 5000, FtpBlock = 64 << 10;
+    internal static readonly TimeSpan FtpTimeout = TimeSpan.FromSeconds(30);
+    internal const string FtpdReleases = "https://github.com/mtheall/ftpd/releases";
+
     // Limits that keep a broken or hostile input from exhausting memory or the stack.
     internal const int MaxJobs = 256, MinTextureSize = 1, MaxTextureSize = 8192, DefaultTextureSize = 512;
     internal const long LogLimit = 2 << 20;              // launcher.log moves to launcher.log.1 past this

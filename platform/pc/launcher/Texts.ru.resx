@@ -105,6 +105,19 @@
   <data name="GameSection" xml:space="preserve"><value>Игра</value></data>
   <data name="SdSection" xml:space="preserve"><value>SD-карта</value></data>
   <data name="ModSection" xml:space="preserve"><value>Мод или перевод</value></data>
+  <data name="ConsoleSection" xml:space="preserve"><value>Консоль по Wi-Fi</value></data>
+  <data name="ConsoleAddress" xml:space="preserve"><value>Адрес консоли  /  его показывает ftpd</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Запустите ftpd на консоли в той же сети Wi-Fi, что и компьютер. Образ игры отправляется один раз: по Wi-Fi это долго, на SD-карту скопировать быстрее.</value></data>
+  <data name="SendGame" xml:space="preserve"><value>Отправить на консоль</value></data>
+  <data name="GetFtpd" xml:space="preserve"><value>Скачать ftpd</value></data>
+  <data name="Sending" xml:space="preserve"><value>Отправка на консоль…</value></data>
+  <data name="Sent" xml:space="preserve"><value>Отправлено на консоль.</value></data>
+  <data name="NeedConsole" xml:space="preserve"><value>Укажите адрес консоли, например 192.168.1.5:5000.</value></data>
+  <data name="ConsoleSilent" xml:space="preserve"><value>{0} не отвечает. Запущен ли ftpd на консоли?</value></data>
+  <data name="ConsoleTimeout" xml:space="preserve"><value>Консоль перестала отвечать.</value></data>
+  <data name="ConsolePassword" xml:space="preserve"><value>ftpd требует пароль. Уберите пользователя и пароль в его настройках.</value></data>
+  <data name="ConsoleError" xml:space="preserve"><value>Консоль ответила отказом: {0}</value></data>
+  <data name="SizeDiffers" xml:space="preserve"><value>размер отправленного файла не совпал</value></data>
   <data name="InstalledSection" xml:space="preserve"><value>Установлено на SD-карте</value></data>
   <data name="NothingInstalled" xml:space="preserve"><value>В этой папке нет модов и наборов текстур.</value></data>
   <data name="InstalledInfo" xml:space="preserve"><value>{0}  ·  файлов: {1}  ·  {2:0.0} МБ</value></data>

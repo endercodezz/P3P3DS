@@ -197,6 +197,14 @@ internal sealed partial class LauncherWindow
     }
 
     Control SdField() => Field(T("TargetFolder"), config.Sd, v => config.Sd = v);
+    Control ConsoleField()
+    {
+        var edit = new TextBox { Text = config.Console, PlaceholderText = "192.168.1.5:" + Product.FtpPort };
+        edit.TextChanged += (_, _) => config.Console = edit.Text?.Trim() ?? "";
+        var field = Column(Text(T("ConsoleAddress"), 13, Look.Muted, true), edit);
+        field.Spacing = 6;
+        return field;
+    }
     Control IsoField() => Field(T("Image"), config.Iso, v => config.Iso = v, Pick.Iso);
     Control PermitReplace() => Toggle(T("Replace"), replace, v => replace = v);
     static Control Note(string text) => Text(text, 13, Look.Muted);
@@ -214,7 +222,10 @@ internal sealed partial class LauncherWindow
                     Card(T("SdSection"), SdField(), Toggle(T("AlsoCopy"), config.CopyToSd, v => config.CopyToSd = v), PermitReplace()),
                     Row(ActionButton(T("StartBuild"), () => _ = Run(new(TaskKind.Build)), "primary"),
                         ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true))),
-                    Note(T("BuildHelp")));
+                    Note(T("BuildHelp")),
+                    Card(T("ConsoleSection"), ConsoleField(), Note(T("ConsoleHelp")),
+                        Row(ActionButton(T("SendGame"), () => _ = SendToConsole()),
+                            ActionButton(T("GetFtpd"), () => Shell.OpenLink(Product.FtpdReleases)))));
                 break;
             case Screen.Mods:
                 installed = new StackPanel { Spacing = 12 };

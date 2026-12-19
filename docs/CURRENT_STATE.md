@@ -1,5 +1,16 @@
 # P3P3DS current execution state
 
+## Launcher: send the game to the console over FTP (#245, 2026-12-19)
+
+- *Send to the console* (Build page) uploads `p3p3ds.3dsx` to `/3ds/`, and the ISO to `/p3p3ds/` when the console has none of that size, to ftpd on port 5000 (`platform/pc/launcher/Ftp.cs`). Files go to `<name>.partial`, the size is checked, then they are renamed. ftpd with a password is refused with a hint: the launcher stores no passwords.
+- FBI's URL receiver takes a `.3dsx` but neither the ISO nor mods, so it waits for a `.cia` (#21).
+- [VERIFIED] Windows headless tests against a stand-in server modelled on ftpd's source: first and repeated send, another image, cancel, short file, password, no answer. [UNVERIFIED] ftpd on a real console, and its speed.
+
+## Launcher: release dry run (#243, 2026-12-19)
+
+- [VERIFIED] `release.yml` by hand on `master` b2f600f (run 50519696194): the Windows, Linux (AppImage) and macOS (pkg, unsigned) launcher packages were built, with the Native AOT link on each; nothing was published.
+- [UNVERIFIED] The packages on Linux and macOS machines, and the GitHub update feed: it needs a real tag.
+
 ## Launcher: installed mods (#242, 2026-12-19)
 
 - The Mods page lists what the game loads from the card (`mods/bind`, `mods/mod*.cpk`, `textures`) with file count and size, and removes a part on the second click. Only these fixed names are deleted; `.old` backups stay (`platform/pc/launcher/Installed.cs`).

@@ -11,6 +11,8 @@ internal sealed class Settings
 {
     public string Iso { get; set; } = "";
     public string Sd { get; set; } = "";
+    // The console's address for FTP, as ftpd shows it.
+    public string Console { get; set; } = "";
     public string Tools { get; set; } = "";
     public string BuilderFolder { get; set; } = "";
     public string Output { get; set; } = "";

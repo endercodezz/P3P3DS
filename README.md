@@ -42,6 +42,8 @@ The current release (0.4.1) ships the P3P3DS Builder.
 
 **Coming in the next update (0.4.2): the P3P3DS Launcher (beta).** It is a new window for Windows, Linux and macOS that replaces the Builder's wizard; the console Builder stays inside it and does the actual work. Its features:
 - pages for building, mods, saves, updates, the log and settings;
+- sending the game to the console over Wi-Fi (FTP, with [ftpd](https://github.com/mtheall/ftpd) running on the console);
+- a list of the mods on the SD card, with removal;
 - English and Russian, chosen in Settings;
 - self-update from GitHub releases;
 - release notes shown in the launcher.
