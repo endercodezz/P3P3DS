@@ -2,7 +2,8 @@
 # builds the console Builder package first, then wraps it with the launcher into one Velopack
 # package (platform/pc/launcher/package.py): Setup/Portable for people to download and the
 # update feed (releases.<rid>.json, .nupkg) that installed launchers read to replace themselves.
-# Only the launcher packages are published; the Builder rides inside them. Pushing a tag v<version>
+# Only the launcher packages are published; the Builder rides inside them. release_files.py
+# checks the set and takes the text from docs/RELEASE_NOTES.md. Pushing a tag v<version>
 # builds and publishes a GitHub release; the tag must match the version in
 # platform/pc/builder/builder.rc. Run by hand (Actions -> Release -> Run
 # workflow) it builds the packages of any ref as workflow artifacts without
@@ -50,6 +51,7 @@ jobs:
             echo "::error::tag $REF does not match builder.rc FileVersion $rc"
             exit 1
           fi
+          python3 platform/pc/launcher/release_files.py --version "$rc"  # the release text exists
           echo "version=$rc" >> "$GITHUB_OUTPUT"
 
   n3ds:
@@ -279,25 +281,39 @@ jobs:
           if-no-files-found: error
           path: out/launcher/packages/*/*/*
 
-  publish:
-    name: Publish GitHub release
+  release:
+    name: Release files (published only for a tag)
     needs: [check, linux, windows, macos]
-    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REF }}
       - uses: actions/download-artifact@v8
         with:
           pattern: package-launcher-*
           merge-multiple: true
-          path: dist
-      - name: Create or update the release
+          path: build/packages
+      - name: Check and collect the files and the text
+        run: |
+          python3 platform/pc/launcher/release_files.py --version "${{ needs.check.outputs.version }}" \
+            --packages build/packages --output build/release --notes build/notes.md
+          cat build/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          if-no-files-found: error
+          path: |
+            build/release
+            build/notes.md
+      - name: Publish GitHub release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -l dist
           if gh release view "$REF" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$REF" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$REF" build/release/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$REF" dist/* --repo "$GITHUB_REPOSITORY" --title "P3P3DS Launcher ${{ needs.check.outputs.version }} (beta)" \
-              --notes "P3P3DS Launcher (beta) builds P3P3DS from your own Persona 3 Portable (ULUS-10512) ISO and updates itself from these releases. Windows: P3P3DS.Launcher-win-x64-Setup.exe or the Portable zip; Linux x86-64: the AppImage; macOS on Apple silicon: the pkg or Portable zip. The console Builder is inside the package. See README.md for the current state of the port."
+            gh release create "$REF" build/release/* --verify-tag --repo "$GITHUB_REPOSITORY" \
+              --title "P3P3DS Launcher ${{ needs.check.outputs.version }} (beta)" --notes-file build/notes.md
           fi

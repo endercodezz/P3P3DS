@@ -1,5 +1,13 @@
 # P3P3DS current execution state
 
+## Release: only the launcher, checked before publishing (#253, 2026-12-19)
+
+- [VERIFIED] The publishing job took `dist/*`, but the package artifacts keep `<rid>/<version>/` (dry run 50519696194), so it would have handed folders to `gh`. It only ran for a tag, so no dry run showed it.
+- `platform/pc/launcher/release_files.py` now checks the downloads of the three systems and the files named by each update feed (size, SHA-256), and collects them flat. The dry run does this too and leaves the result in its `release` artifact; only the last step, `gh release create`, needs a tag. CTest `p3p_release_files` covers the layout, missing and damaged files.
+- `RELEASES-*` and `assets.*.json` are not published: Velopack 1.2.161 reads `releases.<channel>.json` (`src/lib-csharp/Sources/GitBase.cs`).
+- The release text is the version's section of `docs/RELEASE_NOTES.md` with a table of downloads. README describes the launcher instead of the Builder.
+- [UNVERIFIED] Publishing itself and self-update from GitHub: they need a real tag. 0.4.2 is not tagged.
+
 ## Launcher: light, student and headphones of the title scene (#251, 2026-12-19)
 
 - One moon lights the scene: lit patches, shadows of the furniture, the student and the props, and the shading of the props come from the same rays (`platform/pc/launcher/Classroom.Props.cs`). The invented reflections and the dashes on the clouds are gone; frame faces turned away from the moon are dark.
