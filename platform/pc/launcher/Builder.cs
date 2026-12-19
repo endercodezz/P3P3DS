@@ -225,38 +225,78 @@ internal static class Builder
         return tail.ToString();
     }
 
-    // Copies the image and the homebrew to the card through temporary files, then moves both,
-    // so a cancelled or failed copy never leaves a half-written file under the real name.
-    internal static async Task Install(Settings s, bool replace, CancellationToken token)
+    // Checks the card before a build or a copy. False: the card already holds this very image.
+    // Another image under the same name needs the user's permission. The homebrew is our own
+    // build output, so a new one always takes the place of the old.
+    internal static async Task<bool> NeedsImage(Settings s, bool replace, Action<double> report, CancellationToken token)
     {
         if (!Path.IsPathFullyQualified(s.Sd) || !Directory.Exists(s.Sd)) throw new IOException(T("NeedCard"));
         if (!Path.IsPathFullyQualified(s.Iso) || !File.Exists(s.Iso) ||
             !s.Iso.EndsWith(Product.IsoExtension, StringComparison.OrdinalIgnoreCase))
             throw new IOException(T("NeedIso"));
+        var to = CardImage(s);
+        if (!File.Exists(to)) return true;
+        if (await SameFile(s.Iso, to, report, token)) return false;
+        return replace ? true : throw new IOException(T("Conflict", to));
+    }
+
+    static string CardImage(Settings s) => Path.Combine(s.Sd, Product.SdGameFolder, Path.GetFileName(s.Iso));
+
+    // Our copies keep the source's time, so a repeat needs no reading. A file with another time
+    // is compared byte by byte (FAT has no time zone: its times may move by an hour).
+    static async Task<bool> SameFile(string a, string b, Action<double> report, CancellationToken token)
+    {
+        if (Path.GetFullPath(a) == Path.GetFullPath(b)) return true;
+        long size = new FileInfo(a).Length;
+        if (size != new FileInfo(b).Length) return false;
+        if ((File.GetLastWriteTimeUtc(a) - File.GetLastWriteTimeUtc(b)).Duration() <= TimeSpan.FromSeconds(2)) return true;
+        await using var left = File.OpenRead(a);
+        await using var right = File.OpenRead(b);
+        byte[] one = new byte[Product.CopyBlock], two = new byte[Product.CopyBlock];
+        for (long done = 0; done < size;)
+        {
+            int read = await left.ReadAtLeastAsync(one, one.Length, false, token);
+            if (read == 0 || read != await right.ReadAtLeastAsync(two, two.Length, false, token) ||
+                !one.AsSpan(0, read).SequenceEqual(two.AsSpan(0, read))) return false;
+            report((double)(done += read) / size);
+        }
+        return true;
+    }
+
+    // Copies the image (unless the card has it) and the homebrew through temporary files, then
+    // moves both, so a cancelled or failed copy never leaves a half-written file under the real name.
+    internal static async Task Install(Settings s, bool image, Action<double> report, CancellationToken token)
+    {
         if (!Path.IsPathFullyQualified(s.Target) || !File.Exists(s.Target) ||
             !s.Target.EndsWith(Product.HomebrewExtension, StringComparison.OrdinalIgnoreCase))
             throw new IOException(T("NeedBuild"));
-        var files = new[] {
-            (s.Iso, Path.Combine(s.Sd, Product.SdGameFolder, Path.GetFileName(s.Iso))),
-            (s.Target, Path.Combine(s.Sd, Product.SdHomebrewFolder, Product.Homebrew))
-        };
+        var files = new List<(string From, string To)> { (s.Target, Path.Combine(s.Sd, Product.SdHomebrewFolder, Product.Homebrew)) };
+        if (image) files.Insert(0, (s.Iso, CardImage(s)));
+        files.RemoveAll(f => Path.GetFullPath(f.From) == Path.GetFullPath(f.To));
+        long total = Math.Max(1, files.Sum(f => new FileInfo(f.From).Length)), done = 0;
         var pending = new List<(string Temp, string Target)>();
         try
         {
+            var block = new byte[Product.CopyBlock];
             foreach (var (from, to) in files)
             {
-                if (Path.GetFullPath(from) == Path.GetFullPath(to)) continue;
-                if (!replace && File.Exists(to))
-                    throw new IOException(T("Conflict", to));
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
                 var temp = to + "." + Guid.NewGuid().ToString("N") + ".partial";
-                await using var src = File.OpenRead(from);
-                await using var dst = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
-                pending.Add((temp, to));
-                await src.CopyToAsync(dst, token);
+                await using (var src = File.OpenRead(from))
+                await using (var dst = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                {
+                    pending.Add((temp, to));
+                    int read;
+                    while ((read = await src.ReadAsync(block, token)) > 0)
+                    {
+                        await dst.WriteAsync(block.AsMemory(0, read), token);
+                        report((double)(done += read) / total);
+                    }
+                }
+                File.SetLastWriteTimeUtc(temp, File.GetLastWriteTimeUtc(from));
             }
             token.ThrowIfCancellationRequested();
-            foreach (var (temp, to) in pending) File.Move(temp, to, replace);
+            foreach (var (temp, to) in pending) File.Move(temp, to, true);
         }
         finally { foreach (var (temp, _) in pending) File.Delete(temp); }
     }

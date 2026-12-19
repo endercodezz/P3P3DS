@@ -41,6 +41,7 @@ internal static class Product
     internal const long LogLimit = 2 << 20;              // launcher.log moves to launcher.log.1 past this
     internal const int ProtocolLineLimit = 64 << 10;     // one Builder JSON event
     internal const int StderrLimit = 64 << 10;           // Builder stderr kept for the log
+    internal const int CopyBlock = 1 << 20;              // SD card copy and compare
     internal const int NotesLimit = 256 << 10;           // release notes text
     internal static readonly TimeSpan NotesTimeout = TimeSpan.FromSeconds(8);
 }

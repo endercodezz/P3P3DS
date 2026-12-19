@@ -245,8 +245,28 @@ internal sealed partial class LauncherWindow : Window
         try
         {
             config.Save();
+            bool install = installOnly || (request.Kind == TaskKind.Build && config.CopyToSd), image = false;
+            Action<double> Step(string text)
+            {
+                status.Foreground = Look.Accent;
+                status.Text = T(text);
+                progress.Value = 0;
+                progress.IsIndeterminate = true;
+                double shown = 0;
+                return fraction =>
+                {
+                    if (fraction - shown < .005 && fraction < 1) return;
+                    shown = fraction;
+                    progress.IsIndeterminate = false;
+                    progress.Value = fraction;
+                    status.Text = T("Seconds", T(text), fraction);
+                };
+            }
+            // The card is checked first: a conflict must not wait for the end of a long build.
+            if (install) image = await Builder.NeedsImage(config, overwrite, Step("CheckingCard"), cts.Token);
             if (!installOnly)
             {
+                Step("Preparing");
                 var result = await Builder.Run(config, request, (step, fraction) =>
                 {
                     progress.IsIndeterminate = false;
@@ -255,11 +275,9 @@ internal sealed partial class LauncherWindow : Window
                 }, cts.Token);
                 Done(T("Finished", result.Output));
             }
-            if (installOnly || (request.Kind == TaskKind.Build && config.CopyToSd))
+            if (install)
             {
-                status.Foreground = Look.Accent;
-                status.Text = T("Copying");
-                await Builder.Install(config, overwrite, cts.Token);
+                await Builder.Install(config, image, Step("Copying"), cts.Token);
                 Done(T("InstalledSD"));
             }
             progress.Value = 1;
