@@ -6,6 +6,9 @@ One section per version, newest first. `release.yml` publishes the section of th
 
 **P3P3DS Launcher (beta)** replaces the Builder's window on Windows, Linux and macOS. It makes `p3p3ds.3dsx` from your own *Persona 3 Portable* (`ULUS-10512`) ISO; nothing from the game is in the download. You still need [devkitPro](https://devkitpro.org/wiki/Getting_Started) with its 3DS Development component.
 
+### Coming from the Builder
+The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.4.2 is available" means this launcher. Download and install it once from the table above, choose your ISO and build again; from then on the launcher updates itself. Saves on the SD card stay where they are.
+
 ### New
 - Pages for building, mods, saves, updates, the log and settings, in English and Russian
 - The launcher updates itself from these releases
@@ -18,10 +21,10 @@ One section per version, newest first. `release.yml` publishes the section of th
 ### Game
 - Mods are loaded by P3P3DS's own code; the external patch list is gone ([#231](https://github.com/endercodezz/P3P3DS/issues/231))
 - CPU arithmetic closer to the PSP: `divu`, multiply-accumulate, `vdot` and rounding ([#12](https://github.com/endercodezz/P3P3DS/issues/12))
+- Sine and cosine of the PSP's vector unit match the PSP bit for bit in the hardware test ([#257](https://github.com/endercodezz/P3P3DS/issues/257))
 - Loading the same PSP module twice keeps the first one working ([#99](https://github.com/endercodezz/P3P3DS/issues/99))
 
 ### Good to know
-- From the Builder 0.4.1: install the launcher, choose your ISO and build again. Saves on the SD card stay where they are.
 - The packages are not signed, so Windows and macOS ask before the first start.
 - The opening movie is still skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)), and deep floors of Tartarus can be slow ([#179](https://github.com/endercodezz/P3P3DS/issues/179)).
 - P3P3DS is now under the GPL-3.0-or-later.
