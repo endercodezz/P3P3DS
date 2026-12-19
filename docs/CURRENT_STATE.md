@@ -1,5 +1,10 @@
 # P3P3DS current execution state
 
+## Texture pack prototype audit (#56, 2026-12-19)
+
+- [VERIFIED] At b6758db1, `inspect` read only PNG headers and treated a pipe-separated mip list as one path. The CLI regressions in `tools/texpack/tests/inspect.rs` now cover mip lists, malformed INI, missing images and PNGs without IEND. The shared loader checks resolved paths against the pack root. A Windows junction to fixtures outside a synthetic pack returned exit code 1.
+- [VERIFIED] Windows host, Rust 1.98.0, `cargo test --locked` passed 17 unit and 4 CLI tests. All 40 CLI encodes matched the checked-in raw tex3ds payloads (8 images × 5 formats). The two CTest pack builds and the C++ round trip passed. [UNVERIFIED] The Unix symlink test and fresh tex3ds generation await Linux CI for these changes.
+
 ## VDOT signed zero and ROUND.W.S (#12, 2026-12-13)
 
 - [VERIFIED] At dd30926, four negative-zero products yielded 0x00000000 in the interpreter and 0x80000000 in specialized AOT. The initial codegen call is rewritten to execute_vfpu_vdot_ct in codegen_main.cpp. Both paths now use vdot_sum in allegrex_context.hpp and return +0. [INFERRED] The sign agrees with the behaviour reference (PPSSPP vfpu_dot_reference). The local PSP transcripts lack this specific case.
