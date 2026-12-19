@@ -35,6 +35,31 @@ fn lists_mapping_after_commented_header() {
     }
 }
 
+/// PPSSPP creates textures.ini with a comment after each option, and reads
+/// comments, `\#` and quotes in values the same way in every section.
+#[test]
+fn reads_values_like_ppsspp() {
+    let dir = pack("ini-values", "");
+    for name in ["ui.png", "a#b.png"] {
+        fs::copy("tests/fixtures/gray_8x8.png", dir.join(name)).unwrap();
+    }
+    let ini = "[options]\nversion = 1\nhash = xxh64             # options available: \"quick\", \"xxh64\"\n\
+               ignoreAddress = true    # fewer duplicates\n[hashes]\n\
+               000000000000000000000001 = ui.png # menu\n\
+               000000000000000000000002 = \"ui.png\"\n\
+               000000000000000000000003 = a\\#b.png\n\
+               000000000000000000000004 = \"a#b.png\"\n\
+               000000000000000000000005 = # keep the original\n\
+               000000000000000000000006 = \"../ui.png\" # still unsafe\n";
+    fs::write(dir.join("textures.ini"), ini).unwrap();
+    let report = inspect(&dir, 0);
+    assert!(report.contains("hash=Xxh64 ignoreAddress=true"), "{report}");
+    for line in ["1_0 ui.png 8x8", "2_0 ui.png 8x8", "3_0 a#b.png 8x8", "4_0 a#b.png 8x8",
+                 "entries=5 files=4 no_replace=1 missing=0", "warnings=1"] {
+        assert!(report.contains(line), "{line}: {report}");
+    }
+}
+
 #[test]
 fn reports_missing_and_truncated_files_before_failing() {
     let dir = pack("broken", "000000000000000000000001 = missing.png\n000000000000000000000002 = bad.png");

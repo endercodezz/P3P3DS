@@ -100,6 +100,33 @@ fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
+/// The value of an INI line as PPSSPP reads it (Common/Data/Format/IniFile.cpp):
+/// `#` starts a comment, `\#` is a literal `#`, and one pair of double quotes
+/// around the value is dropped. A value that is quoted as a whole has no
+/// comment or escapes. The textures.ini PPSSPP creates comments its options.
+fn ini_value(raw: &str) -> String {
+    let unquote = |v: &str| {
+        let inner = v.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+        inner.unwrap_or(v).to_string()
+    };
+    let raw = raw.trim();
+    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+        return unquote(raw);
+    }
+    let mut value = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if c != '#' {
+            value.push(c);
+        } else if value.ends_with('\\') {
+            value.pop();
+            value.push('#');
+        } else {
+            break;
+        }
+    }
+    unquote(value.trim())
+}
+
 /// `..`, an absolute path or a drive (`C:`; `:` is not valid in a Windows name).
 fn leaves_pack(path: &str) -> bool {
     path.starts_with('/') || path.contains(':') || path.split('/').any(|c| c == "..")
@@ -153,7 +180,8 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
             continue;
         }
         let (key, value) = line.split_once('=').ok_or_else(invalid)?;
-        let (key, value) = (key.trim(), value.trim());
+        let (key, value) = (key.trim(), ini_value(value));
+        let value = value.as_str();
         if key.is_empty() {
             return Err(invalid());
         }
