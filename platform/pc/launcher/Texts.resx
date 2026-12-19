@@ -105,6 +105,26 @@
   <data name="GameSection" xml:space="preserve"><value>Game</value></data>
   <data name="SdSection" xml:space="preserve"><value>SD card</value></data>
   <data name="ModSection" xml:space="preserve"><value>Mod or translation</value></data>
+  <data name="ConsoleSection" xml:space="preserve"><value>Console over Wi-Fi</value></data>
+  <data name="ConsoleAddress" xml:space="preserve"><value>Console address  /  ftpd shows it</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi as this computer. The game image is sent once: over Wi-Fi it takes long, copying to the SD card is faster.</value></data>
+  <data name="SendGame" xml:space="preserve"><value>Send to the console</value></data>
+  <data name="GetFtpd" xml:space="preserve"><value>Get ftpd</value></data>
+  <data name="Sending" xml:space="preserve"><value>Sending to the console…</value></data>
+  <data name="Sent" xml:space="preserve"><value>Sent to the console.</value></data>
+  <data name="NeedConsole" xml:space="preserve"><value>Enter the console address, for example 192.168.1.5:5000.</value></data>
+  <data name="ConsoleSilent" xml:space="preserve"><value>No answer from {0}. Is ftpd running on the console?</value></data>
+  <data name="ConsoleTimeout" xml:space="preserve"><value>The console stopped answering.</value></data>
+  <data name="ConsolePassword" xml:space="preserve"><value>ftpd asks for a password. Clear the user and password in its settings.</value></data>
+  <data name="ConsoleError" xml:space="preserve"><value>The console refused: {0}</value></data>
+  <data name="SizeDiffers" xml:space="preserve"><value>the size of the sent file differs</value></data>
+  <data name="InstalledSection" xml:space="preserve"><value>Installed on the SD card</value></data>
+  <data name="NothingInstalled" xml:space="preserve"><value>No mods or texture packs in this folder.</value></data>
+  <data name="InstalledInfo" xml:space="preserve"><value>{0}  ·  files: {1}  ·  {2:0.0} MB</value></data>
+  <data name="Remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="RemoveSure" xml:space="preserve"><value>Delete for good?</value></data>
+  <data name="Removing" xml:space="preserve"><value>Removing…</value></data>
+  <data name="Removed" xml:space="preserve"><value>Removed.</value></data>
   <data name="TextureSection" xml:space="preserve"><value>Texture pack</value></data>
   <data name="ImportSection" xml:space="preserve"><value>Import from PSP or PPSSPP</value></data>
   <data name="ExportSection" xml:space="preserve"><value>Export from P3P3DS</value></data>

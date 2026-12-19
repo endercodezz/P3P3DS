@@ -63,6 +63,32 @@ foreach (var culture in new[] { "en", "ru" })
         window.Close();
     }
 }
+// Italic headings keep the whole of their last letter: more room on the right shows nothing more.
+{
+    int RightEdge(string text, double size, bool room)
+    {
+        var heading = Look.Heading(text, size);
+        if (room) { heading.Padding = new(0, 0, size * 2, 0); heading.Background = Avalonia.Media.Brushes.Transparent; }
+        heading.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 140, Background = Avalonia.Media.Brushes.Black, Content = heading };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
+        using var pixels = frame.Lock();
+        int right = 0;
+        for (int y = 0; y < pixels.Size.Height; y++)
+            for (int x = 0; x < pixels.Size.Width; x++)
+                if (System.Runtime.InteropServices.Marshal.ReadByte(pixels.Address, y * pixels.RowBytes + x * 4 + 1) > 60) right = Math.Max(right, x);
+        window.Close();
+        return right;
+    }
+    foreach (var text in new[] { "P3P3DS", "МОДЫ", "НАСТРОЙКИ", "BUILD" })
+        foreach (var size in new[] { 44.0, 96 })
+        {
+            int edge = RightEdge(text, size, false), whole = RightEdge(text, size, true);
+            if (whole < 50 || edge != whole) throw new Exception($"Heading cut at {edge} of {whole}: {text}, {size}");
+        }
+}
 // Release notes are GitHub Markdown: blocks become controls, links open only http(s).
 {
     const string notes = """
@@ -216,6 +242,43 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     Assert(!stop.IsVisible);
     window.Navigate(Screen.Home);
     Assert(window.CurrentPage == Screen.Home);
+
+    // Installed mods (#242): listed with name and size, removed on the second click, nothing else touched.
+    var game = Path.Combine(scratch, "p3p3ds");
+    var bind = Path.Combine(game, "mods", "bind");
+    Directory.CreateDirectory(Path.Combine(bind, "data"));
+    Directory.CreateDirectory(Path.Combine(game, "mods", "bind.old"));
+    File.WriteAllText(Path.Combine(bind, "data", "a.bin"), "12345");
+    File.WriteAllText(Path.Combine(game, "mods", "mod2.cpk"), "cpk");
+    File.WriteAllText(Path.Combine(game, "mods", "other.txt"), "mine");
+    Directory.CreateDirectory(Path.Combine(game, "textures")); // empty: not a pack
+    Installed.Remember(scratch, "mods/bind", Path.Combine(scratch, "Good Mod") + Path.DirectorySeparatorChar);
+    var listed = Installed.Read(scratch, default);
+    Assert(listed.Select(i => (i.Part, i.Name, i.Files, i.Bytes)).SequenceEqual([("mods/bind", "Good Mod", 1, 5L), ("mods/mod2.cpk", "", 1, 3L)]));
+    Directory.SetLastWriteTimeUtc(bind, DateTime.UtcNow.AddMinutes(1)); // replaced by hand: not that mod any more
+    Assert(Installed.Read(scratch, default)[0].Name == "");
+    Assert(Installed.Read("relative", default).Count == 0);
+    foreach (var part in new[] { "mods", "mods/../..", "mods/bind.old", "" })
+    {
+        try { Installed.Remove(scratch, part); Assert(false); }
+        catch (ArgumentException) { }
+    }
+    List<Avalonia.Controls.Button> Removers() => [.. window.GetLogicalDescendants().OfType<Avalonia.Controls.Button>()
+        .Where(b => b.Content as string is { } text && (text == Strings.T("Remove") || text == Strings.T("RemoveSure")))];
+    void Click(Avalonia.Controls.Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+    clock.Restart();
+    window.Height = 1000; // the whole page in the picture
+    window.Navigate(Screen.Mods);
+    Until(() => Removers().Count == 2);
+    using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
+        frame.Save(Path.Combine(output, "installed.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    var first = Removers()[0];
+    Click(first);
+    Assert(Directory.Exists(bind) && first.Content as string == Strings.T("RemoveSure"));
+    Click(first);
+    Until(() => Removers().Count == 1);
+    Assert(!Directory.Exists(bind) && !File.Exists(bind + ".name"));
+    Assert(Directory.Exists(bind + ".old") && File.Exists(Path.Combine(game, "mods", "mod2.cpk")) && File.Exists(Path.Combine(game, "mods", "other.txt")));
     window.Close();
 }
 SynchronizationContext.SetSynchronizationContext(null);
@@ -263,6 +326,46 @@ File.WriteAllText(s.Target, "build");
     Assert(File.ReadAllText(image) == "longer" && Directory.GetFiles(s.Sd, "*.partial", SearchOption.AllDirectories).Length == 0);
     await Builder.Install(s, true, _ => { }, default);
     Assert(File.ReadAllText(image) == "test");
+}
+// The console over FTP (#245), against a stand-in that answers like ftpd.
+{
+    foreach (var (text, host, port) in new[] { ("192.168.1.5", "192.168.1.5", 5000), (" ftp://10.0.0.2:21/ ", "10.0.0.2", 21), ("n3ds.local:5001", "n3ds.local", 5001) })
+        Assert(Ftp.Parse(text) == (host, port));
+    foreach (var text in new[] { "", ":5000", "10.0.0.2:", "10.0.0.2:0", "10.0.0.2:70000", "10.0.0.2\r\nDELE /x", "http://10.0.0.2" })
+        Throws<ArgumentException>(() => Ftp.Parse(text));
+    File.WriteAllText(s.Iso, "the image");
+    File.WriteAllText(s.Target, "first");
+    const string game = "/3ds/p3p3ds.3dsx", disc = "/p3p3ds/test image.iso";
+    using var console = new FakeFtpd();
+    s.Console = console.Address;
+    var steps = new List<double>();
+    await Ftp.SendGame(s, false, steps.Add, default);
+    Assert(console.Text(game) == "first" && console.Text(disc) == "the image" && console.Files.Count == 2);
+    Assert(steps[^1] == 1 && steps.SequenceEqual(steps.Order()) && console.Folders.SetEquals(["/3ds", "/p3p3ds"]));
+    File.WriteAllText(s.Target, "second");
+    await Ftp.SendGame(s, false, _ => { }, default);
+    Assert(console.Text(game) == "second" && console.Uploads(disc) == 1); // the image stays
+    File.WriteAllText(s.Iso, "another image");
+    try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
+    catch (IOException) { }
+    Assert(console.Text(disc) == "the image" && console.Uploads(game) == 2); // refused before anything is sent
+    using (var stop = new CancellationTokenSource())
+        try { await Ftp.SendGame(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
+        catch (OperationCanceledException) { }
+    Assert(console.Text(disc) == "the image" && console.Files.Count == 2 && !console.Interrupted); // no partial file left
+    console.Lose = 1; // a full card: the file arrives short
+    try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
+    catch (IOException) { }
+    Assert(console.Text(disc) == "the image" && console.Files.Count == 2);
+    console.Lose = 0;
+    await Ftp.SendGame(s, true, _ => { }, default);
+    Assert(console.Text(disc) == "another image");
+    console.Password = true;
+    try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("ConsolePassword")); }
+    console.Dispose();
+    try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("ConsoleSilent", s.Console)); }
 }
 // Hardening (#230): what reaches the shell, the Builder protocol, argument ranges and size limits.
 static void Throws<TException>(Action action) where TException : Exception

@@ -5,6 +5,31 @@
 - [VERIFIED] At b6758db1, `inspect` read only PNG headers and treated a pipe-separated mip list as one path. The CLI regressions in `tools/texpack/tests/inspect.rs` now cover mip lists, malformed INI, missing images and PNGs without IEND. The shared loader checks resolved paths against the pack root. A Windows junction to fixtures outside a synthetic pack returned exit code 1.
 - [VERIFIED] Windows host, Rust 1.98.0, `cargo test --locked` passed 17 unit and 4 CLI tests. All 40 CLI encodes matched the checked-in raw tex3ds payloads (8 images × 5 formats). The two CTest pack builds and the C++ round trip passed. [UNVERIFIED] The Unix symlink test and fresh tex3ds generation await Linux CI for these changes.
 
+## Launcher: light, student and headphones of the title scene (#251, 2026-12-19)
+
+- One moon lights the scene: lit patches, shadows of the furniture, the student and the props, and the shading of the props come from the same rays (`platform/pc/launcher/Classroom.Props.cs`). The invented reflections and the dashes on the clouds are gone; frame faces turned away from the moon are dark.
+- The headphones and the player are small shaded solids; the student is slimmer and drawn with curves.
+- [VERIFIED] Windows headless tests; the screens were looked at. The scene layers take longer to build than before (76-82 ms in three runs against 16-50 ms), once per window size. [UNVERIFIED] The maintainer's opinion of the look.
+- Headings were cut at the right end: an italic letter leans past its advance and the drawing stops at the reported bounds. They now report that room (`Look.Heading`), and a headless test compares the last lit column with a heading that has room to spare; it fails on the old code. The hint under the menu wraps instead of ending in dots in a small window.
+- [VERIFIED] Cost of the title screen, JIT Release build on the maintainer's PC, one run each: 4.5 % of one core (0.38 % of the machine), 0.5 % GPU, 134 MB private with motion; 0.4 % of one core and no GPU with motion off. The motion now stops while the window is minimized: 0.0 % against 1.0 % of one core before. [UNVERIFIED] A weak or integrated GPU.
+
+## Launcher: send the game to the console over FTP (#245, 2026-12-19)
+
+- *Send to the console* (Build page) uploads `p3p3ds.3dsx` to `/3ds/`, and the ISO to `/p3p3ds/` when the console has none of that size, to ftpd on port 5000 (`platform/pc/launcher/Ftp.cs`). Files go to `<name>.partial`, the size is checked, then they are renamed. ftpd with a password is refused with a hint: the launcher stores no passwords.
+- FBI's URL receiver takes a `.3dsx` but neither the ISO nor mods, so it waits for a `.cia` (#21).
+- [VERIFIED] Windows headless tests against a stand-in server modelled on ftpd's source: first and repeated send, another image, cancel, short file, password, no answer. [UNVERIFIED] ftpd on a real console, and its speed.
+
+## Launcher: release dry run (#243, 2026-12-19)
+
+- [VERIFIED] `release.yml` by hand on `master` b2f600f (run 50519696194): the Windows, Linux (AppImage) and macOS (pkg, unsigned) launcher packages were built, with the Native AOT link on each; nothing was published.
+- [UNVERIFIED] The packages on Linux and macOS machines, and the GitHub update feed: it needs a real tag.
+
+## Launcher: installed mods (#242, 2026-12-19)
+
+- The Mods page lists what the game loads from the card (`mods/bind`, `mods/mod*.cpk`, `textures`) with file count and size, and removes a part on the second click. Only these fixed names are deleted; `.old` backups stay (`platform/pc/launcher/Installed.cs`).
+- A mod installed by the launcher keeps its name in `<part>.name` next to it. The name is not shown once the folder is newer than the file.
+- [VERIFIED] Windows headless tests list and remove parts and refuse other names. [UNVERIFIED] A real SD card.
+
 ## Launcher: tasks can be cancelled and followed (#241, 2026-12-19)
 
 - Every task has *Cancel* (it kills the Builder), and the pages stay open to read while it runs; the log page follows it. Only the title screen waits for the end.
