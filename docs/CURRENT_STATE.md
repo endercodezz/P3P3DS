@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Texture pack prototype audit (#56, 2026-12-19)
+
+- [VERIFIED] PR #250 review at 066f69ce. Two CLI cases in `tools/texpack/tests/inspect.rs` failed before the fix. Mappings after commented headers now appear in the report and NUL bytes in comments fail inspection. On Windows, `cargo test --locked --offline` passed 17 unit and 5 CLI tests, Clippy passed with warnings denied and all three texpack CTests passed. The existing Release build still failed `p3p_mpeg` and `p3p_autotest_baseline` with five other tests skipped.
+- [VERIFIED] At b6758db1, `inspect` read only PNG headers and treated a pipe-separated mip list as one path. The CLI regressions in `tools/texpack/tests/inspect.rs` now cover mip lists, malformed INI, missing images and PNGs without IEND. The shared loader checks resolved paths against the pack root. A Windows junction to fixtures outside a synthetic pack returned exit code 1.
+- [VERIFIED] Windows host, Rust 1.98.0, `cargo test --locked` passed 17 unit and 4 CLI tests. All 40 CLI encodes matched the checked-in raw tex3ds payloads (8 images × 5 formats). The two CTest pack builds and the C++ round trip passed. [UNVERIFIED] The Unix symlink test and fresh tex3ds generation await Linux CI for these changes.
+
 ## Launcher: light, student and headphones of the title scene (#251, 2026-12-19)
 
 - One moon lights the scene: lit patches, shadows of the furniture, the student and the props, and the shading of the props come from the same rays (`platform/pc/launcher/Classroom.Props.cs`). The invented reflections and the dashes on the clouds are gone; frame faces turned away from the moon are dark.

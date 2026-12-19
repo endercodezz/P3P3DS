@@ -59,6 +59,7 @@ pub struct Pack {
 #[derive(Debug)]
 pub enum PackError {
     Io(PathBuf, std::io::Error),
+    InvalidLine(usize),
     NoHashType,
     BadHashType(String),
 }
@@ -67,6 +68,7 @@ impl fmt::Display for PackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PackError::Io(p, e) => write!(f, "{}: {e}", p.display()),
+            PackError::InvalidLine(n) => write!(f, "textures.ini: malformed line {n}"),
             PackError::NoHashType => f.write_str("textures.ini: [options] hash is not set"),
             PackError::BadHashType(h) => write!(f, "textures.ini: unsupported hash type '{h}'"),
         }
@@ -133,18 +135,28 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+        let invalid = || PackError::InvalidLine(n + 1);
+        if line.contains('\0') {
+            return Err(invalid());
+        }
+        if line.is_empty() || line.starts_with(['#', ';']) {
             continue;
         }
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = name.trim().to_ascii_lowercase();
+        if let Some(header) = line.strip_prefix('[') {
+            let (name, tail) = header.split_once(']').ok_or_else(invalid)?;
+            let name = name.trim();
+            let tail = tail.trim_start();
+            if name.is_empty() || name.contains('[') || (!tail.is_empty() && !tail.starts_with(['#', ';'])) {
+                return Err(invalid());
+            }
+            section = name.to_ascii_lowercase();
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            pack.warnings.push(format!("line {}: not 'key = value', ignored", n + 1));
-            continue;
-        };
+        let (key, value) = line.split_once('=').ok_or_else(invalid)?;
         let (key, value) = (key.trim(), value.trim());
+        if key.is_empty() {
+            return Err(invalid());
+        }
         match section.as_str() {
             "options" => match key.to_ascii_lowercase().as_str() {
                 "hash" => hash_value = Some(value.to_string()),
@@ -165,12 +177,25 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
                     continue;
                 };
                 let file = value.replace('\\', "/");
-                if leaves_pack(&file) {
+                if file.is_empty() || file == "|" {
+                    pack.entries.entry(k).or_default().levels.insert(level, None);
+                    continue;
+                }
+                // #56 shorthand for consecutive mip levels. Check the entire
+                // list before inserting any part of an unsafe mapping.
+                let names = file.split('|').map(str::trim);
+                if names.clone().any(leaves_pack) {
                     pack.warnings.push(format!("line {}: '{file}' leaves the pack directory, ignored", n + 1));
                     continue;
                 }
-                let file = if file.is_empty() || file == "|" { None } else { Some(file) };
-                pack.entries.entry(k).or_default().levels.insert(level, file);
+                for (offset, name) in names.enumerate() {
+                    if name.is_empty() {
+                        return Err(invalid());
+                    }
+                    let offset = u32::try_from(offset).map_err(|_| invalid())?;
+                    let mip = level.checked_add(offset).ok_or_else(invalid)?;
+                    pack.entries.entry(k).or_default().levels.insert(mip, Some(name.to_string()));
+                }
             }
             other => *pack.other_sections.entry(other.to_string()).or_default() += 1,
         }
@@ -203,9 +228,20 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
 
 /// Reads `<dir>/textures.ini` and lists the root for hash-named files.
 pub fn load(dir: &Path) -> Result<Pack, PackError> {
+    let root_dir = dir.canonicalize().map_err(|e| PackError::Io(dir.to_owned(), e))?;
+    let check_path = |path: &Path| {
+        match path.canonicalize() {
+            Ok(real) if !real.starts_with(&root_dir) => Err(PackError::Io(path.to_owned(),
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, "path leaves pack directory"))),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(PackError::Io(path.to_owned(), e)),
+            _ => Ok(()), // Let inspect report all missing files together.
+        }
+    };
     let ini_path = dir.join("textures.ini");
+    check_path(&ini_path)?;
     let bytes = fs::read(&ini_path).map_err(|e| PackError::Io(ini_path.clone(), e))?;
-    let text = String::from_utf8_lossy(&bytes);
+    let text = std::str::from_utf8(&bytes).map_err(|e| PackError::Io(ini_path,
+        std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
     let mut root = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| PackError::Io(dir.to_path_buf(), e))? {
         let entry = entry.map_err(|e| PackError::Io(dir.to_path_buf(), e))?;
@@ -214,7 +250,13 @@ pub fn load(dir: &Path) -> Result<Pack, PackError> {
         }
     }
     root.sort();
-    parse_ini(&text, &root)
+    let pack = parse_ini(text, &root)?;
+    for entry in pack.entries.values() {
+        for name in entry.levels.values().flatten() {
+            check_path(&dir.join(name))?;
+        }
+    }
+    Ok(pack)
 }
 
 #[cfg(test)]

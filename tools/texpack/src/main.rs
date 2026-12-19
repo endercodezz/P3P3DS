@@ -33,21 +33,25 @@ struct PngInfo {
     depth: png::BitDepth,
 }
 
-fn png_info(path: &Path) -> Result<PngInfo, String> {
-    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let decoder = png::Decoder::new(BufReader::new(file));
-    let reader = decoder.read_info().map_err(|e| format!("{}: {e}", path.display()))?;
-    let info = reader.info();
-    Ok(PngInfo { width: info.width, height: info.height, color: info.color_type, depth: info.bit_depth })
-}
-
-pub(crate) fn load_png(path: &Path) -> Result<pica::Image, String> {
+fn decode_png(path: &Path) -> Result<(PngInfo, png::OutputInfo, Vec<u8>), String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut decoder = png::Decoder::new_with_limits(BufReader::new(file), png::Limits { bytes: MAX_SOURCE_BYTES });
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| format!("{}: {e}", path.display()))?;
+    let info = reader.info();
+    let source = PngInfo { width: info.width, height: info.height, color: info.color_type, depth: info.bit_depth };
+    // Decoder limits do not include our output buffers.
+    if u64::from(info.width) * u64::from(info.height) > (MAX_SOURCE_BYTES / 4) as u64 {
+        return Err(format!("{}: decoded RGBA image exceeds source limit", path.display()));
+    }
     let mut buf = vec![0; reader.output_buffer_size()];
     let frame = reader.next_frame(&mut buf).map_err(|e| format!("{}: {e}", path.display()))?;
+    reader.finish().map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((source, frame, buf))
+}
+
+pub(crate) fn load_png(path: &Path) -> Result<pica::Image, String> {
+    let (_, frame, buf) = decode_png(path)?;
     let (w, h) = (frame.width as usize, frame.height as usize);
     let src = &buf[..frame.buffer_size()];
     let mut rgba = Vec::with_capacity(w * h * 4);
@@ -83,13 +87,15 @@ fn inspect(dir: &Path) -> Result<(), String> {
                 println!("format   {key}_{level} {file} (only PNG is supported)");
                 continue;
             }
-            match png_info(&path) {
-                Ok(i) => {
+            match decode_png(&path) {
+                Ok((i, _, _)) => {
                     let (tw, th) = (pica::texture_dim(i.width as usize), pica::texture_dim(i.height as usize));
                     if tw > pica::MAX_SIZE || th > pica::MAX_SIZE {
                         oversize += 1;
                         println!("large    {key}_{level} {file} {}x{} {:?}/{:?} (needs downscaling for the 3DS)",
                                  i.width, i.height, i.color, i.depth);
+                    } else {
+                        println!("image    {key}_{level} {file} {}x{} {:?}/{:?}", i.width, i.height, i.color, i.depth);
                     }
                 }
                 Err(e) => {
@@ -111,6 +117,9 @@ fn inspect(dir: &Path) -> Result<(), String> {
     println!("entries={} files={files} no_replace={skipped} missing={missing} unsupported={unsupported} \
               over_1024={oversize} unreadable={bad} warnings={}",
              pack.entries.len(), pack.warnings.len());
+    if missing != 0 || bad != 0 {
+        return Err("pack contains missing or unreadable textures".into());
+    }
     Ok(())
 }
 
@@ -245,8 +254,13 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/texpack/test-input");
         std::fs::create_dir_all(&dir).unwrap();
         let good = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pattern_16x8.png")).unwrap();
-        let cases: [(&str, Vec<u8>); 3] = [
+        let mut corrupt = good.clone();
+        let idat = corrupt.windows(4).position(|w| w == b"IDAT").unwrap();
+        corrupt[idat + 4] ^= 1;
+        let cases: [(&str, Vec<u8>); 5] = [
+            ("corrupt_idat.png", corrupt),
             ("empty.png", vec![]),
+            ("missing_iend.png", good[..good.len() - 12].to_vec()),
             ("truncated.png", good[..good.len() / 2].to_vec()),
             ("not_png.png", b"textures.ini".to_vec()),
         ];
