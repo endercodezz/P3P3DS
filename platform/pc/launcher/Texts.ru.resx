@@ -42,6 +42,7 @@
   <data name="Preparing" xml:space="preserve"><value>Подготовка…</value></data>
   <data name="Finished" xml:space="preserve"><value>Готово  {0}</value></data>
   <data name="Copying" xml:space="preserve"><value>Копирование на SD-карту…</value></data>
+  <data name="CheckingCard" xml:space="preserve"><value>Проверка SD-карты…</value></data>
   <data name="InstalledSD" xml:space="preserve"><value>Установлено на SD-карту.</value></data>
   <data name="Cancelled" xml:space="preserve"><value>Отменено.</value></data>
   <data name="Startup" xml:space="preserve"><value>Обновления приходят из релизов на GitHub.</value></data>

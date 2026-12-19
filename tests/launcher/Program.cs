@@ -199,10 +199,38 @@ try { invalid.Read("""{"event":"start","protocol":2}""", (_, _) => { }); Assert(
 catch (InvalidDataException) { }
 File.WriteAllText(s.Iso, "test");
 File.WriteAllText(s.Target, "build");
-await Builder.Install(s, false, default);
-Assert(File.ReadAllText(Path.Combine(s.Sd, "3ds", "p3p3ds.3dsx")) == "build");
-try { await Builder.Install(s, false, default); Assert(false); }
-catch (IOException) { }
+// The SD card (#240): the same image is kept, another one needs permission before anything is
+// copied, the homebrew is always replaced, progress reaches the end, no partial file stays.
+{
+    var homebrew = Path.Combine(s.Sd, "3ds", "p3p3ds.3dsx");
+    var image = Path.Combine(s.Sd, "p3p3ds", "test image.iso");
+    var steps = new List<double>();
+    Assert(await Builder.NeedsImage(s, false, _ => { }, default));
+    await Builder.Install(s, true, steps.Add, default);
+    Assert(File.ReadAllText(homebrew) == "build" && File.ReadAllText(image) == "test");
+    Assert(steps.Count == 2 && steps[^1] == 1 && steps.SequenceEqual(steps.Order()));
+    Assert(!await Builder.NeedsImage(s, false, _ => Assert(false), default)); // same time: not read
+    File.SetLastWriteTimeUtc(image, DateTime.UtcNow.AddDays(-1));
+    steps.Clear();
+    Assert(!await Builder.NeedsImage(s, false, steps.Add, default) && steps.SequenceEqual([1.0])); // compared
+    File.WriteAllText(s.Target, "rebuild");
+    await Builder.Install(s, false, _ => { }, default);
+    Assert(File.ReadAllText(homebrew) == "rebuild");
+    foreach (var other in new[] { "tEst", "longer" })
+    {
+        File.WriteAllText(image, other);
+        File.SetLastWriteTimeUtc(image, DateTime.UtcNow.AddDays(-1));
+        try { await Builder.NeedsImage(s, false, _ => { }, default); Assert(false); }
+        catch (IOException) { }
+        Assert(await Builder.NeedsImage(s, true, _ => { }, default));
+    }
+    using var stop = new CancellationTokenSource();
+    try { await Builder.Install(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
+    catch (OperationCanceledException) { }
+    Assert(File.ReadAllText(image) == "longer" && Directory.GetFiles(s.Sd, "*.partial", SearchOption.AllDirectories).Length == 0);
+    await Builder.Install(s, true, _ => { }, default);
+    Assert(File.ReadAllText(image) == "test");
+}
 // Hardening (#230): what reaches the shell, the Builder protocol, argument ranges and size limits.
 static void Throws<TException>(Action action) where TException : Exception
 {

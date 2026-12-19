@@ -42,6 +42,7 @@
   <data name="Preparing" xml:space="preserve"><value>Preparing…</value></data>
   <data name="Finished" xml:space="preserve"><value>Completed  {0}</value></data>
   <data name="Copying" xml:space="preserve"><value>Copying to the SD card…</value></data>
+  <data name="CheckingCard" xml:space="preserve"><value>Checking the SD card…</value></data>
   <data name="InstalledSD" xml:space="preserve"><value>Installed to the SD card.</value></data>
   <data name="Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
   <data name="Startup" xml:space="preserve"><value>Updates come from GitHub releases.</value></data>

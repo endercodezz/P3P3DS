@@ -1,5 +1,10 @@
 # P3P3DS current execution state
 
+## Launcher: SD card copy (#240, 2026-12-19)
+
+- The card is checked before the build, so a conflict no longer appears after it. An identical ISO is kept (same size and time, or equal bytes); a different one under the same name needs *Replace*; `p3p3ds.3dsx` is always replaced. The copy shows its progress (`Builder.NeedsImage`, `Builder.Install`).
+- [VERIFIED] Windows headless tests (`tests/launcher/Program.cs`), Release JIT: kept, compared, conflicting, replaced and cancelled copies. [UNVERIFIED] A real SD card.
+
 ## mvd:STD probe merged, opening movie still skipped (#198, 2026-12-19)
 
 - The probe `p3p_mvd_probe.3dsx` is a separate developer program; the game runtime does not use MVD. The opening movie stays skipped on the 3DS and no setting was added (#218, maintainer decision).
