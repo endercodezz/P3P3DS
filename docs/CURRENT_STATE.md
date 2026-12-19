@@ -5,6 +5,22 @@
 - [VERIFIED] At b6758db1, `inspect` read only PNG headers and treated a pipe-separated mip list as one path. The CLI regressions in `tools/texpack/tests/inspect.rs` now cover mip lists, malformed INI, missing images and PNGs without IEND. The shared loader checks resolved paths against the pack root. A Windows junction to fixtures outside a synthetic pack returned exit code 1.
 - [VERIFIED] Windows host, Rust 1.98.0, `cargo test --locked` passed 17 unit and 4 CLI tests. All 40 CLI encodes matched the checked-in raw tex3ds payloads (8 images × 5 formats). The two CTest pack builds and the C++ round trip passed. [UNVERIFIED] The Unix symlink test and fresh tex3ds generation await Linux CI for these changes.
 
+## Launcher: tasks can be cancelled and followed (#241, 2026-12-19)
+
+- Every task has *Cancel* (it kills the Builder), and the pages stay open to read while it runs; the log page follows it. Only the title screen waits for the end.
+- The Builder copies a mod or texture pack to `<target>.new` and renames it, so a killed install leaves the installed one untouched (`put_in_place`, `platform/pc/builder/mod_tools.cpp`).
+- [VERIFIED] Windows headless tests run, follow and cancel a task; `tests/test_builder_mod_tools.py` covers the leftover of a killed install. [UNVERIFIED] A kill during a copy to a real SD card.
+
+## Launcher: SD card copy (#240, 2026-12-19)
+
+- The card is checked before the build, so a conflict no longer appears after it. An identical ISO is kept (same size and time, or equal bytes); a different one under the same name needs *Replace*; `p3p3ds.3dsx` is always replaced. The copy shows its progress (`Builder.NeedsImage`, `Builder.Install`).
+- [VERIFIED] Windows headless tests (`tests/launcher/Program.cs`), Release JIT: kept, compared, conflicting, replaced and cancelled copies. [UNVERIFIED] A real SD card.
+
+## mvd:STD probe merged, opening movie still skipped (#198, 2026-12-19)
+
+- The probe `p3p_mvd_probe.3dsx` is a separate developer program; the game runtime does not use MVD. The opening movie stays skipped on the 3DS and no setting was added (#218, maintainer decision).
+- [UNVERIFIED] The hardware run is still pending, so #198 stays open: `mvd:STD` access, picture accuracy and timing.
+
 ## VDOT signed zero and ROUND.W.S (#12, 2026-12-13)
 
 - [VERIFIED] At dd30926, four negative-zero products yielded 0x00000000 in the interpreter and 0x80000000 in specialized AOT. The initial codegen call is rewritten to execute_vfpu_vdot_ct in codegen_main.cpp. Both paths now use vdot_sum in allegrex_context.hpp and return +0. [INFERRED] The sign agrees with the behaviour reference (PPSSPP vfpu_dot_reference). The local PSP transcripts lack this specific case.
@@ -150,6 +166,11 @@ This is the current source of truth, newest entries first. Evidence concerns ULU
 - [VERIFIED] `ge::evict_textures` batches victims with the same last-use frame. `tests/test_ge_geometry.cpp::texture_cache_checks` checks 512 cases against stable oldest-first order and 4,096 deferred releases across two slots. The devkitARM Release build produced the 3DSX. Host Release CTest passed 47 tests and skipped `p3p_builder_update_notice`. Bootstrap passed. Two 20M PC replays matched (events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, dispatch limit at `0x08A87150`). PC replay does not exercise citro3d.
 - [UNVERIFIED] Floor 25 still needs a hardware replay. Compare the same view at load and after exploration, recording FPS, GE wait, heap and linear memory, and the new `tex B` counters. No leak or FPS gain has been established there.
 
+## Probe build with C++ ATRAC3plus (#198, 2026-12-12)
+
+- [VERIFIED] devkitARM Release built `p3p_mvd_probe_3dsx` with `p3p_atrac3plus`. The RomFS copy matches all 173,946 bytes of `P3OPMV_P3P/luma.framecrc`. On PC, `tools/movie_reference.py` produced luma checksums for both movies (2,997 and 2,800 pictures) and measured a maximum PCM difference of 1 LSB for each against FFmpeg 7.1.1. CTest passed 49 tests and skipped `p3p_builder_update_notice`.
+- [UNVERIFIED] The next step for #19 is to run the probe on hardware to measure `mvd:STD` access, picture accuracy and timing.
+
 ## ATRAC3plus module ported to C++ (#202, 2026-12-12, PC runner)
 
 - `third_party/atrac3plus/` has no C left: FFmpeg's decoder files and the C glue (`ffmpeg/`, `compat/`, `p3p_compat.c`, `p3p_atrac3plus.c`, `include/p3p_atrac3plus.h`) are replaced by a C++20 port in `src/` behind `p3p3ds::atrac3plus::Decoder` (`include/p3p3ds/atrac3plus.hpp`). Same algorithm, tables and float arithmetic; FFmpeg's codec framework is gone. Still LGPL-2.1-or-later as a derivative work (module README, AGENTS.md section 5). The root project is `LANGUAGES CXX` again. `Atrac3plusAuDecoder` holds a `std::unique_ptr<Decoder>`; the tables are function-local statics, so the open lock is gone.
@@ -167,6 +188,14 @@ This is the current source of truth, newest entries first. Evidence concerns ULU
 - [VERIFIED] A link of the 3DS ELF as the Builder does it (`pipeline.cpp` response file, devkitARM) succeeds with `libp3p_atrac3plus.a` and fails with 9 undefined references without it. The 3DS build (`platform/3ds`) compiles the module.
 - [UNVERIFIED] Decode time on the New 3DS (ARM11, float). The 3DS decodes the movie sound only when *Play the opening movie* is on.
 - Next: the H.264 path for #19 (`mvd:STD` probe, #198, waiting for a hardware run).
+
+## Movie: a probe for the New 3DS hardware H.264 decoder (#198, 2026-12-12)
+
+- `p3p_mvd_probe.3dsx` (`platform/3ds/mvd_probe.cpp`) reads the opening movie (`profiles/p3p/config/movie.hpp`) from the user's ISO on the SD card through `vfs::IsoFileSystem` and `PsDemuxer`, feeds every NAL unit to `mvd:STD` with YUYV422 output, as `3ds-examples/mvd` does, and shows the verdict on the screen: time per picture against 33.4 ms and the luma match against FFmpeg's `luma.framecrc` (which `tools/movie_reference.py` now writes), built in by a local build that has it. Per-picture details and four raw pictures go to `sdmc:/p3p3ds/mvd_probe/`; `tools/mvd_probe_check.py` reads them on the PC. CI builds it without the checksums. Procedure: `docs/NEXT_STEPS.md`.
+- [VERIFIED] The probe's input path on the PC (ISO -> `IsoFileSystem` -> `PsDemuxer` pack by pack -> `annexb::for_each_nal`, a scratch build of the same code) gives the same 22,992,745 bytes of NAL units as splitting `video.h264`.
+- [VERIFIED] FFmpeg's `framecrc` is adler32 seeded with 0 (frames 0, 1000 and 1199 of the movie: `zlib.adler32(y, 0)` equals the file, seed 1 does not); the probe computes the same.
+- [VERIFIED] The probe's NAL splitter (`platform/3ds/annexb.hpp`) on the PC splits the movie's `video.h264` into 2,997 slices (2,946 P, 51 IDR), 2,997 access unit delimiters, 3,099 SEI, 51 SPS and 53 PPS; the largest NAL unit is 54,307 bytes (the probe's input buffer holds 1 MiB). `test_annexb` and `test_mvd_probe_check.py` are new CTests.
+- [VERIFIED] Builds with devkitARM (`-Wall -Wextra` clean). [UNVERIFIED] Everything on hardware: whether a Homebrew Launcher `.3dsx` may open `mvd:STD`, whether MVD decodes this Main/CABAC stream bit-exactly, and how fast. Azahar cannot answer it: its `mvd:std` has no handlers.
 
 ## Movie groundwork: stream facts and a reference decode (#196, 2026-12-12)
 

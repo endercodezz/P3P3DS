@@ -42,6 +42,7 @@
   <data name="Preparing" xml:space="preserve"><value>Подготовка…</value></data>
   <data name="Finished" xml:space="preserve"><value>Готово  {0}</value></data>
   <data name="Copying" xml:space="preserve"><value>Копирование на SD-карту…</value></data>
+  <data name="CheckingCard" xml:space="preserve"><value>Проверка SD-карты…</value></data>
   <data name="InstalledSD" xml:space="preserve"><value>Установлено на SD-карту.</value></data>
   <data name="Cancelled" xml:space="preserve"><value>Отменено.</value></data>
   <data name="Startup" xml:space="preserve"><value>Обновления приходят из релизов на GitHub.</value></data>
@@ -75,7 +76,7 @@
   <data name="Log" xml:space="preserve"><value>Журнал</value></data>
   <data name="Settings" xml:space="preserve"><value>Настройки</value></data>
   <data name="Cancel" xml:space="preserve"><value>Отмена</value></data>
-  <data name="Busy" xml:space="preserve"><value>Дождитесь завершения операции или отмените сборку.</value></data>
+  <data name="Busy" xml:space="preserve"><value>Дождитесь завершения операции или отмените её.</value></data>
   <data name="Quit" xml:space="preserve"><value>Выход</value></data>
   <data name="Confirm" xml:space="preserve"><value>Выбрать</value></data>
   <data name="Select" xml:space="preserve"><value>Навигация</value></data>

@@ -54,6 +54,9 @@ internal sealed partial class LauncherWindow : Window
     readonly TextBlock status = Text("", 14, Look.Muted);
     readonly ProgressBar progress = new() { Maximum = 1, Height = 3, Margin = new(40, 0, 36, 0) };
     readonly Button cancel;
+    // The log page follows a running task.
+    readonly Avalonia.Threading.DispatcherTimer follow = new() { Interval = TimeSpan.FromSeconds(1) };
+    TextBox? logText;
     readonly Updates updates;
     bool swapping;
     readonly bool reopened;
@@ -97,7 +100,7 @@ internal sealed partial class LauncherWindow : Window
     public LauncherWindow(bool preview = false) : this(preview, null, null) { }
 
     // A language switch reopens the window with the same settings and update state.
-    LauncherWindow(bool preview, Updates? shared, Settings? settings)
+    internal LauncherWindow(bool preview, Updates? shared, Settings? settings)
     {
         this.preview = preview;
         updates = shared ?? new();
@@ -112,6 +115,7 @@ internal sealed partial class LauncherWindow : Window
         Motion.Enabled = config.Motion && !preview;
         cancel = ActionButton(T("Cancel"), () => job?.Cancel(), "danger");
         cancel.IsVisible = false;
+        follow.Tick += (_, _) => ShowLog();
         (logo, card, keyBar) = BuildHome();
         (header, panel) = BuildInner();
         Content = new Grid { Children = { scene, home, inner } };
@@ -164,6 +168,7 @@ internal sealed partial class LauncherWindow : Window
             lifetime.Cancel();
             lifetime.Dispose();
             StopMotion();
+            follow.Stop();
             if (swapping) return;
             updates.Stop();
             if (!preview)
@@ -183,10 +188,11 @@ internal sealed partial class LauncherWindow : Window
 
     internal void Navigate(Screen index)
     {
-        if (job != null) return;
+        // A running task leaves the pages readable; the title screen has no status strip.
+        if (job != null && index == Screen.Home) return;
         var previous = CurrentPage;
         bool changed = index != previous;
-        if (changed)
+        if (changed && job == null)
         {
             replace = false;
             status.Text = "";
@@ -226,10 +232,18 @@ internal sealed partial class LauncherWindow : Window
         else Motion.Enter(body, token, y: 10, duration: 160);
     }
 
+    void ShowLog()
+    {
+        if (CurrentPage != Screen.Log || logText is not { } box || box.SelectionStart != box.SelectionEnd) return;
+        try { box.Text = Settings.ReadLog(250) is { Length: > 0 } text ? text : T("Empty"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        box.CaretIndex = box.Text.Length;
+    }
+
     void ShowError(Exception ex) { status.Foreground = Look.Error; status.Text = ex.Message; }
     void Done(string text) { status.Foreground = Look.Mint; status.Text = text; }
 
-    async Task Run(Request request, bool installOnly = false)
+    internal async Task Run(Request request, bool installOnly = false)
     {
         if (job != null) return;
         var overwrite = replace;
@@ -239,14 +253,35 @@ internal sealed partial class LauncherWindow : Window
         status.Foreground = Look.Accent; progress.Value = 0;
         progress.IsIndeterminate = true;
         status.Text = T("Preparing");
-        cancel.IsVisible = request.Kind == TaskKind.Build;
-        body.IsEnabled = false;
-        rail.IsEnabled = false;
+        cancel.IsVisible = true;
+        nav[(int)Screen.Home].IsEnabled = false;
+        follow.Start();
         try
         {
+            Navigate(CurrentPage);
             config.Save();
+            bool install = installOnly || (request.Kind == TaskKind.Build && config.CopyToSd), image = false;
+            Action<double> Step(string text)
+            {
+                status.Foreground = Look.Accent;
+                status.Text = T(text);
+                progress.Value = 0;
+                progress.IsIndeterminate = true;
+                double shown = 0;
+                return fraction =>
+                {
+                    if (fraction - shown < .005 && fraction < 1) return;
+                    shown = fraction;
+                    progress.IsIndeterminate = false;
+                    progress.Value = fraction;
+                    status.Text = T("Seconds", T(text), fraction);
+                };
+            }
+            // The card is checked first: a conflict must not wait for the end of a long build.
+            if (install) image = await Builder.NeedsImage(config, overwrite, Step("CheckingCard"), cts.Token);
             if (!installOnly)
             {
+                Step("Preparing");
                 var result = await Builder.Run(config, request, (step, fraction) =>
                 {
                     progress.IsIndeterminate = false;
@@ -255,11 +290,9 @@ internal sealed partial class LauncherWindow : Window
                 }, cts.Token);
                 Done(T("Finished", result.Output));
             }
-            if (installOnly || (request.Kind == TaskKind.Build && config.CopyToSd))
+            if (install)
             {
-                status.Foreground = Look.Accent;
-                status.Text = T("Copying");
-                await Builder.Install(config, overwrite, cts.Token);
+                await Builder.Install(config, image, Step("Copying"), cts.Token);
                 Done(T("InstalledSD"));
             }
             progress.Value = 1;
@@ -269,7 +302,8 @@ internal sealed partial class LauncherWindow : Window
         finally
         {
             progress.IsIndeterminate = false;
-            job = null; cancel.IsVisible = false; body.IsEnabled = true; rail.IsEnabled = true;
+            follow.Stop();
+            job = null; cancel.IsVisible = false; nav[(int)Screen.Home].IsEnabled = true;
             Navigate(CurrentPage);
         }
     }
