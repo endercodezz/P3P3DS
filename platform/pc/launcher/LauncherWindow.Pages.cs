@@ -220,12 +220,12 @@ internal sealed partial class LauncherWindow
                     FontSize = 12.5,
                     FontFamily = Look.Mono,
                     Padding = new(14, 10),
-                    VerticalContentAlignment = VerticalAlignment.Top,
-                    Text = File.Exists(Settings.Log) ? string.Join("\n", File.ReadLines(Settings.Log).TakeLast(250)) : T("Empty")
+                    VerticalContentAlignment = VerticalAlignment.Top
                 };
+                logText = log;
                 Add(Card(T("LogFile"), Note(Settings.Log), log,
                     Row(ActionButton(T("Refresh"), () => Navigate(Screen.Log)), ActionButton(T("OpenFolder"), () => Shell.OpenFolder(Settings.Data)))));
-                log.CaretIndex = log.Text?.Length ?? 0;
+                ShowLog();
                 break;
             case Screen.Settings:
                 Add(Card(T("BuilderSection"), Field(T("BuilderPath"), config.BuilderFolder, v => config.BuilderFolder = v, hint: AppContext.BaseDirectory),
@@ -242,7 +242,6 @@ internal sealed partial class LauncherWindow
                 break;
         }
         page.IsEnabled = job == null || CurrentPage == Screen.Log;
-        rail.IsEnabled = job == null;
         // Fill the width up to a readable maximum, anchored left.
         var column = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star) { MaxWidth = 1036 }, new ColumnDefinition(GridLength.Auto) } };
         column.Children.Add(page);

@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Launcher: tasks can be cancelled and followed (#241, 2026-12-19)
+
+- Every task has *Cancel* (it kills the Builder), and the pages stay open to read while it runs; the log page follows it. Only the title screen waits for the end.
+- The Builder copies a mod or texture pack to `<target>.new` and renames it, so a killed install leaves the installed one untouched (`put_in_place`, `platform/pc/builder/mod_tools.cpp`).
+- [VERIFIED] Windows headless tests run, follow and cancel a task; `tests/test_builder_mod_tools.py` covers the leftover of a killed install. [UNVERIFIED] A kill during a copy to a real SD card.
+
 ## Launcher: SD card copy (#240, 2026-12-19)
 
 - The card is checked before the build, so a conflict no longer appears after it. An identical ISO is kept (same size and time, or equal bytes); a different one under the same name needs *Replace*; `p3p3ds.3dsx` is always replaced. The copy shows its progress (`Builder.NeedsImage`, `Builder.Install`).

@@ -76,7 +76,7 @@
   <data name="Log" xml:space="preserve"><value>Журнал</value></data>
   <data name="Settings" xml:space="preserve"><value>Настройки</value></data>
   <data name="Cancel" xml:space="preserve"><value>Отмена</value></data>
-  <data name="Busy" xml:space="preserve"><value>Дождитесь завершения операции или отмените сборку.</value></data>
+  <data name="Busy" xml:space="preserve"><value>Дождитесь завершения операции или отмените её.</value></data>
   <data name="Quit" xml:space="preserve"><value>Выход</value></data>
   <data name="Confirm" xml:space="preserve"><value>Выбрать</value></data>
   <data name="Select" xml:space="preserve"><value>Навигация</value></data>

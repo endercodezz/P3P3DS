@@ -57,20 +57,33 @@ fs::path require_tool(const fs::path &tools_dir, const char *name) {
     return exe;
 }
 
-// Moves an occupied target to <target>.old (an older .old is deleted), then
-// copies `from` (a folder) into a fresh target.
+// Copies `from` (a folder) to <target>.new, then swaps it in; an occupied target
+// becomes <target>.old (an older .old is deleted). A full card or a Builder killed
+// during the copy (the launcher's Cancel, #241) leaves the installed folder as it was.
 bool put_in_place(const fs::path &from, const fs::path &target, bool was_occupied) {
     std::error_code ec;
-    if (was_occupied) {
-        fs::path old = target;
-        old += ".old";
-        fs::remove_all(old, ec);
-        fs::rename(target, old);
-    } else {
-        fs::remove_all(target, ec); // an empty folder
-    }
+    fs::path old = target, next = target;
+    old += ".old";
+    next += ".new";
+    fs::remove_all(next);
+    if (was_occupied) fs::remove_all(old, ec);
     fs::create_directories(target.parent_path());
-    fs::copy(from, target, fs::copy_options::recursive);
+    try {
+        fs::copy(from, next, fs::copy_options::recursive);
+    } catch (...) {
+        fs::remove_all(next, ec);
+        throw;
+    }
+    if (was_occupied)
+        fs::rename(target, old);
+    else
+        fs::remove_all(target, ec); // an empty folder
+    fs::rename(next, target, ec);
+    if (ec) {
+        const auto error = ec;
+        if (was_occupied) fs::rename(old, target, ec);
+        throw fs::filesystem_error("Cannot put the new folder in place", next, target, error);
+    }
     return was_occupied;
 }
 
