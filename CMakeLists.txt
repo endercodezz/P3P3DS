@@ -538,6 +538,11 @@ add_test(NAME p3p_sfo COMMAND test_sfo)
 add_executable(test_ge_geometry tests/test_ge_geometry.cpp)
 target_link_libraries(test_ge_geometry PRIVATE p3p3ds_core Threads::Threads)
 add_test(NAME p3p_ge_geometry COMMAND test_ge_geometry)
+# Annex B reader and luma checksum of the New 3DS mvd:STD probe (platform/3ds/mvd_probe.cpp, #198).
+add_executable(test_annexb tests/test_annexb.cpp)
+target_include_directories(test_annexb PRIVATE platform/3ds)
+add_test(NAME p3p_annexb COMMAND test_annexb)
+add_test(NAME p3p_mvd_probe_check COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mvd_probe_check.py")
 # PSMF movie -> video.h264, audio.wav (ATRAC3plus), aus.csv for tools/movie_reference.py (#196).
 add_executable(p3p_mpeg_dump platform/pc/mpeg_dump.cpp)
 target_link_libraries(p3p_mpeg_dump PRIVATE p3p3ds_core)
