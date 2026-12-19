@@ -301,6 +301,46 @@ File.WriteAllText(s.Target, "build");
     await Builder.Install(s, true, _ => { }, default);
     Assert(File.ReadAllText(image) == "test");
 }
+// The console over FTP (#245), against a stand-in that answers like ftpd.
+{
+    foreach (var (text, host, port) in new[] { ("192.168.1.5", "192.168.1.5", 5000), (" ftp://10.0.0.2:21/ ", "10.0.0.2", 21), ("n3ds.local:5001", "n3ds.local", 5001) })
+        Assert(Ftp.Parse(text) == (host, port));
+    foreach (var text in new[] { "", ":5000", "10.0.0.2:", "10.0.0.2:0", "10.0.0.2:70000", "10.0.0.2\r\nDELE /x", "http://10.0.0.2" })
+        Throws<ArgumentException>(() => Ftp.Parse(text));
+    File.WriteAllText(s.Iso, "the image");
+    File.WriteAllText(s.Target, "first");
+    const string game = "/3ds/p3p3ds.3dsx", disc = "/p3p3ds/test image.iso";
+    using var console = new FakeFtpd();
+    s.Console = console.Address;
+    var steps = new List<double>();
+    await Ftp.SendGame(s, false, steps.Add, default);
+    Assert(console.Text(game) == "first" && console.Text(disc) == "the image" && console.Files.Count == 2);
+    Assert(steps[^1] == 1 && steps.SequenceEqual(steps.Order()) && console.Folders.SetEquals(["/3ds", "/p3p3ds"]));
+    File.WriteAllText(s.Target, "second");
+    await Ftp.SendGame(s, false, _ => { }, default);
+    Assert(console.Text(game) == "second" && console.Uploads(disc) == 1); // the image stays
+    File.WriteAllText(s.Iso, "another image");
+    try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
+    catch (IOException) { }
+    Assert(console.Text(disc) == "the image" && console.Uploads(game) == 2); // refused before anything is sent
+    using (var stop = new CancellationTokenSource())
+        try { await Ftp.SendGame(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
+        catch (OperationCanceledException) { }
+    Assert(console.Text(disc) == "the image" && console.Files.Count == 2 && !console.Interrupted); // no partial file left
+    console.Lose = 1; // a full card: the file arrives short
+    try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
+    catch (IOException) { }
+    Assert(console.Text(disc) == "the image" && console.Files.Count == 2);
+    console.Lose = 0;
+    await Ftp.SendGame(s, true, _ => { }, default);
+    Assert(console.Text(disc) == "another image");
+    console.Password = true;
+    try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("ConsolePassword")); }
+    console.Dispose();
+    try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("ConsoleSilent", s.Console)); }
+}
 // Hardening (#230): what reaches the shell, the Builder protocol, argument ranges and size limits.
 static void Throws<TException>(Action action) where TException : Exception
 {

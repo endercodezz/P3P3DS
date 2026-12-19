@@ -296,6 +296,17 @@ internal sealed partial class LauncherWindow : Window
         }
     }
 
+    internal Task SendToConsole()
+    {
+        var overwrite = replace;
+        return Work(async token =>
+        {
+            config.Save();
+            await Ftp.SendGame(config, overwrite, Step("Sending"), token);
+            Done(T("Sent"));
+        });
+    }
+
     internal Task Remove(string part) => Work(async token =>
     {
         Step("Removing");
