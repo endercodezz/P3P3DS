@@ -288,16 +288,11 @@ bool Interpreter::execute_regular(Runtime &rt, AllegrexContext &ctx, const Decod
         if (d.rd != 31u) { rt.unsupported(pc, d.word, "unsupported CTC1 control register"); return false; }
         ctx.fcr31 = g[d.rt] & 0x0181FFFFu;
         break;
-    case K::AddS: ctx.fpr[d.sa] = ctx.fpr[d.rd] + ctx.fpr[d.rt]; break;
-    case K::SubS: ctx.fpr[d.sa] = ctx.fpr[d.rd] - ctx.fpr[d.rt]; break;
-    case K::MulS: {
-        const float fs = ctx.fpr[d.rd], ft = ctx.fpr[d.rt];
-        if ((std::isinf(fs) && ft == 0.0f) || (std::isinf(ft) && fs == 0.0f)) ctx.set_fpr_bits(d.sa, 0x7FC00000u);
-        else ctx.fpr[d.sa] = fs * ft;
-        break;
-    }
-    case K::DivS: ctx.fpr[d.sa] = ctx.fpr[d.rd] / ctx.fpr[d.rt]; break;
-    case K::SqrtS: ctx.fpr[d.sa] = std::sqrt(ctx.fpr[d.rd]); break;
+    case K::AddS: ctx.fpr[d.sa] = AllegrexContext::fpu_add(ctx.fpr[d.rd], ctx.fpr[d.rt]); break;
+    case K::SubS: ctx.fpr[d.sa] = AllegrexContext::fpu_sub(ctx.fpr[d.rd], ctx.fpr[d.rt]); break;
+    case K::MulS: ctx.fpr[d.sa] = AllegrexContext::fpu_mul(ctx.fpr[d.rd], ctx.fpr[d.rt]); break;
+    case K::DivS: ctx.fpr[d.sa] = AllegrexContext::fpu_div(ctx.fpr[d.rd], ctx.fpr[d.rt]); break;
+    case K::SqrtS: ctx.fpr[d.sa] = AllegrexContext::fpu_sqrt(ctx.fpr[d.rd]); break;
     case K::AbsS: ctx.set_fpr_bits(d.sa, ctx.fpr_bits(d.rd) & 0x7FFFFFFFu); break;
     case K::MovS: ctx.set_fpr_bits(d.sa, ctx.fpr_bits(d.rd)); break;
     case K::NegS: ctx.set_fpr_bits(d.sa, ctx.fpr_bits(d.rd) ^ 0x80000000u); break;

@@ -1496,11 +1496,50 @@ int main() {
         check_dot.operator()<2u>({2.f, -3.f}, {3.f, 2.f}, 0u);
         check_dot.operator()<3u>({-0.f, 0.f, -0.f}, {1.f, -1.f, 1.f}, 0u);
         check_dot.operator()<3u>({1.f, 2.f, -3.f}, {1.f, 1.f, 1.f}, 0u);
+        // Nonzero, and every lane counts (#259): 3 and 6.
+        check_dot.operator()<2u>({1.f, 2.f}, {1.f, 1.f}, 0x40400000u);
+        check_dot.operator()<3u>({1.f, 2.f, 3.f}, {1.f, 1.f, 1.f}, 0x40C00000u);
         check_dot.operator()<4u>({0.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
         check_dot.operator()<4u>({-0.f, -0.f, -0.f, -0.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
         check_dot.operator()<4u>({0.f, 0.f, 0.f, 0.f}, {-1.f, -2.f, -3.f, -4.f}, 0u);
         check_dot.operator()<4u>({1.f, 2.f, -1.f, -2.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
         check_dot.operator()<4u>({1.f, 2.f, 3.f, 4.f}, {-1.f, -1.f, -1.f, -1.f}, 0xC1200000u);
+
+        // P3P3DS #256: NaN results of the scalar FPU. Each row is a line of
+        // pspautotests cpu/fpu/fpu_nan.expected or roundmode.expected (mode 0):
+        // fs, ft, then add, sub, mul, div.
+        constexpr std::uint32_t fpu_nan_rows[][6]{
+            {0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x7FC00000u},
+            {0x80000000u, 0x00000000u, 0x00000000u, 0x80000000u, 0x80000000u, 0x7FC00000u},
+            {0x7F800000u, 0x7F800000u, 0x7F800000u, 0x7FC00000u, 0x7F800000u, 0x7FC00000u},
+            {0xFF800000u, 0x7F800000u, 0x7FC00000u, 0xFF800000u, 0xFF800000u, 0x7FC00000u},
+            {0x7F800000u, 0x00000000u, 0x7F800000u, 0x7F800000u, 0x7FC00000u, 0x7F800000u},
+            {0x00000000u, 0xFF800000u, 0xFF800000u, 0x7F800000u, 0x7FC00000u, 0x80000000u},
+            {0x7FC00000u, 0x3F800000u, 0x7FC00000u, 0x7FC00000u, 0x7FC00000u, 0x7FC00000u},
+            {0xFFC00000u, 0x3F800000u, 0xFFC00000u, 0xFFC00000u, 0xFFC00000u, 0xFFC00000u},
+            {0x7F800001u, 0x3F800000u, 0x7FC00001u, 0x7FC00001u, 0x7FC00001u, 0x7FC00001u},
+            {0x3F800000u, 0xFFC00000u, 0xFFC00000u, 0xFFC00000u, 0xFFC00000u, 0xFFC00000u},
+            {0x7FC00000u, 0xFFC00000u, 0x7FC00000u, 0x7FC00000u, 0x7FC00000u, 0x7FC00000u},
+        };
+        using FpuContext = psprecomp::AllegrexContext;
+        const auto fpu_bits = [](float value) { return std::bit_cast<std::uint32_t>(value); };
+        for (const auto &row : fpu_nan_rows) {
+            const volatile std::uint32_t fs_bits = row[0], ft_bits = row[1]; // no constant folding
+            const float fs = std::bit_cast<float>(std::uint32_t{fs_bits});
+            const float ft = std::bit_cast<float>(std::uint32_t{ft_bits});
+            require(fpu_bits(FpuContext::fpu_add(fs, ft)) == row[2], "ADD.S NaN bits");
+            require(fpu_bits(FpuContext::fpu_sub(fs, ft)) == row[3], "SUB.S NaN bits");
+            require(fpu_bits(FpuContext::fpu_mul(fs, ft)) == row[4], "MUL.S NaN bits");
+            require(fpu_bits(FpuContext::fpu_div(fs, ft)) == row[5], "DIV.S NaN bits");
+        }
+        constexpr std::uint32_t fpu_sqrt_rows[][2]{
+            {0xBF800000u, 0x7FC00000u}, {0xFF800000u, 0x7FC00000u}, {0x80000000u, 0x80000000u},
+            {0xFFC00000u, 0xFFC00000u}, {0x7F800001u, 0x7FC00001u}, {0x3F8CCCCDu, 0x3F863F5Eu},
+        };
+        for (const auto &row : fpu_sqrt_rows) {
+            const volatile std::uint32_t fs_bits = row[0];
+            require(fpu_bits(FpuContext::fpu_sqrt(std::bit_cast<float>(std::uint32_t{fs_bits}))) == row[1], "SQRT.S NaN bits");
+        }
 
         psprecomp::AllegrexContext vhdp_context{};
         vhdp_context.eat_vfpu_prefixes();

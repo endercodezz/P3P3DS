@@ -362,21 +362,21 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
         else out << "    rt.unsupported(" << psprecomp::hex32(pc) << "u, " << psprecomp::hex32(d.word) << "u, \"unsupported CTC1 control register\"); return;\n";
         break;
     case psprecomp::OpcodeKind::AddS:
-        out << "    ctx.fpr[" << d.sa << "] = ctx.fpr[" << d.rd << "] + ctx.fpr[" << d.rt << "];\n";
+        out << "    ctx.fpr[" << d.sa << "] = AllegrexContext::fpu_add(ctx.fpr[" << d.rd << "], ctx.fpr[" << d.rt << "]);\n";
         break;
     case psprecomp::OpcodeKind::SubS:
-        out << "    ctx.fpr[" << d.sa << "] = ctx.fpr[" << d.rd << "] - ctx.fpr[" << d.rt << "];\n";
+        out << "    ctx.fpr[" << d.sa << "] = AllegrexContext::fpu_sub(ctx.fpr[" << d.rd << "], ctx.fpr[" << d.rt << "]);\n";
         break;
     case psprecomp::OpcodeKind::MulS:
-        // P3P3DS: the inf * 0 rule lives in AllegrexContext::fpu_mul, which
-        // the New 3DS build compiles to a single VMUL.
+        // P3P3DS: the NaN rules of ADD/SUB/MUL/DIV/SQRT.S live in
+        // AllegrexContext::fpu_result; the New 3DS build has no check.
         out << "    ctx.fpr[" << d.sa << "] = AllegrexContext::fpu_mul(ctx.fpr[" << d.rd << "], ctx.fpr[" << d.rt << "]);\n";
         break;
     case psprecomp::OpcodeKind::DivS:
-        out << "    ctx.fpr[" << d.sa << "] = ctx.fpr[" << d.rd << "] / ctx.fpr[" << d.rt << "];\n";
+        out << "    ctx.fpr[" << d.sa << "] = AllegrexContext::fpu_div(ctx.fpr[" << d.rd << "], ctx.fpr[" << d.rt << "]);\n";
         break;
     case psprecomp::OpcodeKind::SqrtS:
-        out << "    ctx.fpr[" << d.sa << "] = std::sqrt(ctx.fpr[" << d.rd << "]);\n";
+        out << "    ctx.fpr[" << d.sa << "] = AllegrexContext::fpu_sqrt(ctx.fpr[" << d.rd << "]);\n";
         break;
     case psprecomp::OpcodeKind::AbsS:
         out << "    ctx.set_fpr_bits(" << d.sa << ", ctx.fpr_bits(" << d.rd << ") & 0x7FFFFFFFu);\n";
