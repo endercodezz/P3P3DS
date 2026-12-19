@@ -25,6 +25,17 @@ fn lists_each_mip_and_empty_alias() {
 }
 
 #[test]
+fn lists_mapping_after_commented_header() {
+    let dir = pack("header-comment", "");
+    fs::copy("tests/fixtures/gray_8x8.png", dir.join("ui.png")).unwrap();
+    for comment in ["# UI", "; UI"] {
+        let ini = format!("[options]\nhash=xxh64\n[hashes] {comment}\n000000000000000000000001 = ui.png\n");
+        fs::write(dir.join("textures.ini"), ini).unwrap();
+        assert!(inspect(&dir, 0).contains("_0 ui.png 8x8 Grayscale/Eight"));
+    }
+}
+
+#[test]
 fn reports_missing_and_truncated_files_before_failing() {
     let dir = pack("broken", "000000000000000000000001 = missing.png\n000000000000000000000002 = bad.png");
     let bytes = include_bytes!("fixtures/gray_8x8.png");
@@ -36,7 +47,8 @@ fn reports_missing_and_truncated_files_before_failing() {
 
 #[test]
 fn rejects_broken_sections_and_unsafe_second_alias() {
-    for line in ["[broken", "[]", "no assignment", "000000000000000000000001 = a.png||b.png",
+    for line in ["[broken", "[]", "[hashes] junk # UI", "[hashes]]", "no assignment",
+                 "000000000000000000000001 = a.png||b.png",
                  "000000000000000000000001_4294967295 = a.png|b.png"] {
         inspect(&pack("bad-ini", line), 1);
     }
@@ -47,6 +59,7 @@ fn rejects_broken_sections_and_unsafe_second_alias() {
 
 #[test]
 fn rejects_invalid_ini_encoding_and_nul() {
+    inspect(&pack("nul-comment", "# UI\0"), 1);
     let dir = pack("bad-text", "");
     for byte in [0, 0xff] {
         let mut ini = b"[options]\nhash=xxh64\n[hashes]\n000000000000000000000001 = ".to_vec();

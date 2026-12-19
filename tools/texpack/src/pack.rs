@@ -135,16 +135,18 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-            continue;
-        }
         let invalid = || PackError::InvalidLine(n + 1);
         if line.contains('\0') {
             return Err(invalid());
         }
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
         if let Some(header) = line.strip_prefix('[') {
-            let name = header.strip_suffix(']').ok_or_else(invalid)?.trim();
-            if name.is_empty() || name.contains(['[', ']']) {
+            let (name, tail) = header.split_once(']').ok_or_else(invalid)?;
+            let name = name.trim();
+            let tail = tail.trim_start();
+            if name.is_empty() || name.contains('[') || (!tail.is_empty() && !tail.starts_with(['#', ';'])) {
                 return Err(invalid());
             }
             section = name.to_ascii_lowercase();
