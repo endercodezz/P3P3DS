@@ -1,5 +1,12 @@
 # P3P3DS current execution state
 
+## Texture pack INI values (#56, 2026-12-19)
+
+- [VERIFIED] At ee1e96c, `inspect` refused `hash = xxh64  # comment` as an unsupported hash type, read `ignoreAddress = true  # comment` as false, and reported `ui.png # comment` as a missing file. The textures.ini that PPSSPP creates has such comments after its options (`references/ppsspp/GPU/Common/TextureReplacer.cpp`, the generated defaults). `tools/texpack/src/pack.rs::ini_value` now reads comments, `\#` and quotes as `Common/Data/Format/IniFile.cpp` describes.
+- [VERIFIED] `reads_values_like_ppsspp` in `tools/texpack/tests/inspect.rs` failed on ee1e96c and passes now. Windows, Rust 1.98.0, `cargo test --locked`: 17 unit and 6 CLI tests; Clippy passed with warnings denied.
+- [VERIFIED] Windows, GCC 16.1.0 Release build with the game: CTest passed 56, skipping `p3p_builder_update_notice`, with all three texpack tests and `p3p_builder_mod_tools`. `p3p_mpeg` and `p3p_autotest_baseline`, which failed for #249 and #250 in an MSVC build, pass here with the C++ code of ee1e96c.
+- [UNVERIFIED] A published community pack: none is available locally, the packs tested are synthetic.
+
 ## Release: only the launcher, checked before publishing (#253, 2026-12-19)
 
 - [VERIFIED] The publishing job took `dist/*`, but the package artifacts keep `<rid>/<version>/` (dry run 50519696194), so it would have handed folders to `gh`. It only ran for a tag, so no dry run showed it.
