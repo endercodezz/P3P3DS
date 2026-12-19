@@ -113,6 +113,8 @@ struct alignas(16) AllegrexContext {
     // x86 SSE gives 0xFFC00000 for the second case, and for the first one the
     // operand order the compiler picked. ARM VFP makes 0x7FC00000 itself (ARM
     // ARM, FPDefaultNaN), so the New 3DS has no check.
+    // With libctru's FPSCR it also replaces a NaN operand by 0x7FC00000 and
+    // flushes subnormals to zero; docs/3DS_PLATFORM.md says why that stays (#258).
     [[nodiscard]] static float fpu_nan_result(float fs, float ft) noexcept {
         if (std::isnan(fs)) return std::bit_cast<float>(std::bit_cast<std::uint32_t>(fs) | 0x00400000u);
         if (std::isnan(ft)) return std::bit_cast<float>(std::bit_cast<std::uint32_t>(ft) | 0x00400000u);

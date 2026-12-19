@@ -1,5 +1,16 @@
 # P3P3DS current execution state
 
+## Subnormals and NaN operands on the New 3DS (#258, part of #12, 2026-12-19)
+
+- [VERIFIED] Azahar, `experiments/fpscr-probe`: with libctru's FPSCR (flush-to-zero, default NaN) `mul.s` 00800000 * 0.5 gives 0, and `sqrt.s` ffc00000 and `add.s` 7f800001 + 1 give 7fc00000. The PSP gives 00400000, ffc00000 and 7fc00001 (pspautotests `cpu/fpu/roundmode.expected`). With both modes off Azahar gives the PSP's bits. The PC runner already does.
+- [VERIFIED] The generated code never writes FCR31, so on these paths the game does not ask for flush-to-zero itself.
+- [VERIFIED] PC, traps on invalid, subnormal, divide-by-zero and underflow, first-battle route to vblank 32,000 (4/9 save): two places in the guest code raise them, and nothing in the runtime does on the game's thread.
+  - Quaternion interpolation, before 0x08B57494: 1/0 and then 0 * inf, 36,696 times. The branch at 0x08B57494 is taken for such a small angle and the result is not used.
+  - `mul.s` at 0x08ACFB1C: 34 times, operand 00000208 * 0.5. The PC stores 00000104, the New 3DS stores 0. [INFERRED] An integer in a field the loop scales as a float.
+- [VERIFIED] The same route with the PC in flush-to-zero and subnormals-are-zero mode gives the same events (SHA-256 e493b6ae...), WAV and 54 frames; so does the 20M-dispatch run without input (0c5ecefe...). The new-game route to vblank 34,000 and the 20M-dispatch run set none of these flags (checked on the game's thread; a subnormal and a 0/0 made at startup stay visible to the end).
+- Decision: the FPSCR stays as libctru sets it. The measured routes gain nothing from a change. [UNVERIFIED] On hardware the VFP11 may need support code for subnormals and NaN operands without these modes, and it is not known whether the 3DS kernel has any; Azahar cannot show this. Reopen the question if a scene depends on such a value.
+- [UNVERIFIED] The probe on a real New 3DS; scenes after the first battle.
+
 ## VFPU sine and cosine with PSP bits (#257, part of #12, 2026-12-19)
 
 - `vsin`, `vcos`, `vnsin` and `vrot` used the host `sinf`/`cosf`. The interpreter, the generated code and the native leaves of the game's own sine and cosine (`profiles/p3p/config/p3p_native_trig.hpp`) now share `recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp`. It is integer code from PPSSPP f92340c (GPL-2.0-or-later; maintainer decision in `AGENTS.md` section 5).
