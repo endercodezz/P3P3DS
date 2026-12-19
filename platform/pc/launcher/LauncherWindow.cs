@@ -33,7 +33,7 @@ internal sealed partial class LauncherWindow : Window
 
     readonly Classroom scene = new();
     readonly Grid home = new(), inner = new();
-    readonly TextBlock hint = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Look.Ink, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    readonly TextBlock hint = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Look.Ink, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly List<Border> choices = [];
     readonly List<TextBlock> labels = [];
     readonly Border bar = new() { Height = RowHeight, Background = Look.Selection, RenderTransformOrigin = RelativePoint.TopLeft };
@@ -179,6 +179,15 @@ internal sealed partial class LauncherWindow : Window
         };
     }
 
+    // Nobody sees the title scene of a minimized window.
+    void Animate() => scene.Animated = CurrentPage == Screen.Home && Motion.Enabled && WindowState != WindowState.Minimized;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty) Animate();
+    }
+
     void StopMotion()
     {
         motion?.Cancel();
@@ -206,7 +215,7 @@ internal sealed partial class LauncherWindow : Window
         home.IsVisible = atHome;
         inner.IsVisible = !atHome;
         scene.IsVisible = atHome;
-        scene.Animated = atHome && Motion.Enabled;
+        Animate();
         for (int i = 0; i < nav.Count; i++) nav[i].Classes.Set("selected", i == (int)CurrentPage);
         if (atHome)
         {

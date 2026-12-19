@@ -29,7 +29,7 @@ internal sealed partial class LauncherWindow
         word.LetterSpacing = 5;
         var version = Text(T("Version", Product.Version), 16, Look.Night, true);
         var band = Pair(word, version);
-        var stamp = Column(mark, new Border { Background = Look.Accent, Padding = new(12, 1, 12, 2), Margin = new(14, 0, 0, 0), Child = band });
+        var stamp = Column(mark, new Border { Background = Look.Accent, Padding = new(12, 1, 12, 2), Margin = new(14, 0, 14, 0), Child = band });
         stamp.Spacing = -6;
         stamp.RenderTransform = new MatrixTransform(new Matrix(1, -.07, -.1, 1, 0, 0));
         var brand = new Border { Child = stamp };
@@ -56,7 +56,7 @@ internal sealed partial class LauncherWindow
             int id = i;
             var label = Look.Heading(T(Pages[i]).ToUpperInvariant(), 44);
             label.HorizontalAlignment = HorizontalAlignment.Right;
-            label.Margin = new(0, 0, 56, 0);
+            label.Margin = new(0, 0, 50, 0);
             label.RenderTransform = TransformOperations.Parse("translateX(0px)");
             label.Transitions =
             [

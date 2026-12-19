@@ -5,6 +5,8 @@
 - One moon lights the scene: lit patches, shadows of the furniture, the student and the props, and the shading of the props come from the same rays (`platform/pc/launcher/Classroom.Props.cs`). The invented reflections and the dashes on the clouds are gone; frame faces turned away from the moon are dark.
 - The headphones and the player are small shaded solids; the student is slimmer and drawn with curves.
 - [VERIFIED] Windows headless tests; the screens were looked at. The scene layers take longer to build than before (76-82 ms in three runs against 16-50 ms), once per window size. [UNVERIFIED] The maintainer's opinion of the look.
+- Headings were cut at the right end: an italic letter leans past its advance and the drawing stops at the reported bounds. They now report that room (`Look.Heading`), and a headless test compares the last lit column with a heading that has room to spare; it fails on the old code. The hint under the menu wraps instead of ending in dots in a small window.
+- [VERIFIED] Cost of the title screen, JIT Release build on the maintainer's PC, one run each: 4.5 % of one core (0.38 % of the machine), 0.5 % GPU, 134 MB private with motion; 0.4 % of one core and no GPU with motion off. The motion now stops while the window is minimized: 0.0 % against 1.0 % of one core before. [UNVERIFIED] A weak or integrated GPU.
 
 ## Launcher: send the game to the console over FTP (#245, 2026-12-19)
 
