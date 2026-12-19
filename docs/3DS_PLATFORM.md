@@ -9,7 +9,7 @@ This document details the hardware architecture, OS services, constraints, and i
 | Specification | Old 3DS / 2DS (CTR) | New 3DS / New 3DS XL / New 2DS XL (SNAKE) | P3P3DS Target Note |
 | :--- | :--- | :--- | :--- |
 | **CPU** | Dual-core ARM11 MPCore @ 268 MHz | **Quad-core ARM11 MPCore @ 804 MHz** | **Mandatory.** 3x clock speed + extra user core. Old 3DS is intentionally unsupported. |
-| **FPU** | VFPv2 (single precision hardware) | **VFPv2 (single precision hardware)** | VFPU vector ops lower to VFPv2 scalar/vector loops. |
+| **FPU** | VFPv2 (single precision hardware) | **VFPv2 (single precision hardware)** | VFPU vector ops lower to VFPv2 scalar/vector loops. libctru turns on flush-to-zero and default NaN, which the PSP's scalar FPU does not do; kept on purpose (#258, `CURRENT_STATE.md`). |
 | **Total FCRAM** | 128 MB | **256 MB** | Double total system memory. |
 | **App Usable RAM** | 64 MB (or ~80 MB extended) | **124 MB to 178 MB** (via New 3DS memory modes) | Ample room for 34 MB guest arena + recompiled binary. |
 | **VRAM** | 6 MB embedded VRAM | **6 MB embedded VRAM** | Used for display framebuffers and depth/stencil buffers. |
