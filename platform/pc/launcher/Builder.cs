@@ -44,6 +44,20 @@ internal sealed class Settings
         File.Move(Config + ".tmp", Config, true);
     }
 
+    // The end of the log, also while a task is writing it.
+    internal static string ReadLog(int lines)
+    {
+        if (!File.Exists(Log)) return "";
+        using var reader = new StreamReader(new FileStream(Log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        var last = new Queue<string>();
+        while (reader.ReadLine() is { } line)
+        {
+            if (last.Count == lines) last.Dequeue();
+            last.Enqueue(line);
+        }
+        return string.Join("\n", last);
+    }
+
     // The log moves to launcher.log.1 once it passes the limit, so it never grows without bound.
     internal static StreamWriter OpenLog()
     {

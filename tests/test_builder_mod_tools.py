@@ -160,9 +160,13 @@ def test_mod(builder, scratch):
     again = run(builder, "--install-mod", mod, "--iso", image, "--sd", sd)
     check(again.returncode == 1 and "already a mod" in again.stdout, "an installed mod is not replaced silently")
     (mod / "data/plain.bin").write_bytes(b"newer plain")
+    leftover = sd / "p3p3ds/mods/bind.new"  # an install killed while it copied (#241)
+    leftover.mkdir()
+    (leftover / "half.bin").write_bytes(b"half")
     replaced = run(builder, "--install-mod", mod, "--iso", image, "--sd", sd, "--replace")
     check(replaced.returncode == 0 and (target / "data/plain.bin").read_bytes() == b"newer plain", "--replace installs the new mod")
     check((sd / "p3p3ds/mods/bind.old/data/plain.bin").read_bytes() == b"new plain", "--replace keeps the old one in bind.old")
+    check(not leftover.exists() and not (target / "half.bin").exists(), "a killed install leaves nothing behind")
 
 
 def exe(name):

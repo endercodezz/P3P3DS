@@ -177,7 +177,6 @@ Motion.Enabled = true;
     window.Close();
 }
 Motion.Enabled = false;
-SynchronizationContext.SetSynchronizationContext(null);
 var s = new Settings { Iso = Path.Combine(scratch, "test image.iso"), Sd = scratch, BuilderFolder = AppContext.BaseDirectory };
 // Run this test executable as a stand-in for the Builder in an isolated directory.
 var fake = Path.Combine(scratch, "fake");
@@ -186,6 +185,40 @@ foreach (var f in Directory.EnumerateFiles(AppContext.BaseDirectory))
     File.Copy(f, Path.Combine(fake, Path.GetFileName(f)));
 s.BuilderFolder = fake;
 File.Copy(Environment.ProcessPath!, s.Exe);
+// A running task (#241): pages stay readable, the log follows it, any kind can be cancelled.
+{
+    var window = new LauncherWindow(true, new Updates(), s) { Width = 1200, Height = 720 };
+    window.Show();
+    window.Navigate(Screen.Saves);
+    Assert(Settings.ReadLog(5) == "");
+    var task = window.Run(new(TaskKind.Import, scratch));
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    void Until(Func<bool> done)
+    {
+        while (!done())
+        {
+            Assert(clock.Elapsed < TimeSpan.FromSeconds(15));
+            // A real loop: RunJobs alone does not fire dispatcher timers.
+            using var slice = new CancellationTokenSource(20);
+            Dispatcher.UIThread.MainLoop(slice.Token);
+        }
+    }
+    window.Navigate(Screen.Home);
+    Assert(window.CurrentPage == Screen.Saves);
+    window.Navigate(Screen.Log);
+    Until(() => window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBox>().Any(t => t.Text!.Contains("eta_seconds")));
+    window.Navigate(Screen.Saves);
+    Assert(window.CurrentPage == Screen.Saves && !task.IsCompleted);
+    var stop = window.GetLogicalDescendants().OfType<Avalonia.Controls.Button>().Single(b => b.Content as string == Strings.T("Cancel"));
+    Assert(stop.IsEffectivelyVisible && stop.IsEffectivelyEnabled);
+    stop.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+    Until(() => task.IsCompleted);
+    Assert(!stop.IsVisible);
+    window.Navigate(Screen.Home);
+    Assert(window.CurrentPage == Screen.Home);
+    window.Close();
+}
+SynchronizationContext.SetSynchronizationContext(null);
 double fraction = 0;
 var result = await Builder.Run(s, new(TaskKind.Build), (_, value) => fraction = value, CancellationToken.None);
 Assert(result.Latest == "1.0.0" && result.Output == "ok.3dsx" && fraction == .5);

@@ -76,7 +76,7 @@
   <data name="Log" xml:space="preserve"><value>Log</value></data>
   <data name="Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
-  <data name="Busy" xml:space="preserve"><value>Wait for the operation to finish or cancel the build.</value></data>
+  <data name="Busy" xml:space="preserve"><value>Wait for the task to finish or cancel it.</value></data>
   <data name="Quit" xml:space="preserve"><value>Quit</value></data>
   <data name="Confirm" xml:space="preserve"><value>Confirm</value></data>
   <data name="Select" xml:space="preserve"><value>Select</value></data>
