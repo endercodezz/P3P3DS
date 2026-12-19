@@ -105,6 +105,13 @@
   <data name="GameSection" xml:space="preserve"><value>Игра</value></data>
   <data name="SdSection" xml:space="preserve"><value>SD-карта</value></data>
   <data name="ModSection" xml:space="preserve"><value>Мод или перевод</value></data>
+  <data name="InstalledSection" xml:space="preserve"><value>Установлено на SD-карте</value></data>
+  <data name="NothingInstalled" xml:space="preserve"><value>В этой папке нет модов и наборов текстур.</value></data>
+  <data name="InstalledInfo" xml:space="preserve"><value>{0}  ·  файлов: {1}  ·  {2:0.0} МБ</value></data>
+  <data name="Remove" xml:space="preserve"><value>Удалить</value></data>
+  <data name="RemoveSure" xml:space="preserve"><value>Удалить навсегда?</value></data>
+  <data name="Removing" xml:space="preserve"><value>Удаление…</value></data>
+  <data name="Removed" xml:space="preserve"><value>Удалено.</value></data>
   <data name="TextureSection" xml:space="preserve"><value>Набор текстур</value></data>
   <data name="ImportSection" xml:space="preserve"><value>Импорт из PSP или PPSSPP</value></data>
   <data name="ExportSection" xml:space="preserve"><value>Экспорт из P3P3DS</value></data>

@@ -158,6 +158,44 @@ internal sealed partial class LauncherWindow
         return next;
     }
 
+    // Lists what the card holds; a large folder is counted off the UI thread.
+    async Task ShowInstalled(StackPanel list)
+    {
+        reading?.Cancel();
+        using var mine = reading = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var sd = config.Sd;
+        Control[] rows;
+        try
+        {
+            var found = await Task.Run(() => Installed.Read(sd, mine.Token), mine.Token);
+            rows = found.Count > 0 ? [.. found.Select(InstalledRow)] : [Note(T("NothingInstalled"))];
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { rows = [Note(ex.Message)]; }
+        finally { if (reading == mine) reading = null; }
+        if (ClosedForUpdates || mine.IsCancellationRequested) return;
+        list.Children.Clear();
+        list.Children.AddRange(rows);
+    }
+
+    Control InstalledRow(Installed item)
+    {
+        var name = item.Name.Length > 0 ? item.Name : T(item.Part == "textures" ? "TextureSection" : "ModSection");
+        var text = Column(Text(name, 15, null, true), Note(T("InstalledInfo", item.Part, item.Files, item.Bytes / 1048576.0)));
+        text.Spacing = 2;
+        // The second click deletes.
+        bool asked = false;
+        Button? remove = null;
+        remove = ActionButton(T("Remove"), () =>
+        {
+            if (asked) { _ = Remove(item.Part); return; }
+            asked = true;
+            remove!.Content = T("RemoveSure");
+            remove.Classes.Add("danger");
+        });
+        return Pair(text, remove);
+    }
+
     Control SdField() => Field(T("TargetFolder"), config.Sd, v => config.Sd = v);
     Control IsoField() => Field(T("Image"), config.Iso, v => config.Iso = v, Pick.Iso);
     Control PermitReplace() => Toggle(T("Replace"), replace, v => replace = v);
@@ -179,11 +217,15 @@ internal sealed partial class LauncherWindow
                     Note(T("BuildHelp")));
                 break;
             case Screen.Mods:
-                Add(Card(T("ModSection"), SdField(), IsoField(), Field(T("ModSource"), mod, v => mod = v, orPack: true),
+                installed = new StackPanel { Spacing = 12 };
+                _ = ShowInstalled(installed);
+                var card = Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; _ = ShowInstalled(installed!); });
+                Add(Card(T("ModSection"), card, IsoField(), Field(T("ModSource"), mod, v => mod = v, orPack: true),
                         ActionButton(T("AddMod"), () => _ = Run(new(TaskKind.Mod, mod, Replace: replace)), "primary")),
                     Card(T("TextureSection"), Field(T("PackFolder"), pack, v => pack = v),
                         Row(Number(maxSize, Product.MinTextureSize, Product.MaxTextureSize, v => maxSize = v), Text(T("Maximum"), 13, Look.Muted),
                             ActionButton(T("AddTextures"), () => _ = Run(new(TaskKind.Textures, pack, Replace: replace, Size: maxSize))))),
+                    Card(T("InstalledSection"), installed),
                     PermitReplace(), ActionButton(T("ToolsFolder"), () => Shell.OpenFolder(Path.Combine(config.Folder, Product.ToolsFolder))));
                 break;
             case Screen.Saves:

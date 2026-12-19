@@ -216,6 +216,43 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     Assert(!stop.IsVisible);
     window.Navigate(Screen.Home);
     Assert(window.CurrentPage == Screen.Home);
+
+    // Installed mods (#242): listed with name and size, removed on the second click, nothing else touched.
+    var game = Path.Combine(scratch, "p3p3ds");
+    var bind = Path.Combine(game, "mods", "bind");
+    Directory.CreateDirectory(Path.Combine(bind, "data"));
+    Directory.CreateDirectory(Path.Combine(game, "mods", "bind.old"));
+    File.WriteAllText(Path.Combine(bind, "data", "a.bin"), "12345");
+    File.WriteAllText(Path.Combine(game, "mods", "mod2.cpk"), "cpk");
+    File.WriteAllText(Path.Combine(game, "mods", "other.txt"), "mine");
+    Directory.CreateDirectory(Path.Combine(game, "textures")); // empty: not a pack
+    Installed.Remember(scratch, "mods/bind", Path.Combine(scratch, "Good Mod") + Path.DirectorySeparatorChar);
+    var listed = Installed.Read(scratch, default);
+    Assert(listed.Select(i => (i.Part, i.Name, i.Files, i.Bytes)).SequenceEqual([("mods/bind", "Good Mod", 1, 5L), ("mods/mod2.cpk", "", 1, 3L)]));
+    Directory.SetLastWriteTimeUtc(bind, DateTime.UtcNow.AddMinutes(1)); // replaced by hand: not that mod any more
+    Assert(Installed.Read(scratch, default)[0].Name == "");
+    Assert(Installed.Read("relative", default).Count == 0);
+    foreach (var part in new[] { "mods", "mods/../..", "mods/bind.old", "" })
+    {
+        try { Installed.Remove(scratch, part); Assert(false); }
+        catch (ArgumentException) { }
+    }
+    List<Avalonia.Controls.Button> Removers() => [.. window.GetLogicalDescendants().OfType<Avalonia.Controls.Button>()
+        .Where(b => b.Content as string is { } text && (text == Strings.T("Remove") || text == Strings.T("RemoveSure")))];
+    void Click(Avalonia.Controls.Button b) => b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+    clock.Restart();
+    window.Height = 1000; // the whole page in the picture
+    window.Navigate(Screen.Mods);
+    Until(() => Removers().Count == 2);
+    using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
+        frame.Save(Path.Combine(output, "installed.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    var first = Removers()[0];
+    Click(first);
+    Assert(Directory.Exists(bind) && first.Content as string == Strings.T("RemoveSure"));
+    Click(first);
+    Until(() => Removers().Count == 1);
+    Assert(!Directory.Exists(bind) && !File.Exists(bind + ".name"));
+    Assert(Directory.Exists(bind + ".old") && File.Exists(Path.Combine(game, "mods", "mod2.cpk")) && File.Exists(Path.Combine(game, "mods", "other.txt")));
     window.Close();
 }
 SynchronizationContext.SetSynchronizationContext(null);

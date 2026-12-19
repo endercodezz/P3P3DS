@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Launcher: installed mods (#242, 2026-12-19)
+
+- The Mods page lists what the game loads from the card (`mods/bind`, `mods/mod*.cpk`, `textures`) with file count and size, and removes a part on the second click. Only these fixed names are deleted; `.old` backups stay (`platform/pc/launcher/Installed.cs`).
+- A mod installed by the launcher keeps its name in `<part>.name` next to it. The name is not shown once the folder is newer than the file.
+- [VERIFIED] Windows headless tests list and remove parts and refuse other names. [UNVERIFIED] A real SD card.
+
 ## Launcher: tasks can be cancelled and followed (#241, 2026-12-19)
 
 - Every task has *Cancel* (it kills the Builder), and the pages stay open to read while it runs; the log page follows it. Only the title screen waits for the end.
