@@ -104,19 +104,41 @@ struct alignas(16) AllegrexContext {
     // Generated ROUND/TRUNC/CEIL/FLOOR instructions carry a literal conversion
     // mode. Make it a template parameter so the hot AOT path has no mode switch;
     // TRUNC (a common generated-code case) also avoids a redundant std::trunc.
-    // P3P3DS: MUL.S. inf * 0 must give the NaN 0x7FC00000. x86 SSE returns
-    // 0xFFC00000 there, so hosts keep the check. ARM VFP returns the default
-    // NaN 0x7FC00000 for exactly this case (ARM ARM, FPMul: inf * zero ->
-    // FPDefaultNaN, with or without FPSCR.DN), so the New 3DS multiplies
-    // directly: a VMUL instead of two infinity tests and branches per MUL.S.
-    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_mul(float fs, float ft) noexcept {
+    // P3P3DS: the NaN of ADD.S, SUB.S, MUL.S, DIV.S and SQRT.S (pspautotests
+    // cpu/fpu/fpu_nan.expected and roundmode.expected). A NaN operand is returned
+    // quiet with its sign and payload, the first one if both are NaN. Without a
+    // NaN operand (0/0, inf - inf, inf * 0, sqrt(-1)) the result is 0x7FC00000.
+    // x86 SSE gives 0xFFC00000 for the second case, and for the first one the
+    // operand order the compiler picked. ARM VFP makes 0x7FC00000 itself (ARM
+    // ARM, FPDefaultNaN), so the New 3DS has no check.
+    [[nodiscard]] static float fpu_nan_result(float fs, float ft) noexcept {
+        if (std::isnan(fs)) return std::bit_cast<float>(std::bit_cast<std::uint32_t>(fs) | 0x00400000u);
+        if (std::isnan(ft)) return std::bit_cast<float>(std::bit_cast<std::uint32_t>(ft) | 0x00400000u);
+        return std::bit_cast<float>(0x7FC00000u);
+    }
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_result(float result, float fs, float ft) noexcept {
 #if defined(__arm__) && defined(__ARM_FP)
-        return fs * ft;
+        static_cast<void>(fs);
+        static_cast<void>(ft);
 #else
-        if ((std::isinf(fs) && ft == 0.0f) || (std::isinf(ft) && fs == 0.0f))
-            return std::bit_cast<float>(0x7FC00000u);
-        return fs * ft;
+        if (result != result) [[unlikely]] return fpu_nan_result(fs, ft);
 #endif
+        return result;
+    }
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_add(float fs, float ft) noexcept {
+        return fpu_result(fs + ft, fs, ft);
+    }
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_sub(float fs, float ft) noexcept {
+        return fpu_result(fs - ft, fs, ft);
+    }
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_mul(float fs, float ft) noexcept {
+        return fpu_result(fs * ft, fs, ft);
+    }
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_div(float fs, float ft) noexcept {
+        return fpu_result(fs / ft, fs, ft);
+    }
+    [[nodiscard]] static PSPRECOMP_CONTEXT_FORCEINLINE float fpu_sqrt(float fs) noexcept {
+        return fpu_result(std::sqrt(fs), fs, fs);
     }
 
     template <std::uint32_t Mode>

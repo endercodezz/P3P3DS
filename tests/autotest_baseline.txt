@@ -14,9 +14,9 @@ cpu/fpu/fcr.prx	38	38	stop:Unsupported Allegrex instruction 0x44420000 at 0x0880
 cpu/fpu/fpu.prx	3	2026	exit
 cpu/fpu/fpu_branch.prx	12	25	exit
 cpu/fpu/fpu_branch_hazard.prx	8	20	exit
-cpu/fpu/fpu_nan.prx	4	6	exit
+cpu/fpu/fpu_nan.prx	0	6	exit
 cpu/fpu/rounding.prx	18	336	exit
-cpu/fpu/roundmode.prx	51	308	exit
+cpu/fpu/roundmode.prx	42	308	exit
 cpu/icache/icache.prx	2	2	stop:Missing HLE import UtilsForKernel::0xC2DF770E
 cpu/lsu/cacheop.prx	4	11	exit
 cpu/lsu/llsc.prx	17	17	stop:Unsupported Allegrex instruction 0xE0620000 at 0x08800690: unknown not lowered yet

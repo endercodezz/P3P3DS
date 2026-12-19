@@ -1,5 +1,14 @@
 # P3P3DS current execution state
 
+## NaN results of the scalar FPU (#256, #259, part of #12, 2026-12-19)
+
+- [VERIFIED] At d0c80e9 the PC gave `ffc00000` for 0/0, inf/inf, inf - inf and the square root of a negative number. The PSP gives `7fc00000` (pspautotests `cpu/fpu/fpu_nan.expected`, `roundmode.expected`). The interpreter and the generated code now share `AllegrexContext::fpu_add`, `fpu_sub`, `fpu_mul`, `fpu_div` and `fpu_sqrt`. A NaN operand keeps its sign and payload, the first one if both are NaN. This also removes the dependence of `mul.s` on the operand order the compiler picks.
+- [VERIFIED] `fpu_nan` matches exactly (4 differing lines before) and `roundmode` differs in 42 lines instead of 51, with no regressions in 67 programs. The rest of `roundmode` is the rounding mode of FCR31, which the arithmetic ignores.
+- [VERIFIED] PSPRecomp tests cover these values and nonzero VDOT.P and VDOT.T results. They fail with the host's NaN and with a VDOT that drops the last lane. Release CTest passed 56, skipping `p3p_builder_update_notice`; all 1200 differential cases passed.
+- [VERIFIED] Of 237 regenerated units 195 changed, only in the 20,840 ADD.S, SUB.S, DIV.S and SQRT.S expansions. Three 20M-dispatch runs matched d0c80e9 at 0x08B7FD44 (events SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed, WAV ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20).
+- [VERIFIED] Cost: the ARM build compiles each helper to the single VFP instruction, without a check. On the PC three alternating pairs of these runs took 42.9-45.8 s before and 45.8-47.5 s after (medians 45.2 and 46.5 s); the difference is within the spread of one binary. [UNVERIFIED] NaN results on a real New 3DS (#258).
+- Next: #257 (`vsin`, `vcos`, `vrot`) and #258 remain of #12.
+
 ## Texture pack INI values (#56, 2026-12-19)
 
 - [VERIFIED] At ee1e96c, `inspect` refused `hash = xxh64  # comment` as an unsupported hash type, read `ignoreAddress = true  # comment` as false, and reported `ui.png # comment` as a missing file. The textures.ini that PPSSPP creates has such comments after its options (`references/ppsspp/GPU/Common/TextureReplacer.cpp`, the generated defaults). `tools/texpack/src/pack.rs::ini_value` now reads comments, `\#` and quotes as `Common/Data/Format/IniFile.cpp` describes.
