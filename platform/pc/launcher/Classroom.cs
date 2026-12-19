@@ -10,11 +10,11 @@ namespace P3P3DS.Launcher;
 
 // Original title illustration: a classroom at night, seen from a seat near the back.
 // Every piece of the room is a box in metres projected through one pinhole camera, so walls,
-// windows, desks, light and shadows share a single vanishing point. Moonlight is a parallel beam
-// from the moon's position in the window; the lit patches are the window panes projected along it.
+// windows, desks, light and shadows share a single vanishing point. Moonlight comes from the moon's
+// place in the window; lit patches and shadows follow its rays (Classroom.Props.cs).
 // The static scene is drawn once into two bitmaps (sky, room); only the small moving parts are
 // redrawn per frame.
-internal sealed class Classroom : Control
+internal sealed partial class Classroom : Control
 {
     internal const double W = 1280, H = 720;
     const double F = 760, Cx = 930, Cy = 330, Eye = 1.15, NearZ = .35;
@@ -109,7 +109,7 @@ internal sealed class Classroom : Control
     }
 
     // Draws in design units. Brushes are cached across instances: the palette is fixed.
-    sealed class Painter(DrawingContext dc)
+    sealed partial class Painter(DrawingContext dc)
     {
         static readonly Dictionary<string, IBrush> Brushes = new();
         static IBrush B(string hex)
@@ -161,13 +161,6 @@ internal sealed class Classroom : Control
             Face(front, (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0));
         }
 
-        // A point carried along the moonlight until it reaches the plane y = h.
-        static (double X, double Y, double Z) Cast((double X, double Y, double Z) p, double h)
-        {
-            var t = (p.Y - h) / -Light.Y;
-            return (p.X + Light.X * t, h, p.Z + Light.Z * t);
-        }
-
         // Window panes: lower and upper sash of every bay.
         static IEnumerable<(double Y0, double Y1, double Z0, double Z1)> Panes()
         {
@@ -176,17 +169,6 @@ internal sealed class Classroom : Control
                 yield return (Sill + .05, Transom - .02, Posts[i] + .05, Posts[i + 1] - .05);
                 yield return (Transom + .02, Top - .02, Posts[i] + .05, Posts[i + 1] - .05);
             }
-        }
-
-        static Geometry Beams(double h)
-        {
-            var group = new GeometryGroup { FillRule = FillRule.NonZero };
-            foreach (var (y0, y1, z0, z1) in Panes())
-            {
-                var poly = Project([Cast((WallX, y0, z0), h), Cast((WallX, y0, z1), h), Cast((WallX, y1, z1), h), Cast((WallX, y1, z0), h)]);
-                if (poly.Count > 2) group.Children.Add(Shape(poly));
-            }
-            return group;
         }
 
         // ------------------------------------------------------------------ sky
@@ -228,15 +210,10 @@ internal sealed class Classroom : Control
                 dc.DrawEllipse(null, new Pen(B("#50FFFFFF"), 6), Moon, MoonRadius - 3, MoonRadius - 3);
             }
             // Cloud banks lit from above.
-            Fill("#5C9DF0", Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V300 H0 Z"));
-            Fill("#93D3FF", Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V250 Q700 236 650 248 Q612 222 560 236 Q500 216 448 250 Q410 224 350 236 Q318 206 270 224 Q230 194 182 216 Q130 198 94 230 Q40 216 0 246 Z"));
-            Fill("#3C74D6", Points("M0 270 Q50 240 110 258 Q160 236 214 256 Q270 236 320 262 Q380 244 430 266 Q490 248 540 270 Q600 256 650 276 L760 286 V320 H0 Z"));
-            Fill("#2A5BC0", Points("M0 296 Q70 276 140 292 Q210 276 280 296 Q350 280 420 298 Q500 284 580 302 L760 306 V330 H0 Z"));
-            for (int i = 0; i < 70; i++)
-            {
-                double x = rnd.Next(0, 740), y = rnd.Next(214, 316);
-                dc.DrawLine(new Pen(B("#2EC8F0FF"), rnd.Next(1, 3)), new Point(x, y), new Point(x + rnd.Next(10, 60), y));
-            }
+            Fill(Falloff("#6CAAF4", "#3C70C4"), Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V300 H0 Z"));
+            Fill(Falloff("#B4E2FF", "#5F97DC"), Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V250 Q700 236 650 248 Q612 222 560 236 Q500 216 448 250 Q410 224 350 236 Q318 206 270 224 Q230 194 182 216 Q130 198 94 230 Q40 216 0 246 Z"));
+            Fill(Falloff("#4480DE", "#2A57AC"), Points("M0 270 Q50 240 110 258 Q160 236 214 256 Q270 236 320 262 Q380 244 430 266 Q490 248 540 270 Q600 256 650 276 L760 286 V320 H0 Z"));
+            Fill(Falloff("#2C60C6", "#1E4797"), Points("M0 296 Q70 276 140 292 Q210 276 280 296 Q350 280 420 298 Q500 284 580 302 L760 306 V330 H0 Z"));
             // Sea under the horizon, with the moon's path on the water.
             for (int i = 0; i < 46; i++)
             {
@@ -274,6 +251,13 @@ internal sealed class Classroom : Control
             }
         }
 
+        // Cloud colour under the moon and far from it.
+        static LinearGradientBrush Falloff(string near, string far) => new()
+        {
+            StartPoint = new RelativePoint(.3, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
+            GradientStops = { new(Color.Parse(near), 0), new(Color.Parse(far), 1) }
+        };
+
         void Pylon(double x, double baseY, double h)
         {
             var c = B("#0A1F55");
@@ -297,26 +281,6 @@ internal sealed class Classroom : Control
             var g = new StreamGeometry();
             using (var c = g.Open()) { c.BeginFigure(a, false); c.QuadraticBezierTo(mid, b); c.EndFigure(false); }
             dc.DrawGeometry(null, pen, g);
-        }
-
-        // Convex hull, monotone chain.
-        static List<(double X, double Z)> Hull(List<(double X, double Z)> pts)
-        {
-            pts = pts.OrderBy(p => p.X).ThenBy(p => p.Z).ToList();
-            static double Cross((double X, double Z) o, (double X, double Z) a, (double X, double Z) b) =>
-                (a.X - o.X) * (b.Z - o.Z) - (a.Z - o.Z) * (b.X - o.X);
-            var hull = new List<(double X, double Z)>();
-            for (int pass = 0; pass < 2; pass++)
-            {
-                int start = hull.Count;
-                foreach (var p in pass == 0 ? pts : Enumerable.Reverse(pts))
-                {
-                    while (hull.Count >= start + 2 && Cross(hull[^2], hull[^1], p) <= 0) hull.RemoveAt(hull.Count - 1);
-                    hull.Add(p);
-                }
-                hull.RemoveAt(hull.Count - 1);
-            }
-            return hull;
         }
 
         static List<Point> Points(string path)
@@ -416,62 +380,50 @@ internal sealed class Classroom : Control
             Face("#0A1A42", (WallX, 0, NearZ), (WallX, Sill, NearZ), (WallX, Sill, FarZ), (WallX, 0, FarZ));
             Face("#0B1E4F", (WallX, Top, NearZ), (WallX, Ceiling, NearZ), (WallX, Ceiling, FarZ), (WallX, Top, FarZ));
             Face("#22186BD9", (WallX + .01, Sill, NearZ), (WallX + .01, Top, NearZ), (WallX + .01, Top, FarZ), (WallX + .01, Sill, FarZ));
-            // Faint reflections on the glass, parallel to the beam.
-            foreach (var (z, w) in new[] { (2.6, .35), (3.05, .1), (5.1, .22), (6.3, .08) })
-                Face("#1EBFEFFF", (WallX + .02, Top, z), (WallX + .02, Top, z + w), (WallX + .02, Sill, z + w + .9), (WallX + .02, Sill, z + .9));
-            Box(WallX, WallX + .2, Sill - .05, Sill, NearZ, FarZ, "#16357A", "#3A6FD0", "#14306E");
-            Box(WallX, WallX + .06, Sill, Sill + .05, NearZ, FarZ, "#0A1A40", "#1F4AA0", "#16357A");
-            Box(WallX, WallX + .07, Transom - .02, Transom + .02, NearZ, FarZ, "#0A1A40", "#183C8C", "#16357A");
-            Box(WallX, WallX + .1, Top - .02, Top + .06, NearZ, FarZ, "#0A1A40", "#183C8C", "#16357A");
-            foreach (var z in Posts) Box(WallX, WallX + .08, Sill, Top, z - .05, z + .05, "#0A1A40", "#0A1A40", "#1A3F8C");
+            Box(WallX, WallX + .2, Sill - .05, Sill, NearZ, FarZ, "#0E2458", "#1B3E88", "#0F2760");
+            Moonlight(Shape(Project([(WallX, Sill, NearZ), (WallX + .2, Sill, NearZ), (WallX + .2, Sill, FarZ), (WallX, Sill, FarZ)])), Lit(Sill), "#A8DAFF", .7);
+            // The frames stand against the light: the faces we see are the dark ones.
+            Box(WallX, WallX + .06, Sill, Sill + .05, NearZ, FarZ, "#081536", "#1B3F8A", "#0D2152");
+            Box(WallX, WallX + .07, Transom - .02, Transom + .02, NearZ, FarZ, "#081536", "#0B1C48", "#0D2152");
+            Box(WallX, WallX + .1, Top - .02, Top + .06, NearZ, FarZ, "#081536", "#0B1C48", "#0D2152");
+            foreach (var z in Posts) Box(WallX, WallX + .08, Sill, Top, z - .05, z + .05, "#081536", "#081536", "#0E2356");
             Box(WallX + .12, WallX + .14, 2.88, 2.9, NearZ, FarZ, "#1A3570", "#1A3570", "#1A3570");
 
-            // Moonlight on the floor, shadows inside it, then the furniture from back to front.
-            var floorBeams = Beams(0);
-            using (dc.PushGeometryClip(Shape(floor)))
+            // Moonlight on the floor, with the furniture's shadows cut out; then the furniture from back to front.
+            Moonlight(Shape(floor), Lit(0, FurnitureShadows), "#78B8F0", .34);
+            // Glare of the moon over the frames around it.
+            dc.DrawEllipse(new RadialGradientBrush
             {
-                dc.DrawGeometry(B("#2C78C8FF"), null, floorBeams);
-                using (dc.PushGeometryClip(floorBeams))
-                {
-                    foreach (var shadow in Shadows()) Fill("#70040A24", shadow);
-                }
-            }
-            var deskBeams = Beams(.72);
+                GradientStops = { new(Color.Parse("#1CEAF8FF"), 0), new(Color.Parse("#1CEAF8FF"), .37), new(Color.Parse("#285CB0FF"), .44), new(Color.Parse("#0C3C90F0"), .75), new(Color.Parse("#003C90F0"), 1) }
+            }, null, Moon, 560, 560);
+            var deskLight = Lit(.72);
             var units = new List<(double Z, Action Draw)>();
             foreach (var z in new[] { 2.6, 3.7, 4.8, 5.9, 7.0, 8.1, 9.2 })
                 foreach (var x in new[] { -1.65, -.55, .55, 1.65 })
                 {
                     double cx = x, cz = z;
-                    units.Add((cz, (Action)(() => Desk(cx, cz, deskBeams))));
+                    units.Add((cz, (Action)(() => Desk(cx, cz, deskLight))));
                     units.Add((cz - .5, (Action)(() => Chair(cx, cz - .48))));
                 }
             units.Add((3.6, Student));
             units.Add((5.75, Curtain));
             foreach (var (_, draw) in units.OrderByDescending(u => u.Z)) draw();
-            Foreground(deskBeams);
+            Foreground();
         }
 
-        IEnumerable<List<Point>> Shadows()
+        static IEnumerable<List<Point>> FurnitureShadows((double X, double Y, double Z) ray)
         {
+            List<Point> Cut(params (double, double, double)[] poly) => Project([.. poly.Select(p => Cast(p, 0, ray))]);
             foreach (var z in new[] { 2.6, 3.7, 4.8, 5.9, 7.0, 8.1, 9.2 })
                 foreach (var x in new[] { -1.65, -.55, .55, 1.65 })
                 {
-                    yield return Project([Cast((x - .33, .72, z), 0), Cast((x + .33, .72, z), 0), Cast((x + .33, .72, z + .45), 0), Cast((x - .33, .72, z + .45), 0)]);
-                    yield return Project([Cast((x - .2, .44, z - .48), 0), Cast((x + .2, .44, z - .48), 0), Cast((x + .2, .82, z - .48), 0), Cast((x - .2, .82, z - .48), 0)]);
+                    yield return Cut((x - .33, .72, z), (x + .33, .72, z), (x + .33, .72, z + .45), (x - .33, .72, z + .45));
+                    yield return Cut((x - .2, .44, z - .48), (x + .2, .44, z - .48), (x + .2, .44, z - .08), (x - .2, .44, z - .08));
+                    yield return Cut((x - .2, .6, z - .48), (x + .2, .6, z - .48), (x + .2, .82, z - .48), (x - .2, .82, z - .48));
                 }
-            // Student (the part above the sill line receives light) and the gathered curtain.
-            yield return Project([Cast((-2.62, Sill, 3.62), 0), Cast((-2.28, Sill, 3.62), 0), Cast((-2.36, 1.72, 3.7), 0), Cast((-2.54, 1.72, 3.7), 0)]);
-            yield return Project([Cast((WallX + .05, 1.0, 5.8), 0), Cast((WallX + .05, 1.0, 6.18), 0), Cast((WallX + .05, 2.9, 6.18), 0), Cast((WallX + .05, 2.9, 5.8), 0)]);
         }
 
-        void LitTop(Geometry beams, double x0, double x1, double y, double z0, double z1, string color)
-        {
-            var top = Project([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]);
-            if (top.Count < 3) return;
-            using (dc.PushGeometryClip(Shape(top))) dc.DrawGeometry(B(color), null, beams);
-        }
-
-        void Desk(double x, double z, Geometry beams)
+        void Desk(double x, double z, Geometry[] light)
         {
             double x0 = x - .33, x1 = x + .33, z1 = z + .45;
             const string leg = "#0B1B44", legSide = "#142E66";
@@ -481,7 +433,7 @@ internal sealed class Classroom : Control
             Box(x0 + .02, x0 + .05, 0, .7, z + .02, z + .05, leg, leg, legSide);
             Box(x1 - .05, x1 - .02, 0, .7, z + .02, z + .05, leg, leg, legSide);
             Box(x0, x1, .69, .72, z, z1, "#16316E", "#2A4F9A", "#10275C");
-            LitTop(beams, x0, x1, .72, z, z1, "#5EAEE0FF");
+            Moonlight(Shape(Project([(x0, .72, z), (x1, .72, z), (x1, .72, z1), (x0, .72, z1)])), light, "#A8DAFF", .42);
         }
 
         void Chair(double x, double z)
@@ -498,39 +450,59 @@ internal sealed class Classroom : Control
             Box(x0, x1, .6, .82, z - .01, z + .01, "#102660", "#2A4F9A", "#0D1F4C");
         }
 
-        // Back turned, facing the window: lit from the front, so the side we see is in shadow
-        // with a rim of moonlight along the edges that face the moon (upper left).
+        // Back turned, facing the window, hands in his pockets. The moon is in front of him and to the
+        // left: we see his dark side, with light only where the outline turns toward the moon.
         void Student()
         {
-            const double X = -2.45, Z = 3.7;
-            var foot = P(X, 0, Z);
-            var s = Px(Z);
-            List<Point> M(params double[] uv)
+            var foot = P(StudentX, 0, StudentZ);
+            var s = Px(StudentZ) / 100;
+            // Outlines in centimetres from the point between his feet, y down.
+            Geometry Part(string path)
             {
-                var list = new List<Point>(uv.Length / 2);
-                for (int i = 0; i < uv.Length; i += 2) list.Add(new(foot.X + uv[i] * s, foot.Y - uv[i + 1] * s));
-                return list;
+                var g = StreamGeometry.Parse(path);
+                g.Transform = new MatrixTransform(Matrix.CreateScale(s, s) * Matrix.CreateTranslation(foot.X, foot.Y));
+                return g;
             }
-            // Legs and trousers (7.3 heads tall in total; legs about half the height).
-            Fill("#121A44", M(-.16, .84, -.15, .02, -.05, .02, -.01, .7, .03, .02, .13, .02, .16, .84));
-            // Jacket, shoulders slightly turned toward the glass.
-            Fill("#0A1C4A", M(-.22, 1.40, -.26, 1.33, -.25, 1.02, -.21, .86, -.18, .79, .19, .79, .22, .86, .26, 1.03, .25, 1.33, .2, 1.41, .05, 1.45, -.07, 1.45));
-            // Arms with hands in the pockets.
-            Fill("#08173E", M(-.26, 1.33, -.3, 1.1, -.27, .9, -.2, .86, -.22, 1.05, -.21, 1.3));
-            Fill("#08173E", M(.25, 1.33, .29, 1.1, .26, .9, .2, .87, .21, 1.05, .2, 1.3));
-            // Armband on the upper arm.
-            Fill("#A01A3C", M(-.295, 1.22, -.215, 1.22, -.215, 1.15, -.3, 1.15));
-            Fill("#FF3B64", M(-.3, 1.22, -.285, 1.22, -.29, 1.15, -.3, 1.15));
-            // Collar, neck and head; hair falls over the nape.
-            Fill("#0B1D4A", M(-.05, 1.44, .05, 1.44, .04, 1.5, -.04, 1.5));
-            Fill("#091840", M(-.11, 1.5, -.12, 1.6, -.1, 1.68, -.04, 1.71, .03, 1.71, .09, 1.68, .11, 1.6, .1, 1.5));
-            Fill("#0C2257", M(-.13, 1.52, -.15, 1.47, -.1, 1.49, -.08, 1.44, -.04, 1.48, 0, 1.43, .04, 1.48, .08, 1.44, .1, 1.5,
-                .14, 1.48, .12, 1.56, .13, 1.64, .08, 1.71, .02, 1.74, -.06, 1.73, -.12, 1.68, -.14, 1.6));
-            // Rim light: hair, shoulder line and the outer edge of the window-side arm.
-            var rim = new Pen(B("#9AF2FF"), Math.Max(1.2, s * .012)) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            Line(rim, M(-.14, 1.6, -.12, 1.68, -.06, 1.73, .02, 1.74));
-            Line(rim, M(-.07, 1.45, -.22, 1.40, -.26, 1.33, -.3, 1.1, -.29, .95));
-            Line(new Pen(B("#5AC8F0"), Math.Max(1, s * .008)), M(-.25, 1.02, -.23, .93));
+            (string Color, Geometry Shape, double Light)[] parts =
+            [
+                ("#050D26", Part("M-11.2 -6 C-11.8 -3 -12.6 -1.4 -12.2 0 L-4 0 L-3.8 -6 Z M4.4 -6 L4.6 0 L12.6 0 C12.9 -1.6 12 -3.4 11.4 -6 Z"), 0),
+                ("#0A1233", Part("M-12.4 -90 C-13 -70 -12.2 -50 -11.6 -34 C-11.2 -22 -11 -12 -11 -4 L-4 -4 C-3.8 -16 -3.2 -30 -2.4 -46 C-1.8 -58 -.8 -68 .2 -76 C1.2 -66 2.2 -54 2.8 -44 C3.6 -30 4.2 -16 4.6 -4 L11.2 -4 C11.6 -20 12.2 -40 12.6 -56 C12.8 -68 12.8 -78 12.4 -90 Z"), 0),
+                ("#0B1B46", Part("M-4.4 -152 L-4.6 -143 L4.4 -143 L4.2 -152 Z"), 0),
+                // Arms first: the jacket's sides overlap them at the shoulder.
+                ("#081640", Part("M-13 -142.6 C-18.8 -141.6 -20.8 -136 -21.2 -128.5 C-21.8 -120.5 -24 -115.6 -24 -110.5 C-23.8 -104.8 -20.4 -97.4 -17 -90 L-12.4 -91 C-13.8 -97 -18 -104.6 -18 -110 C-17.6 -114.4 -15.6 -120 -14 -127 Z"), 1),
+                ("#081640", Part("M13 -142.4 C18.4 -141.4 20.4 -136 20.8 -128.5 C21.4 -120.5 23.4 -115.4 23.4 -110.2 C23.2 -104.4 19.8 -97 16.6 -90 L12.2 -91 C13.4 -97 17.6 -104.4 17.6 -109.8 C17.2 -114.2 15.2 -120 13.8 -127 Z"), .5),
+                ("#0A1A45", Part("M-4.8 -145.4 C-8 -144 -12.6 -143.6 -15.4 -142.2 C-17.4 -140 -17.4 -133.6 -16.4 -127.4 C-14.6 -118.6 -12.4 -111.6 -12.2 -105 C-12.4 -98 -13.8 -90.6 -14.4 -83 C-6 -81 6 -81 14.2 -83 C13.6 -90.6 12.2 -98 11.8 -105 C12.2 -111.6 14.4 -118.6 16 -127.4 C17 -133.6 17 -140 15 -142.2 C12.2 -143.6 7.8 -144 4.6 -145.4 C2 -144.2 -2 -144.2 -4.8 -145.4 Z"), .45),
+                ("#0C2052", Part("M-1.4 -172 C-4 -173.4 -7 -172.2 -8.6 -170 C-11.2 -168 -12.2 -164 -12 -160.6 C-12.2 -157 -11.6 -154 -12.8 -150.6 C-11.2 -151 -10.2 -152 -9.6 -153.2 C-9.8 -150.8 -9.4 -148.8 -8.6 -147 C-7.4 -148 -6.8 -149.4 -6.2 -150.8 C-5.6 -148.6 -4.4 -146.8 -2.8 -145.4 C-2.2 -147 -1.6 -148.2 -.8 -149.4 C.2 -147.4 1.6 -146 3.4 -144.8 C3.6 -146.6 4 -148.2 4.6 -149.8 C5.6 -148.4 6.8 -147.4 8.4 -146.8 C8.2 -149 8.6 -151 9 -152.8 C9.8 -151.8 10.8 -151.2 12 -151 C11 -154 11.6 -157 11.2 -160.4 C11.4 -164.6 9.6 -168.4 6.8 -170.2 C4.6 -172.4 1 -173.2 -1.4 -172 Z"), 1)
+            ];
+            var fold = new Pen(B("#061233"), 1.1) { LineCap = PenLineCap.Round };
+            var strand = new Pen(B("#15306C"), 1) { LineCap = PenLineCap.Round };
+            // Light grazes the edges turned to the moon: what a copy moved away from it leaves
+            // uncovered, fading toward his right half, which stands in his own shadow.
+            void Graze(Geometry shape, string color, double strength)
+            {
+                var moved = shape.Clone();
+                moved.Transform = new MatrixTransform(shape.Transform!.Value * Matrix.CreateTranslation(1.5, 1.2));
+                using (dc.PushOpacity(strength))
+                    dc.DrawGeometry(new LinearGradientBrush
+                    {
+                        StartPoint = new RelativePoint(foot.X - 26 * s, 0, RelativeUnit.Absolute), EndPoint = new RelativePoint(foot.X + 12 * s, 0, RelativeUnit.Absolute),
+                        GradientStops = { new(Color.Parse(color), .3), new(Color.Parse(color.Replace("#", "#00")), 1) }
+                    }, null, new CombinedGeometry(GeometryCombineMode.Exclude, shape, moved));
+            }
+            foreach (var (color, shape, light) in parts)
+            {
+                dc.DrawGeometry(B(color), null, shape);
+                if (light > 0) Graze(shape, "#9CD4FF", light);
+            }
+            foreach (var path in new[] { "M0 -101 C.4 -94 .2 -88 .2 -82", "M-9 -133 C-7.4 -127 -8 -122 -9.6 -117", "M8.6 -133 C7.2 -127 7.8 -122 9.2 -117",
+                "M-23 -111 C-21.4 -111.6 -20 -111.4 -18.6 -110.4", "M22.4 -110.8 C21 -111.4 19.6 -111.2 18.2 -110.2" })
+                dc.DrawGeometry(null, fold, Part(path));
+            foreach (var path in new[] { "M-1.4 -170.6 C-6.4 -166 -8.6 -160 -8.2 -153", "M0 -170.6 C-3 -164 -3.8 -157 -2.6 -150", "M2 -170 C5.6 -164 6.4 -158 5.2 -150.6" })
+                dc.DrawGeometry(null, strand, Part(path));
+            // The armband on the left sleeve.
+            var band = Part("M-22 -126 C-19.4 -124.8 -17 -124.8 -14.5 -125.6 L-16 -118.6 C-18.4 -117.8 -20.8 -118 -23.2 -119 Z");
+            dc.DrawGeometry(B("#8A1C38"), null, band);
+            Graze(band, "#F0567A", 1);
         }
 
         void Line(Pen pen, List<Point> points)
@@ -555,7 +527,7 @@ internal sealed class Classroom : Control
         }
 
         // The seat in front of the camera: two desks pushed together, a notebook, a music player and headphones.
-        void Foreground(Geometry beams)
+        void Foreground()
         {
             const double y = .72, z0 = 1.05, z1 = 1.5;
             foreach (var (x0, x1) in new[] { (-1.95, -1.28), (-1.27, -.6) })
@@ -564,8 +536,13 @@ internal sealed class Classroom : Control
                 Box(x0 + .03, x1 - .03, .55, .69, z0 + .06, z1 - .03, "#050E2A", "#0E2152", "#0C1C46");
                 Box(x1 - .05, x1 - .02, 0, .7, z0 + .02, z0 + .05, "#0B1B44", "#0B1B44", "#142E66");
                 Box(x0, x1, .69, y, z0, z1, "#16316E", "#2A4F9A", "#10275C");
-                LitTop(beams, x0, x1, y, z0, z1, "#5EAEE0FF");
             }
+            var player = Player(new(-1.1, y, 1.31), -.4);
+            var phones = Headphones(new(-.86, y, 1.2), .42);
+            var rough = Headphones(new(-.86, y, 1.2), .42, true);
+            var light = Lit(y, ray => ShadowOf(player, y, ray).Concat(ShadowOf(rough, y, ray)));
+            foreach (var (x0, x1) in new[] { (-1.95, -1.28), (-1.27, -.6) })
+                Moonlight(Shape(Project([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])), light, "#A8DAFF", .42);
             // Objects lie in the desk plane; (u, v) are metres along x and z around a centre, turned by an angle.
             (double, double, double) On(double cx, double cz, double angle, double u, double v, double h = 0)
             {
@@ -574,20 +551,11 @@ internal sealed class Classroom : Control
             }
             List<Point> Rect3(double cx, double cz, double angle, double w, double d, double h = 0) =>
                 Project([On(cx, cz, angle, -w / 2, -d / 2, h), On(cx, cz, angle, w / 2, -d / 2, h), On(cx, cz, angle, w / 2, d / 2, h), On(cx, cz, angle, -w / 2, d / 2, h)]);
-            List<Point> Ring(double cx, double cz, double r, double h, int n = 28)
-            {
-                var list = new List<(double, double, double)>(n);
-                for (int i = 0; i < n; i++) list.Add((cx + r * Math.Cos(i * 2 * Math.PI / n), y + h, cz + r * Math.Sin(i * 2 * Math.PI / n)));
-                return Project(list);
-            }
-            // Shadow offset on the desk for something h metres above it.
-            (double X, double Z) Drop(double h) => (Light.X * h / -Light.Y, Light.Z * h / -Light.Y);
-
             // Notebook, open.
             const double bx = -1.38, bz = 1.27, ba = .2;
-            Fill("#55040A24", Rect3(bx + .01, bz - .01, ba, .36, .25));
-            Fill("#8FB4EA", Rect3(bx, bz, ba, .36, .25, .004));
-            using (dc.PushGeometryClip(Shape(Rect3(bx, bz, ba, .36, .25, .004)))) dc.DrawGeometry(B("#6BE8F6FF"), null, beams);
+            Fill("#5A040A24", Rect3(bx + .006, bz - .008, ba, .36, .25));
+            Fill("#5F86C8", Rect3(bx, bz, ba, .36, .25, .004));
+            Moonlight(Shape(Rect3(bx, bz, ba, .36, .25, .004)), light, "#E4F4FF", .72);
             var rule = new Pen(B("#5A7FC0"), .8);
             for (int i = 0; i < 7; i++)
             {
@@ -597,76 +565,42 @@ internal sealed class Classroom : Control
             }
             dc.DrawLine(new Pen(B("#3E64A8"), 1.2), Project([On(bx, bz, ba, 0, -.125, .005)])[0], Project([On(bx, bz, ba, 0, .125, .005)])[0]);
 
-            // A shadow on the desk swept from an object's footprint to the footprint carried by the light.
-            void Shadow(List<(double X, double Z)> footprint, double h, string color)
+            // The cable runs from the player over the desk to the left cup.
+            List<Point> Cord(double h)
             {
-                var (dx, dz) = Drop(h);
-                var all = footprint.Concat(footprint.Select(p => (p.X + dx, p.Z + dz))).ToList();
-                Fill(color, Project(Hull(all).Select(p => (p.X, y + .001, p.Z)).ToList()));
+                (double X, double Z)[] path = [(-1.118, 1.268), (-1.135, 1.215), (-1.09, 1.155), (-1.01, 1.15), (-.965, 1.185), (-.938, 1.172)];
+                var cable = new List<(double, double, double)>();
+                for (int i = 0; i + 1 < path.Length; i++)
+                    for (int k = 0; k < 10; k++)
+                    {
+                        var u = k / 10.0;
+                        var (q0, q1, q2, q3) = (path[Math.Max(0, i - 1)], path[i], path[i + 1], path[Math.Min(path.Length - 1, i + 2)]);
+                        double C(double a0, double a1, double a2, double a3) =>
+                            .5 * (2 * a1 + (-a0 + a2) * u + (2 * a0 - 5 * a1 + 4 * a2 - a3) * u * u + (-a0 + 3 * a1 - 3 * a2 + a3) * u * u * u);
+                        cable.Add((C(q0.X, q1.X, q2.X, q3.X), y + h, C(q0.Z, q1.Z, q2.Z, q3.Z)));
+                    }
+                return Project(cable);
             }
-            List<(double X, double Z)> Circle(double cx, double cz, double r, int n = 24) =>
-                Enumerable.Range(0, n).Select(i => (cx + r * Math.Cos(i * 2 * Math.PI / n), cz + r * Math.Sin(i * 2 * Math.PI / n))).ToList();
+            Line(new Pen(B("#80040A24"), 2) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, [.. Cord(0).Select(q => new Point(q.X + 1.2, q.Y + 1))]);
+            Line(new Pen(B("#A9BEDF"), 1.5) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, Cord(.002));
 
-            // Music player and its cable, lying flat.
-            const double px = -1.1, pz = 1.33, pa = -.35, ph = .012;
-            Shadow([(On(px, pz, pa, -.029, -.05).Item1, On(px, pz, pa, -.029, -.05).Item3), (On(px, pz, pa, .029, -.05).Item1, On(px, pz, pa, .029, -.05).Item3),
-                (On(px, pz, pa, .029, .05).Item1, On(px, pz, pa, .029, .05).Item3), (On(px, pz, pa, -.029, .05).Item1, On(px, pz, pa, -.029, .05).Item3)], ph, "#70040A24");
-            Fill("#0A3A80", Rect3(px, pz, pa, .058, .1, 0));
-            Fill("#20C8F0", Rect3(px, pz, pa, .058, .1, ph));
-            Fill("#06204A", Project([On(px, pz, pa, -.022, -.042, ph), On(px, pz, pa, .022, -.042, ph), On(px, pz, pa, .022, -.005, ph), On(px, pz, pa, -.022, -.005, ph)]));
-            Fill("#5AD8FF", Project([On(px, pz, pa, -.018, -.036, ph), On(px, pz, pa, .004, -.036, ph), On(px, pz, pa, .004, -.032, ph), On(px, pz, pa, -.018, -.032, ph)]));
-            var wheel = new List<(double, double, double)>();
-            for (int i = 0; i < 20; i++) wheel.Add(On(px, pz, pa, Math.Cos(i * Math.PI / 10) * .016, .025 + Math.Sin(i * Math.PI / 10) * .016, ph + .001));
-            Fill("#0B4C96", Project(wheel));
-
-            // Closed-back headphones folded flat: both cups face down on the desk, the band lies between them.
-            const double hx = -.82, hz = 1.24, cupR = .045, cupH = .035;
-            (double X, double Z) c1 = (hx - .088, hz - .012), c2 = (hx + .088, hz + .012);
-            foreach (var c in new[] { c1, c2 }) Shadow(Circle(c.X, c.Z, cupR), cupH, "#78040A24");
-
-            // The cable leaves the player's jack and runs in front of the band to the left cup.
-            var cable = new List<(double, double, double)>();
-            var jack = On(px, pz, pa, 0, -.052, .006);
-            (double X, double Z)[] path = [(jack.Item1, jack.Item3), (-1.07, 1.2), (-.99, 1.15), (-.94, 1.19), (-.905, 1.215)];
-            for (int i = 0; i + 1 < path.Length; i++)
-                for (int k = 0; k < 8; k++)
-                {
-                    var u = k / 8.0;
-                    var q0 = i == 0 ? path[0] : path[i - 1];
-                    var q1 = path[i]; var q2 = path[i + 1];
-                    var q3 = i + 2 < path.Length ? path[i + 2] : path[i + 1];
-                    double C(double a0, double a1, double a2, double a3) =>
-                        .5 * (2 * a1 + (-a0 + a2) * u + (2 * a0 - 5 * a1 + 4 * a2 - a3) * u * u + (-a0 + 3 * a1 - 3 * a2 + a3) * u * u * u);
-                    cable.Add((C(q0.X, q1.X, q2.X, q3.X), y + .003, C(q0.Z, q1.Z, q2.Z, q3.Z)));
-                }
-            cable.Add((path[^1].X, y + .003, path[^1].Z));
-            var cord = Project(cable);
-            Line(new Pen(B("#60040A24"), 2.6) { LineCap = PenLineCap.Round }, cord.Select(p => new Point(p.X + 2, p.Y + 1)).ToList());
-            Line(new Pen(B("#F0285A"), 1.8) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, cord);
-
-            // Band: a flat arc from cup to cup, bulging away from the camera, 2 cm wide.
-            var arc = new List<(double, double, double)>();
-            var outer = new List<(double, double, double)>();
-            for (int i = 0; i <= 24; i++)
+            // Where a prop stands, the half-light of the room does not reach either.
+            foreach (var mesh in new[] { player, phones })
             {
-                double t = (double)i / 24, a = Math.PI * t;
-                double ax = c1.X + (c2.X - c1.X) * t, az = c1.Z + (c2.Z - c1.Z) * t + Math.Sin(a) * .11;
-                outer.Add((ax, y + .014, az + .012));
-                arc.Add((ax, y + .014, az - .008));
+                var contact = new GeometryGroup { FillRule = FillRule.NonZero };
+                foreach (var f in mesh.Where(f => f.Corners.All(c => c.Y < y + .02))) Add(contact, Project([.. f.Corners.Select(c => (c.X, y, c.Z))]));
+                dc.DrawGeometry(B("#60040A24"), null, contact);
             }
-            var bandShape = outer.Concat(Enumerable.Reverse(arc)).ToList();
-            Shadow(bandShape.Select(p => (p.Item1, p.Item3)).ToList(), .014, "#5A040A24");
-            Fill("#1A3C8C", Project(bandShape));
-            Line(new Pen(B("#7FE6FF"), 1.2) { LineCap = PenLineCap.Round }, Project(outer));
-            foreach (var c in new[] { c1, c2 })
-            {
-                // Cup: a short cylinder; rings stacked from the desk up give its side.
-                for (int k = 0; k <= 6; k++) Fill(k < 2 ? "#06306E" : "#00A8DC", Ring(c.X, c.Z, cupR, cupH * k / 7));
-                Fill("#0A2A62", Ring(c.X, c.Z, cupR * .96, cupH));
-                Fill("#123C86", Ring(c.X, c.Z, cupR * .55, cupH + .001));
-                Line(new Pen(B("#9AF2FF"), 1.1) { LineCap = PenLineCap.Round },
-                    Project([(c.X - cupR * .7, y + cupH + .002, c.Z + cupR * .55), (c.X - cupR * .1, y + cupH + .002, c.Z + cupR * .9)]));
-            }
+            Draw(player);
+            List<Point> OnPlayer(double w, double d, double v) => Project([.. new[] { (-1, -1), (1, -1), (1, 1), (-1, 1) }
+                .Select(c => On(-1.1, 1.31, -.4, c.Item1 * w / 2, v + c.Item2 * d / 2, .0106))]);
+            Fill("#071433", OnPlayer(.034, .036, .02));
+            Fill("#4FB6E8", OnPlayer(.029, .030, .02));
+            Fill("#0C3A70", OnPlayer(.022, .003, .026));
+            Fill("#0C3A70", OnPlayer(.015, .003, .019));
+            foreach (var (r, color) in new[] { (.0135, "#5F7BAA"), (.005, "#A9BEDF") })
+                Fill(color, Project([.. Enumerable.Range(0, 24).Select(k => On(-1.1, 1.31, -.4, Math.Cos(k * Math.PI / 12) * r, -.021 + Math.Sin(k * Math.PI / 12) * r, .0106))]));
+            Draw(phones);
         }
     }
 }

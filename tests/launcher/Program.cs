@@ -63,6 +63,32 @@ foreach (var culture in new[] { "en", "ru" })
         window.Close();
     }
 }
+// Italic headings keep the whole of their last letter: more room on the right shows nothing more.
+{
+    int RightEdge(string text, double size, bool room)
+    {
+        var heading = Look.Heading(text, size);
+        if (room) { heading.Padding = new(0, 0, size * 2, 0); heading.Background = Avalonia.Media.Brushes.Transparent; }
+        heading.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 140, Background = Avalonia.Media.Brushes.Black, Content = heading };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
+        using var pixels = frame.Lock();
+        int right = 0;
+        for (int y = 0; y < pixels.Size.Height; y++)
+            for (int x = 0; x < pixels.Size.Width; x++)
+                if (System.Runtime.InteropServices.Marshal.ReadByte(pixels.Address, y * pixels.RowBytes + x * 4 + 1) > 60) right = Math.Max(right, x);
+        window.Close();
+        return right;
+    }
+    foreach (var text in new[] { "P3P3DS", "МОДЫ", "НАСТРОЙКИ", "BUILD" })
+        foreach (var size in new[] { 44.0, 96 })
+        {
+            int edge = RightEdge(text, size, false), whole = RightEdge(text, size, true);
+            if (whole < 50 || edge != whole) throw new Exception($"Heading cut at {edge} of {whole}: {text}, {size}");
+        }
+}
 // Release notes are GitHub Markdown: blocks become controls, links open only http(s).
 {
     const string notes = """

@@ -43,6 +43,8 @@ internal static class Look
     internal static TransformOperations Skew(double x = 0, double scale = 1, double angle = -12) =>
         TransformOperations.Parse(FormattableString.Invariant($"translateX({x}px) skewX({angle}deg) scale({scale})"));
 
+    internal const double Lean = .3;
+
     internal static TextBlock Heading(string text, double size)
     {
         return new TextBlock
@@ -54,8 +56,10 @@ internal static class Look
             LetterSpacing = -size * .045,
             Foreground = Ink,
             LineHeight = size * 1.04,
-            // Italic glyphs lean past their advance; keep them inside the box.
-            Padding = new Thickness(0, 0, size * .16, 0),
+            // Italic glyphs lean past their advance and drawing is cut to the reported bounds:
+            // the padding makes the room, the empty background makes it part of those bounds.
+            Padding = new Thickness(0, 0, size * Lean, 0),
+            Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center
         };
     }

@@ -45,7 +45,7 @@ internal sealed partial class LauncherWindow
         Grid.SetRow(rail, 1); Grid.SetRow(footer, 2);
 
         number.Foreground = Look.PageNumber;
-        number.Margin = new(0, -10, 0, 0);
+        number.Margin = new(0, -10, -10, 0);
         number.VerticalAlignment = VerticalAlignment.Top;
         subtitle.Margin = new(4, 2, 0, 0);
         var titles = new StackPanel { Children = { section, subtitle }, VerticalAlignment = VerticalAlignment.Center };
