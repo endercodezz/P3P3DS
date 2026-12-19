@@ -1,5 +1,13 @@
 # P3P3DS current execution state
 
+## Release: only the launcher, checked before publishing (#253, 2026-12-19)
+
+- [VERIFIED] The publishing job took `dist/*`, but the package artifacts keep `<rid>/<version>/` (dry run 50519696194), so it would have handed folders to `gh`. It only ran for a tag, so no dry run showed it.
+- `platform/pc/launcher/release_files.py` now checks the downloads of the three systems and the files named by each update feed (size, SHA-256), and collects them flat. The dry run does this too and leaves the result in its `release` artifact; only the last step, `gh release create`, needs a tag. CTest `p3p_release_files` covers the layout, missing and damaged files.
+- `RELEASES-*` and `assets.*.json` are not published: Velopack 1.2.161 reads `releases.<channel>.json` (`src/lib-csharp/Sources/GitBase.cs`).
+- The release text is the version's section of `docs/RELEASE_NOTES.md` with a table of downloads. README describes the launcher instead of the Builder.
+- [UNVERIFIED] Publishing itself and self-update from GitHub: they need a real tag. 0.4.2 is not tagged.
+
 ## Texture pack prototype audit (#56, 2026-12-19)
 
 - [VERIFIED] PR #250 review at 066f69ce. Two CLI cases in `tools/texpack/tests/inspect.rs` failed before the fix. Mappings after commented headers now appear in the report and NUL bytes in comments fail inspection. On Windows, `cargo test --locked --offline` passed 17 unit and 5 CLI tests, Clippy passed with warnings denied and all three texpack CTests passed. The existing Release build still failed `p3p_mpeg` and `p3p_autotest_baseline` with five other tests skipped.

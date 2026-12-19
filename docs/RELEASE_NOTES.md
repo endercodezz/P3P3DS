@@ -1,0 +1,29 @@
+# P3P3DS — Release Notes
+
+One section per version, newest first. `release.yml` publishes the section of the tagged version and the launcher shows it as *What's new*, so write for players and use full links.
+
+## 0.4.2
+
+**P3P3DS Launcher (beta)** replaces the Builder's window on Windows, Linux and macOS. It makes `p3p3ds.3dsx` from your own *Persona 3 Portable* (`ULUS-10512`) ISO; nothing from the game is in the download. You still need [devkitPro](https://devkitpro.org/wiki/Getting_Started) with its 3DS Development component.
+
+### New
+- Pages for building, mods, saves, updates, the log and settings, in English and Russian
+- The launcher updates itself from these releases
+- Send the game to the console over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) (experimental)
+- See what mods and texture packs are on the SD card, and remove them
+- Any task can be cancelled; the log can be read while it runs
+- The SD card is checked before the build, and an identical ISO is not copied again
+- Damaged texture packs are refused with a list of what is wrong ([#250](https://github.com/endercodezz/P3P3DS/pull/250))
+
+### Game
+- Mods are loaded by P3P3DS's own code; the external patch list is gone ([#231](https://github.com/endercodezz/P3P3DS/issues/231))
+- CPU arithmetic closer to the PSP: `divu`, multiply-accumulate, `vdot` and rounding ([#12](https://github.com/endercodezz/P3P3DS/issues/12))
+- Loading the same PSP module twice keeps the first one working ([#99](https://github.com/endercodezz/P3P3DS/issues/99))
+
+### Good to know
+- From the Builder 0.4.1: install the launcher, choose your ISO and build again. Saves on the SD card stay where they are.
+- The packages are not signed, so Windows and macOS ask before the first start.
+- The opening movie is still skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)), and deep floors of Tartarus can be slow ([#179](https://github.com/endercodezz/P3P3DS/issues/179)).
+- P3P3DS is now under the GPL-3.0-or-later.
+
+Thanks to everyone who contributed code and reports.

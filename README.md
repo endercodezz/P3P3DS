@@ -24,42 +24,39 @@ Bug reports help most with `sdmc:/p3p3ds/report.txt` attached (build, speed, whe
 
 ## Running on a New 3DS
 
-There is **no download of the game**: the `.3dsx` contains code generated from the game's executable, so it must never be shared. The **P3P3DS Builder** makes `p3p3ds.3dsx` from your own copy on your PC.
+There is **no download of the game**: the `.3dsx` contains code generated from the game's executable, so it must never be shared. The **P3P3DS Launcher** makes `p3p3ds.3dsx` from your own copy on your computer.
 
 You need:
 - a New 3DS / New 3DS XL / New 2DS XL with custom firmware and the Homebrew Launcher;
 - your own *Persona 3 Portable* `ULUS-10512` ISO;
 - Windows 10/11, Linux x86-64 or macOS 13+ on Apple silicon with [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its **3DS Development** component (`dkp-pacman -S 3ds-dev` on Linux and macOS).
 
-### With the P3P3DS Builder
+### With the P3P3DS Launcher (beta)
 
-The current release (0.4.1) ships the P3P3DS Builder.
+The launcher comes with 0.4.2 and replaces the Builder's window. Releases up to 0.4.1 hold the Builder instead: unpack its archive and run `P3P3DS-Builder`.
 
-1. Download `P3P3DS-Builder-<version>.zip` from [Releases](https://github.com/endercodezz/P3P3DS/releases) and unpack it.
-2. Run `P3P3DS-Builder.exe`, choose your ISO and press **Build** (devkitPro is found when installed in the usual place).
-3. Wait 5-15 minutes; an interrupted build continues where it stopped.
-4. Let the Builder copy the result to your SD card, or copy it as shown [below](#on-the-sd-card).
+1. Download the launcher from [Releases](https://github.com/endercodezz/P3P3DS/releases):
+   - Windows: `P3P3DS.Launcher-win-x64-Setup.exe`, or the `Portable.zip`;
+   - Linux x86-64: `P3P3DS.Launcher-linux-x64.AppImage` (make it executable);
+   - macOS on Apple silicon: `P3P3DS.Launcher-osx-arm64-Setup.pkg`, or the `Portable.zip`.
 
-**Coming in the next update (0.4.2): the P3P3DS Launcher (beta).** It is a new window for Windows, Linux and macOS that replaces the Builder's wizard; the console Builder stays inside it and does the actual work. Its features:
-- pages for building, mods, saves, updates, the log and settings;
-- sending the game to the console over Wi-Fi (FTP, with [ftpd](https://github.com/mtheall/ftpd) running on the console);
-- a list of the mods on the SD card, with removal;
-- English and Russian, chosen in Settings;
-- self-update from GitHub releases;
-- release notes shown in the launcher.
+   The packages are not signed, so Windows and macOS ask before the first start.
+2. Open **Build game**, choose your ISO and, if it is in the computer, the SD card. devkitPro is found when installed in the usual place; otherwise set it in **Settings**.
+3. Press **Build 3DSX** and wait 5-15 minutes; an interrupted build continues where it stopped.
+4. Press **Install to SD**, or **Send to the console** over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) running on the console, or copy the files as shown [below](#on-the-sd-card).
 
-It is not in any release yet. The code is in `platform/pc/launcher/` (C# and Avalonia, #174) and still being finished, so if you build it from source, expect rough edges.
+The launcher is in English and Russian, downloads its own updates from GitHub releases (Settings turns this off) and shows what is new in each. The package contains no game data: the launcher, the console Builder that does the work, the prebuilt 3DS runtime, the code generator and the mod tools.
 
-The Builder package contains no game data: the prebuilt 3DS runtime, the code generator and the mod tools. At start the window asks GitHub for the latest release tag and shows **Update: Builder X.Y.Z is available** when there is one (nothing is downloaded or sent; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off).
+#### The Builder in a console
 
-On Linux the Builder is a console program (`P3P3DS-Builder-<version>-linux.tar.gz`): `./P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`; devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`. On NixOS run it inside `p3p-3ds` from `shell.nix`. On a Mac with Apple silicon the same console Builder comes as `P3P3DS-Builder-<version>-macos.tar.gz`; it is not notarized, so run `xattr -dr com.apple.quarantine .` once in its folder. On Windows `--cli` runs the same build without the window. The Linux Builder asks GitHub for the latest release through the system's `curl` while it works and prints **Update: P3P3DS Builder X.Y.Z is available: <release page>** at the end of the run when there is one; without `curl` or offline it says nothing. `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
+`P3P3DS-Builder` lies beside the launcher's executable (in `current/` of the Windows portable zip; unpack the AppImage with `--appimage-extract`) and works without it: `P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`, with `--cli` on Windows. On Linux and macOS devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`; on NixOS run it inside `p3p-3ds` from `shell.nix`. It asks GitHub for the latest release and names a newer one (nothing is downloaded or sent): `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
 
 ### Move a save between a PSP or PPSSPP and P3P3DS
 
-In the Builder's **Saves** tab choose the direction.
+The launcher's **Saves** page works in both directions.
 
-- **From a PSP or PPSSPP to P3P3DS**: choose the save folder (`PSP/SAVEDATA/ULUS10512DATA00` on the memory stick or in PPSSPP; the last two digits are the slot) and your SD card, and press **Import**.
-- **From P3P3DS to a PSP or PPSSPP**: choose the save on the SD card (`p3p3ds/ms0/PSP/SAVEDATA/ULUS10512DATA00`) and the memory stick or PPSSPP's `memstick` folder, and press **Export**. The copy is encrypted as the game does it on a PSP.
+- **From a PSP or PPSSPP to P3P3DS**: choose the save folder (`PSP/SAVEDATA/ULUS10512DATA00` on the memory stick or in PPSSPP; the last two digits are the slot) and your SD card, and press **Import to SD**.
+- **From P3P3DS to a PSP or PPSSPP**: choose the save on the SD card (`p3p3ds/ms0/PSP/SAVEDATA/ULUS10512DATA00`) and the memory stick or PPSSPP's `memstick` folder, and press **Export save**. The copy is encrypted as the game does it on a PSP.
 
 In a console:
 
@@ -72,9 +69,9 @@ The save keeps its slot; rename the folder first to move it to another one. A ta
 
 ### Texture packs and mods
 
-The Builder's **Mods** tab installs into the `p3p3ds` folder of the place chosen under **Install to**: the SD card, or any folder you copy to the card's root later.
+The launcher's **Mods** page installs into the `p3p3ds` folder of the place you choose: the SD card, or any folder you copy to the card's root later. It also lists what is installed there and removes it.
 
-- **Install texture pack**: a PPSSPP pack (the folder with `textures.ini`) is converted for the 3DS into `p3p3ds/textures/` ([p3p-texpack](tools/texpack/README.md)). Run `p3p-texpack inspect <pack-dir>` to check the PNG files before installation.
+- **Install textures**: a PPSSPP pack (the folder with `textures.ini`) is converted for the 3DS into `p3p3ds/textures/` ([p3p-texpack](tools/texpack/README.md)). Run `p3p-texpack inspect <pack-dir>` to check the PNG files before installation.
 - **Install mod**: a mod folder (with `data` inside, laid out like `bind/`) or its `.cpk` is compared with your ISO and built into `p3p3ds/mods/bind/` ([p3p-cpk](tools/cpk/README.md) `bind`). Files it cannot place, such as ones inside an `.spr`, are listed and the game keeps its own copies.
 
 An installed pack or mod is replaced only after you agree, and the old one is kept as `.old`. **Open tools folder** opens the tools for the command line. In a console:
@@ -216,7 +213,7 @@ cmake --build build --target p3p3ds_builder
 python platform/pc/builder/make_release.py --version <x.y.z> --devkitpro <devkitPro folder>
 ```
 
-`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux, macOS). `python platform/pc/launcher/package.py out/P3P3DS-Builder-<version>` then wraps that folder with the launcher into the Velopack package and update feed in `out/launcher/packages/<rid>/<version>/`. It needs the .NET 10 SDK and, because the launcher is compiled with Native AOT, the system's C++ linker: Visual Studio's C++ tools on Windows, `clang` and `zlib1g-dev` on Linux, Xcode on macOS. `--previous github` (used by CI) adds a delta package against the last release. Normally CI does this; from the next release (0.4.2) it does both and publishes only the launcher packages: bump `FileVersion` in `platform/pc/builder/builder.rc` in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds and publishes the release.
+`make_release.py` needs the host build, `build/3ds/` and the mod tools (`--texpack` / `--cpk` for other paths); it writes `out/P3P3DS-Builder-<version>/` and a `.zip` (Windows) or `.tar.gz` (Linux, macOS). `python platform/pc/launcher/package.py out/P3P3DS-Builder-<version>` then wraps that folder with the launcher into the Velopack package and update feed in `out/launcher/packages/<rid>/<version>/`. It needs the .NET 10 SDK and, because the launcher is compiled with Native AOT, the system's C++ linker: Visual Studio's C++ tools on Windows, `clang` and `zlib1g-dev` on Linux, Xcode on macOS. `--previous github` (used by CI) adds a delta package against the last release. Normally CI does both and publishes only the launcher packages: bump `FileVersion` in `platform/pc/builder/builder.rc` and write the version's section of [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md) in a pull request, then tag `master` with `v<version>`; `.github/workflows/release.yml` builds, checks (`platform/pc/launcher/release_files.py`) and publishes the release. Run by hand, it does all but the publishing.
 
 ### Continuous integration
 
