@@ -1481,20 +1481,26 @@ int main() {
 
         // P3P3DS #12: the generator specializes VDOT to the _ct path.
         // Compare result bits since float equality cannot distinguish +/-0.
-        const auto check_dot = [](const float (&s)[4], const float (&t)[4], std::uint32_t expected) {
+        const auto check_dot = []<std::uint32_t N>(const float (&s)[4], const float (&t)[4], std::uint32_t expected) {
             psprecomp::AllegrexContext interpreted{};
-            interpreted.write_vfpu_vector(s, 0u, 4u);
-            interpreted.write_vfpu_vector(t, 4u, 4u);
+            interpreted.write_vfpu_vector(s, 0u, N);
+            interpreted.write_vfpu_vector(t, 4u, N);
             auto generated = interpreted;
-            interpreted.execute_vfpu_vdot(0u, 0u, 4u, 4u);
-            generated.execute_vfpu_vdot_ct<0u, 0u, 4u, 4u>();
-            require(interpreted.vfpu_scalar_bits(0u) == expected, "VDOT.Q interpreter bits");
-            require(generated.vfpu_scalar_bits(0u) == expected, "VDOT.Q AOT bits");
+            interpreted.execute_vfpu_vdot(0u, 0u, 4u, N);
+            generated.execute_vfpu_vdot_ct<0u, 0u, 4u, N>();
+            require(interpreted.vfpu_scalar_bits(0u) == expected, "VDOT interpreter bits");
+            require(generated.vfpu_scalar_bits(0u) == expected, "VDOT AOT bits");
         };
-        check_dot({-0.f, -0.f, -0.f, -0.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
-        check_dot({0.f, 0.f, 0.f, 0.f}, {-1.f, -2.f, -3.f, -4.f}, 0u);
-        check_dot({1.f, 2.f, -1.f, -2.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
-        check_dot({1.f, 2.f, 3.f, 4.f}, {-1.f, -1.f, -1.f, -1.f}, 0xC1200000u);
+        check_dot.operator()<2u>({0.f, 0.f}, {1.f, 1.f}, 0u);
+        check_dot.operator()<2u>({1.f, 1.f}, {-0.f, -0.f}, 0u);
+        check_dot.operator()<2u>({2.f, -3.f}, {3.f, 2.f}, 0u);
+        check_dot.operator()<3u>({-0.f, 0.f, -0.f}, {1.f, -1.f, 1.f}, 0u);
+        check_dot.operator()<3u>({1.f, 2.f, -3.f}, {1.f, 1.f, 1.f}, 0u);
+        check_dot.operator()<4u>({0.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
+        check_dot.operator()<4u>({-0.f, -0.f, -0.f, -0.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
+        check_dot.operator()<4u>({0.f, 0.f, 0.f, 0.f}, {-1.f, -2.f, -3.f, -4.f}, 0u);
+        check_dot.operator()<4u>({1.f, 2.f, -1.f, -2.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
+        check_dot.operator()<4u>({1.f, 2.f, 3.f, 4.f}, {-1.f, -1.f, -1.f, -1.f}, 0xC1200000u);
 
         psprecomp::AllegrexContext vhdp_context{};
         vhdp_context.eat_vfpu_prefixes();
