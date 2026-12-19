@@ -1,5 +1,13 @@
 # P3P3DS current execution state
 
+## VFPU sine and cosine with PSP bits (#257, part of #12, 2026-12-19)
+
+- `vsin`, `vcos`, `vnsin` and `vrot` used the host `sinf`/`cosf`. The interpreter, the generated code and the native leaves of the game's own sine and cosine (`profiles/p3p/config/p3p_native_trig.hpp`) now share `recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp`. It is integer code from PPSSPP f92340c (GPL-2.0-or-later; maintainer decision in `AGENTS.md` section 5).
+- [VERIFIED] All 368 inputs of pspautotests `cpu/vfpu/exact.expected` give the PSP's bits for `vsin`, `vcos` and `vnsin`. Before, 12, 104 and 12 did. `tests/test_vfpu_trig.cpp` keeps 92 of these rows and three `vrot` results in the repository, and reads the whole transcript where `references/pspautotests` is present.
+- [VERIFIED] PC microbenchmark, best of 15: `vfpu_sin` 4.47 ns against 5.52 ns for `sinf`, `vfpu_cos` 3.98 ns against 6.00 ns. [UNVERIFIED] Speed on the New 3DS.
+- [UNVERIFIED] Not run with the game: full CTest, the interpreter differential, the pspautotests programs, `--verify-bootstrap` and the 20M-dispatch runs. The local build was stopped, and CI has no game data. The event hash may differ from af75b73a..., because guest results change here; `tests/autotest_baseline.txt` is not updated.
+- Next: the local runs above, then #258.
+
 ## NaN results of the scalar FPU (#256, #259, part of #12, 2026-12-19)
 
 - [VERIFIED] At d0c80e9 the PC gave `ffc00000` for 0/0, inf/inf, inf - inf and the square root of a negative number. The PSP gives `7fc00000` (pspautotests `cpu/fpu/fpu_nan.expected`, `roundmode.expected`). The interpreter and the generated code now share `AllegrexContext::fpu_add`, `fpu_sub`, `fpu_mul`, `fpu_div` and `fpu_sqrt`. A NaN operand keeps its sign and payload, the first one if both are NaN. This also removes the dependence of `mul.s` on the operand order the compiler picks.

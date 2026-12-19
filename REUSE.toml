@@ -21,6 +21,12 @@ path = "recomp/PSPRecomp/LICENSE"
 SPDX-FileCopyrightText = "2026 PSPRecomp contributors"
 SPDX-License-Identifier = "MIT"
 
+# VFPU sine and cosine from PPSSPP, GPL 2.0 or later; the file's header names the source commit (#257).
+[[annotations]]
+path = "recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp"
+SPDX-FileCopyrightText = ["2012 PPSSPP Project", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND GPL-2.0-or-later"
+
 # C++ port of FFmpeg's ATRAC3plus decoder; each file's header names its authors
 # (third_party/atrac3plus/README.md).
 [[annotations]]

@@ -4,7 +4,8 @@
 - LICENSE is the GNU GPL v3 text from gnu.org, unchanged (no added terms).
 - LICENSES/MIT.txt keeps the MIT notice the project used before the move.
 - LICENSES/MIT.txt names the last MIT commit and credits the authors who contributed under it.
-- REUSE.toml: GPL-3.0-or-later by default, PSPRecomp GPL with MIT upstream, the ATRAC3plus module LGPL.
+- REUSE.toml: GPL-3.0-or-later by default, PSPRecomp GPL with MIT upstream, the ATRAC3plus module LGPL,
+  the VFPU sine from PPSSPP GPL-2.0-or-later with its header kept.
 - make_release.py ships every notice, the launcher package carries the same list, and the
   Cargo manifests say GPL-3.0-or-later.
 """
@@ -46,7 +47,14 @@ check(annotations.get("GPL-3.0-or-later AND MIT", {}).get("path") == "recomp/PSP
       "fork must preserve MIT alongside GPL changes")
 check(annotations.get("LGPL-2.1-or-later", {}).get("path") == "third_party/atrac3plus/**",
       "REUSE.toml: ATRAC3plus is not LGPL-2.1-or-later")
-check(set(annotations) == {"OFL-1.1", "GPL-3.0-or-later", "GPL-3.0-or-later AND MIT", "MIT", "LGPL-2.1-or-later"},
+trig = "recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp"
+check(annotations.get("GPL-3.0-or-later AND GPL-2.0-or-later", {}).get("path") == trig,
+      "REUSE.toml: the code from PPSSPP is not marked GPL-2.0-or-later")
+header = text(trig).decode()
+check("PPSSPP Project" in header and "version 2.0 or later versions" in header,
+      f"{trig}: lost PPSSPP's copyright header")
+check(set(annotations) == {"OFL-1.1", "GPL-3.0-or-later", "GPL-3.0-or-later AND MIT", "MIT", "LGPL-2.1-or-later",
+                           "GPL-3.0-or-later AND GPL-2.0-or-later"},
       f"REUSE.toml: unexpected licences {sorted(annotations)}")
 check("90b3235ec3d091d8455cf574ac102310686b0b45" in mit, "LICENSES/MIT.txt does not name the last MIT commit")
 for author in ["enderlit", "Dmitri Shimanski", "jaidynemma", "CosmoKnot-Billy"]:

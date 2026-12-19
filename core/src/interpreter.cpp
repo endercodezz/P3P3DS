@@ -89,14 +89,14 @@ float vfpu_unary(std::uint32_t operation, float v) {
     case 5u: return v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v);
     case 16u: return 1.0f / v;
     case 17u: return 1.0f / std::sqrt(v);
-    case 18u: return std::sin(v * 1.57079632679489661923f);
-    case 19u: return std::cos(v * 1.57079632679489661923f);
+    case 18u: return psprecomp::vfpu_sin(v);
+    case 19u: return psprecomp::vfpu_cos(v);
     case 20u: return std::exp2(v);
     case 21u: return std::log2(v);
     case 22u: return std::fabs(std::sqrt(v));
     case 23u: return std::asin(v) * 0.63661977236758134308f;
     case 24u: return -1.0f / v;
-    case 26u: return -std::sin(v * 1.57079632679489661923f);
+    case 26u: return psprecomp::vfpu_nsin(v);
     default: return 1.0f / std::exp2(v);
     }
 }

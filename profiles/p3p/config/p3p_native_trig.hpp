@@ -4,7 +4,6 @@
 
 #include <array>
 #include <bit>
-#include <cmath>
 
 namespace psprecomp {
 
@@ -26,8 +25,7 @@ inline void p3p_native_trig(Runtime &rt, AllegrexContext &ctx,
     ctx.write_vfpu_vector_with_destination_prefix_ct<32, 1>(scale);
     const float normalized = std::bit_cast<float>(input) *
                              std::bit_cast<float>(ctx.vfpu_scalar_bits_ct<32>());
-    const float angle = normalized * 1.57079632679489661923f;
-    const auto key = std::bit_cast<std::uint32_t>(angle);
+    const auto key = std::bit_cast<std::uint32_t>(normalized);
     struct Entry { std::uint32_t key; float result; };
     // Handle +0 before looking up a zero-initialized entry.
     // Only the game thread runs AOT on the console.
@@ -41,7 +39,7 @@ inline void p3p_native_trig(Runtime &rt, AllegrexContext &ctx,
     if (key == 0) result = Cosine ? 1.0f : 0.0f;
     else if (entry.key == key) result = entry.result;
     else {
-        result = Cosine ? std::cos(angle) : std::sin(angle);
+        result = Cosine ? vfpu_cos(normalized) : vfpu_sin(normalized);
         entry = {key, result};
     }
     ctx.set_vfpu_scalar_bits_ct<0>(std::bit_cast<std::uint32_t>(result));
