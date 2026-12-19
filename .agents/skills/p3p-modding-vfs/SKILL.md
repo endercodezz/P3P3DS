@@ -15,11 +15,11 @@ Do not assume a mod only replaces files. Identify which of these it uses:
 3. event script hook (compiled `.bf`, e.g. `p3p/Persona-3-Portable-Mod-Menu/hook/`);
 4. dialogue patch (`.bmd` message tables);
 5. font and glyph patch (font textures, character tables);
-6. EBOOT patch (CWCheat codes such as `p3p/p3p-patches/ULUS10512.ini`, or an xdelta).
+6. EBOOT patch (for example an xdelta).
 
 ## 2. The mod chain
 
-The community CWCheat "Mod Support" patch (`p3p/p3p-patches/ULUS10512.ini`, applied by the recompiler) makes the game look up files in this order; the VFS serves it. `<root>` is `sdmc:/p3p3ds` on the 3DS, and `<root>/mods/` is the PSP's `ms0:/PSP/P3P/` (PC runner: `--mods <dir>`).
+The P3P3DS profile (`profiles/p3p/config/mod_support.hpp`) registers existing layers with the guest binder in this order. Run CTest `p3p_mod_support` with a local ISO and p3p-cpk to verify actual reads. `<root>` is `sdmc:/p3p3ds` on the 3DS, and `<root>/mods/` is the PSP's `ms0:/PSP/P3P/` (PC runner: `--mods <dir>`).
 
 1. `<root>/mods/bind/<relative path>` (loose files);
 2. `<root>/mods/mod.cpk`;

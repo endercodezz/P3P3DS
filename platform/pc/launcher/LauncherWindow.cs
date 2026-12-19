@@ -1,0 +1,286 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace P3P3DS.Launcher;
+
+internal enum Screen { Home, Build, Mods, Saves, Versions, Log, Settings }
+
+// What a Browse button asks for: a folder, a file to open by extension, or where to save the build.
+internal enum Pick { Folder, Iso, Cpk, Homebrew }
+
+// The launcher window: its state, navigation and the Builder jobs. Home, Pages and Updates
+// hold the rest of the class.
+internal sealed partial class LauncherWindow : Window
+{
+    static readonly string[] Pages = Enum.GetNames<Screen>();
+    // The title screen is drawn on a fixed canvas that a Viewbox scales: menu rows, the selection
+    // bar and the quick-start card share these coordinates.
+    const double MenuWidth = 560, MenuHeight = 660, MenuTop = 196, RowHeight = 54, CardTop = 534, CardHeight = 120;
+    // Icons for the side navigation, 20 x 20.
+    static readonly string[] Icons =
+    [
+        "M2 10 L10 3 L18 10 V18 H12 V13 H8 V18 H2 Z",
+        "M10 1.5 L18.5 6 L10 10.5 L1.5 6 Z M1.5 9.5 L4 8.2 L10 11.4 L16 8.2 L18.5 9.5 L10 14 Z M1.5 13.5 L4 12.2 L10 15.4 L16 12.2 L18.5 13.5 L10 18 Z",
+        "M2 2 H8.5 V8.5 H2 Z M11.5 2 H18 V8.5 H11.5 Z M2 11.5 H8.5 V18 H2 Z M13.8 11 H15.7 V13.8 H18.5 V15.7 H15.7 V18.5 H13.8 V15.7 H11 V13.8 H13.8 Z",
+        "F0 M2 2 H15 L18 5 V18 H2 Z M5 2 V7.5 H13 V2 Z M5 11 V18 H15 V11 Z",
+        "F0 M10.5 1 A9 9 0 1 0 19 12.5 A7 7 0 0 1 10.5 1 Z",
+        "F0 M1 3 H19 V17 H1 Z M2.8 4.8 V15.2 H17.2 V4.8 Z M5 7.2 L6.2 6 L10.2 10 L6.2 14 L5 12.8 L7.8 10 Z M10.8 12.4 H15 V14 H10.8 Z",
+        "M2 4 H18 V5.6 H2 Z M2 9.2 H18 V10.8 H2 Z M2 14.4 H18 V16 H2 Z M5 2 H8 V7.6 H5 Z M12 7.2 H15 V12.8 H12 Z M7 12.4 H10 V18 H7 Z"
+    ];
+
+    readonly Classroom scene = new();
+    readonly Grid home = new(), inner = new();
+    readonly TextBlock hint = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Look.Ink, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    readonly List<Border> choices = [];
+    readonly List<TextBlock> labels = [];
+    readonly Border bar = new() { Height = RowHeight, Background = Look.Selection, RenderTransformOrigin = RelativePoint.TopLeft };
+    readonly Border barEcho = new() { Height = RowHeight, Background = Look.Accent, RenderTransformOrigin = RelativePoint.TopLeft };
+    readonly List<Button> nav = [];
+    readonly TextBlock number = Look.Heading("", 74), section = Look.Heading("", 46), subtitle = Text("", 15, Look.Muted);
+    readonly StackPanel rail = new() { Spacing = 4 };
+    readonly Control header, logo, card, keyBar, panel;
+    readonly ContentControl cardBody = new();
+    int selected = (int)Screen.Build;
+    Button? updateNow;
+    TextBlock? updateText;
+    ProgressBar? updateBar;
+    Button? restartNow;
+    bool fresh;
+    bool fetchingNotes;
+    readonly ContentControl body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+    readonly TextBlock status = Text("", 14, Look.Muted);
+    readonly ProgressBar progress = new() { Maximum = 1, Height = 3, Margin = new(40, 0, 36, 0) };
+    readonly Button cancel;
+    readonly Updates updates;
+    bool swapping;
+    readonly bool reopened;
+    readonly CancellationTokenSource lifetime = new();
+    readonly Settings config;
+    readonly bool preview;
+    CancellationTokenSource? job, motion;
+    string mod = "", pack = "", save = "", exported = "", destination = "";
+    internal Screen CurrentPage { get; private set; } = (Screen)(-1);
+    int maxSize = Product.DefaultTextureSize;
+    bool replace;
+    string? releaseNotes, notesVersion;
+
+    static TextBlock Text(string text, double size = 15, IBrush? color = null, bool strong = false) => new()
+    {
+        Text = text,
+        FontSize = size,
+        Foreground = color ?? Look.Ink,
+        TextWrapping = TextWrapping.Wrap,
+        FontWeight = strong ? FontWeight.Bold : FontWeight.Normal,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    static StackPanel Row(params Control[] children) => new StackPanel
+    { Orientation = Orientation.Horizontal, Spacing = 12 }.With(children);
+    static StackPanel Column(params Control[] children) => new StackPanel { Spacing = 12 }.With(children);
+    static Grid Pair(Control left, Control right)
+    {
+        Grid.SetColumn(right, 1);
+        return new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 14, Children = { left, right } };
+    }
+
+    Button ActionButton(string label, Action click, string kind = "")
+    {
+        var button = new Button { Content = label };
+        button.Classes.Add("act");
+        if (kind.Length > 0) button.Classes.Add(kind);
+        button.Click += (_, _) => { try { click(); } catch (Exception ex) { ShowError(ex); } };
+        return button;
+    }
+
+    public LauncherWindow(bool preview = false) : this(preview, null, null) { }
+
+    // A language switch reopens the window with the same settings and update state.
+    LauncherWindow(bool preview, Updates? shared, Settings? settings)
+    {
+        this.preview = preview;
+        updates = shared ?? new();
+        updates.Refresh = RefreshUpdates;
+        reopened = shared != null;
+        Title = T("Title");
+        Width = 1200; Height = 720; MinWidth = 900; MinHeight = 590;
+        Background = Look.Night;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        try { config = settings ?? (preview ? new() : Settings.Load()); }
+        catch (Exception ex) { config = new(); ShowError(ex); }
+        Motion.Enabled = config.Motion && !preview;
+        cancel = ActionButton(T("Cancel"), () => job?.Cancel(), "danger");
+        cancel.IsVisible = false;
+        (logo, card, keyBar) = BuildHome();
+        (header, panel) = BuildInner();
+        Content = new Grid { Children = { scene, home, inner } };
+        Navigate(Screen.Home);
+        // Tunnel: the title menu owns the arrows even when a card button has focus.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            bool onButton = FocusManager?.GetFocusedElement() is Button;
+            if (e.Key == Key.Escape && job == null)
+            {
+                if (CurrentPage == Screen.Home) Close(); else Navigate(Screen.Home);
+                e.Handled = true;
+            }
+            else if (CurrentPage == Screen.Home && (e.Key is Key.Down or Key.Up || (e.Key == Key.Enter && !onButton)))
+            {
+                if (e.Key == Key.Enter) Navigate((Screen)selected);
+                else Select(1 + (selected - 1 + choices.Count + (e.Key == Key.Down ? 1 : -1)) % choices.Count);
+                e.Handled = true;
+            }
+            else if (CurrentPage != Screen.Home && e.Key == Key.Tab && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                var step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1;
+                Navigate((Screen)(1 + ((int)CurrentPage - 1 + step + Pages.Length - 1) % (Pages.Length - 1)));
+                e.Handled = true;
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Opened += (_, _) =>
+        {
+            if (preview || reopened) return;
+            // First start after an update: offer its release notes once.
+            if (config.Seen != Product.Version)
+            {
+                fresh = config.Seen.Length > 0;
+                config.Seen = Product.Version;
+                try { config.Save(); } catch (Exception ex) { ShowError(ex); }
+                if (fresh) Done(T("UpdatedTo", Product.Version));
+                RefreshUpdates();
+            }
+            if (config.AutoUpdate) _ = updates.Check();
+        };
+        Closing += (_, e) =>
+        {
+            if (preview || swapping) return;
+            if (job != null) { e.Cancel = true; status.Text = T("Busy"); return; }
+            try { config.Save(); }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        Closed += (_, _) =>
+        {
+            lifetime.Cancel();
+            lifetime.Dispose();
+            StopMotion();
+            if (swapping) return;
+            updates.Stop();
+            if (!preview)
+                try { updates.ApplyOnExit(); }
+                catch (Exception ex) { ShowError(ex); }
+        };
+    }
+
+    void StopMotion()
+    {
+        motion?.Cancel();
+        motion?.Dispose();
+        motion = null;
+    }
+
+    internal bool ClosedForUpdates => lifetime.IsCancellationRequested;
+
+    internal void Navigate(Screen index)
+    {
+        if (job != null) return;
+        var previous = CurrentPage;
+        bool changed = index != previous;
+        if (changed)
+        {
+            replace = false;
+            status.Text = "";
+            status.Foreground = Look.Muted;
+            progress.Value = 0;
+        }
+        CurrentPage = index;
+        bool atHome = CurrentPage == Screen.Home;
+        home.IsVisible = atHome;
+        inner.IsVisible = !atHome;
+        scene.IsVisible = atHome;
+        scene.Animated = atHome && Motion.Enabled;
+        for (int i = 0; i < nav.Count; i++) nav[i].Classes.Set("selected", i == (int)CurrentPage);
+        if (atHome)
+        {
+            body.Content = null;
+            RefreshCard();
+            Select(selected);
+        }
+        else
+        {
+            number.Text = ((int)CurrentPage).ToString("00");
+            section.Text = T(CurrentPage.ToString()).ToUpperInvariant();
+            subtitle.Text = T(CurrentPage + "Hint");
+            body.Content = Page();
+        }
+        if (!changed) return;
+        StopMotion();
+        motion = new CancellationTokenSource();
+        var token = motion.Token;
+        if (atHome)
+        {
+            Motion.Enter(logo, token, y: -10, duration: 200);
+            for (int i = 0; i < choices.Count; i++) Motion.Enter(choices[i], token, x: 16, duration: 180, delay: i * 20);
+            Motion.Enter(card, token, y: 10, duration: 200, delay: 80);
+        }
+        else Motion.Enter(body, token, y: 10, duration: 160);
+    }
+
+    void ShowError(Exception ex) { status.Foreground = Look.Error; status.Text = ex.Message; }
+    void Done(string text) { status.Foreground = Look.Mint; status.Text = text; }
+
+    async Task Run(Request request, bool installOnly = false)
+    {
+        if (job != null) return;
+        var overwrite = replace;
+        replace = false;
+        using var cts = new CancellationTokenSource();
+        job = cts;
+        status.Foreground = Look.Accent; progress.Value = 0;
+        progress.IsIndeterminate = true;
+        status.Text = T("Preparing");
+        cancel.IsVisible = request.Kind == TaskKind.Build;
+        body.IsEnabled = false;
+        rail.IsEnabled = false;
+        try
+        {
+            config.Save();
+            if (!installOnly)
+            {
+                var result = await Builder.Run(config, request, (step, fraction) =>
+                {
+                    progress.IsIndeterminate = false;
+                    progress.Value = fraction;
+                    status.Text = T("Seconds", step, fraction);
+                }, cts.Token);
+                Done(T("Finished", result.Output));
+            }
+            if (installOnly || (request.Kind == TaskKind.Build && config.CopyToSd))
+            {
+                status.Foreground = Look.Accent;
+                status.Text = T("Copying");
+                await Builder.Install(config, overwrite, cts.Token);
+                Done(T("InstalledSD"));
+            }
+            progress.Value = 1;
+        }
+        catch (OperationCanceledException) { progress.Value = 0; status.Foreground = Look.Muted; status.Text = T("Cancelled"); }
+        catch (Exception ex) { ShowError(ex); }
+        finally
+        {
+            progress.IsIndeterminate = false;
+            job = null; cancel.IsVisible = false; body.IsEnabled = true; rail.IsEnabled = true;
+            Navigate(CurrentPage);
+        }
+    }
+
+}
+
+internal static class Layout
+{
+    internal static StackPanel With(this StackPanel panel, Control[] children)
+    {
+        foreach (var control in children) panel.Children.Add(control);
+        return panel;
+    }
+}

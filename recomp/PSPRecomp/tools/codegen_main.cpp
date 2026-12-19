@@ -25,6 +25,9 @@
 
 // P3P3DS: cleared by --no-transfer-records (see main).
 bool g_record_transfers = true;
+std::vector<std::uint32_t> g_extra_entries;
+// Experimental S1 register lowering, disabled for traced or diagnostic code.
+bool g_local_integer_leaves = false;
 // P3P3DS: --block-trace (diagnostic builds only): every generated block stores
 // its guest address in psp_host_block for the New 3DS sampler.
 bool g_block_trace = false;
@@ -150,7 +153,27 @@ void load_native_leaves(const std::filesystem::path &path) {
     }
 }
 
-std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t pc) {
+// History of the retired lower_constant_gpr_writes pass:
+// P3P3DS: build the result in a separate buffer. The original in-place
+// text.replace() was O(n^2) and did not finish for whole-.text units.
+//
+// P3P3DS: choose the destination while the decoded register is still known.
+// Both forms close with ")" after the expression. A write to $zero must
+// still evaluate its operand (including guest memory reads and faults).
+enum class GprMode { Checked, Direct, Local };
+
+std::string local_gpr(std::uint32_t index) {
+    return index ? "g" + std::to_string(index) : "0u";
+}
+
+std::string gpr_write(std::uint32_t index, GprMode mode) {
+    if (mode == GprMode::Checked || index >= 32u)
+        return "ctx.set_gpr(" + std::to_string(index) + ", ";
+    return index == 0u ? "(void)(" : (mode == GprMode::Local ? local_gpr(index) : reg(index)) + " = (";
+}
+
+std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t pc, GprMode mode = GprMode::Direct) {
+    const auto reg = mode == GprMode::Local ? local_gpr : ::reg;
     const auto imm = static_cast<std::int32_t>(d.immediate);
     const auto uimm = static_cast<std::uint16_t>(d.immediate);
     std::ostringstream out;
@@ -167,77 +190,77 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
     case psprecomp::OpcodeKind::Cache:
         out << psprecomp::codegen::memory_ordering_statement(d.kind);
         break;
-    case psprecomp::OpcodeKind::Addiu: out << "    ctx.set_gpr(" << d.rt << ", " << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "));\n"; break;
-    case psprecomp::OpcodeKind::Slti: out << "    ctx.set_gpr(" << d.rt << ", static_cast<std::int32_t>(" << reg(d.rs) << ") < " << imm << " ? 1u : 0u);\n"; break;
-    case psprecomp::OpcodeKind::Sltiu: out << "    ctx.set_gpr(" << d.rt << ", " << reg(d.rs) << " < static_cast<std::uint32_t>(" << imm << ") ? 1u : 0u);\n"; break;
-    case psprecomp::OpcodeKind::Andi: out << "    ctx.set_gpr(" << d.rt << ", " << reg(d.rs) << " & " << uimm << "u);\n"; break;
-    case psprecomp::OpcodeKind::Ori: out << "    ctx.set_gpr(" << d.rt << ", " << reg(d.rs) << " | " << uimm << "u);\n"; break;
-    case psprecomp::OpcodeKind::Xori: out << "    ctx.set_gpr(" << d.rt << ", " << reg(d.rs) << " ^ " << uimm << "u);\n"; break;
-    case psprecomp::OpcodeKind::Lui: out << "    ctx.set_gpr(" << d.rt << ", " << uimm << "u << 16u);\n"; break;
+    case psprecomp::OpcodeKind::Addiu: out << "    " << gpr_write(d.rt, mode) << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "));\n"; break;
+    case psprecomp::OpcodeKind::Slti: out << "    " << gpr_write(d.rt, mode) << "static_cast<std::int32_t>(" << reg(d.rs) << ") < " << imm << " ? 1u : 0u);\n"; break;
+    case psprecomp::OpcodeKind::Sltiu: out << "    " << gpr_write(d.rt, mode) << reg(d.rs) << " < static_cast<std::uint32_t>(" << imm << ") ? 1u : 0u);\n"; break;
+    case psprecomp::OpcodeKind::Andi: out << "    " << gpr_write(d.rt, mode) << reg(d.rs) << " & " << uimm << "u);\n"; break;
+    case psprecomp::OpcodeKind::Ori: out << "    " << gpr_write(d.rt, mode) << reg(d.rs) << " | " << uimm << "u);\n"; break;
+    case psprecomp::OpcodeKind::Xori: out << "    " << gpr_write(d.rt, mode) << reg(d.rs) << " ^ " << uimm << "u);\n"; break;
+    case psprecomp::OpcodeKind::Lui: out << "    " << gpr_write(d.rt, mode) << uimm << "u << 16u);\n"; break;
     case psprecomp::OpcodeKind::Add:
         out << "    { const bool signed_ok = ctx.execute_signed_add(" << d.rd << "u, " << d.rs << "u, " << d.rt
             << "u);\n"
             << "      if (!signed_ok) { rt.arithmetic_overflow(" << psprecomp::hex32(pc) << "u, "
             << psprecomp::hex32(d.word) << "u); return; } }\n";
         break;
-    case psprecomp::OpcodeKind::Addu: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << " + " << reg(d.rt) << ");\n"; break;
+    case psprecomp::OpcodeKind::Addu: out << "    " << gpr_write(d.rd, mode) << reg(d.rs) << " + " << reg(d.rt) << ");\n"; break;
     case psprecomp::OpcodeKind::Sub:
         out << "    { const bool signed_ok = ctx.execute_signed_sub(" << d.rd << "u, " << d.rs << "u, " << d.rt
             << "u);\n"
             << "      if (!signed_ok) { rt.arithmetic_overflow(" << psprecomp::hex32(pc) << "u, "
             << psprecomp::hex32(d.word) << "u); return; } }\n";
         break;
-    case psprecomp::OpcodeKind::Subu: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << " - " << reg(d.rt) << ");\n"; break;
-    case psprecomp::OpcodeKind::And: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << " & " << reg(d.rt) << ");\n"; break;
-    case psprecomp::OpcodeKind::Or: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << " | " << reg(d.rt) << ");\n"; break;
-    case psprecomp::OpcodeKind::Xor: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << " ^ " << reg(d.rt) << ");\n"; break;
-    case psprecomp::OpcodeKind::Nor: out << "    ctx.set_gpr(" << d.rd << ", ~(" << reg(d.rs) << " | " << reg(d.rt) << "));\n"; break;
-    case psprecomp::OpcodeKind::Slt: out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::int32_t>(" << reg(d.rs) << ") < static_cast<std::int32_t>(" << reg(d.rt) << ") ? 1u : 0u);\n"; break;
-    case psprecomp::OpcodeKind::Sltu: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << " < " << reg(d.rt) << " ? 1u : 0u);\n"; break;
-    case psprecomp::OpcodeKind::Max: out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::int32_t>(" << reg(d.rs) << ") > static_cast<std::int32_t>(" << reg(d.rt) << ") ? " << reg(d.rs) << " : " << reg(d.rt) << ");\n"; break;
-    case psprecomp::OpcodeKind::Min: out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::int32_t>(" << reg(d.rs) << ") < static_cast<std::int32_t>(" << reg(d.rt) << ") ? " << reg(d.rs) << " : " << reg(d.rt) << ");\n"; break;
+    case psprecomp::OpcodeKind::Subu: out << "    " << gpr_write(d.rd, mode) << reg(d.rs) << " - " << reg(d.rt) << ");\n"; break;
+    case psprecomp::OpcodeKind::And: out << "    " << gpr_write(d.rd, mode) << reg(d.rs) << " & " << reg(d.rt) << ");\n"; break;
+    case psprecomp::OpcodeKind::Or: out << "    " << gpr_write(d.rd, mode) << reg(d.rs) << " | " << reg(d.rt) << ");\n"; break;
+    case psprecomp::OpcodeKind::Xor: out << "    " << gpr_write(d.rd, mode) << reg(d.rs) << " ^ " << reg(d.rt) << ");\n"; break;
+    case psprecomp::OpcodeKind::Nor: out << "    " << gpr_write(d.rd, mode) << "~(" << reg(d.rs) << " | " << reg(d.rt) << "));\n"; break;
+    case psprecomp::OpcodeKind::Slt: out << "    " << gpr_write(d.rd, mode) << "static_cast<std::int32_t>(" << reg(d.rs) << ") < static_cast<std::int32_t>(" << reg(d.rt) << ") ? 1u : 0u);\n"; break;
+    case psprecomp::OpcodeKind::Sltu: out << "    " << gpr_write(d.rd, mode) << reg(d.rs) << " < " << reg(d.rt) << " ? 1u : 0u);\n"; break;
+    case psprecomp::OpcodeKind::Max: out << "    " << gpr_write(d.rd, mode) << "static_cast<std::int32_t>(" << reg(d.rs) << ") > static_cast<std::int32_t>(" << reg(d.rt) << ") ? " << reg(d.rs) << " : " << reg(d.rt) << ");\n"; break;
+    case psprecomp::OpcodeKind::Min: out << "    " << gpr_write(d.rd, mode) << "static_cast<std::int32_t>(" << reg(d.rs) << ") < static_cast<std::int32_t>(" << reg(d.rt) << ") ? " << reg(d.rs) << " : " << reg(d.rt) << ");\n"; break;
     case psprecomp::OpcodeKind::Movz:
-        out << "    if (" << reg(d.rt) << " == 0u) ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << ");\n";
+        out << "    if (" << reg(d.rt) << " == 0u) " << gpr_write(d.rd, mode) << reg(d.rs) << ");\n";
         break;
     case psprecomp::OpcodeKind::Movn:
-        out << "    if (" << reg(d.rt) << " != 0u) ctx.set_gpr(" << d.rd << ", " << reg(d.rs) << ");\n";
+        out << "    if (" << reg(d.rt) << " != 0u) " << gpr_write(d.rd, mode) << reg(d.rs) << ");\n";
         break;
-    case psprecomp::OpcodeKind::Sll: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rt) << " << " << d.sa << "u);\n"; break;
-    case psprecomp::OpcodeKind::Srl: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rt) << " >> " << d.sa << "u);\n"; break;
-    case psprecomp::OpcodeKind::Sra: out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::uint32_t>(static_cast<std::int32_t>(" << reg(d.rt) << ") >> " << d.sa << "u));\n"; break;
-    case psprecomp::OpcodeKind::Rotr: out << "    ctx.set_gpr(" << d.rd << ", std::rotr(" << reg(d.rt) << ", " << d.sa << "));\n"; break;
-    case psprecomp::OpcodeKind::Sllv: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rt) << " << (" << reg(d.rs) << " & 31u));\n"; break;
-    case psprecomp::OpcodeKind::Srlv: out << "    ctx.set_gpr(" << d.rd << ", " << reg(d.rt) << " >> (" << reg(d.rs) << " & 31u));\n"; break;
-    case psprecomp::OpcodeKind::Srav: out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::uint32_t>(static_cast<std::int32_t>(" << reg(d.rt) << ") >> (" << reg(d.rs) << " & 31u)));\n"; break;
-    case psprecomp::OpcodeKind::Rotrv: out << "    ctx.set_gpr(" << d.rd << ", std::rotr(" << reg(d.rt) << ", static_cast<int>(" << reg(d.rs) << " & 31u)));\n"; break;
+    case psprecomp::OpcodeKind::Sll: out << "    " << gpr_write(d.rd, mode) << reg(d.rt) << " << " << d.sa << "u);\n"; break;
+    case psprecomp::OpcodeKind::Srl: out << "    " << gpr_write(d.rd, mode) << reg(d.rt) << " >> " << d.sa << "u);\n"; break;
+    case psprecomp::OpcodeKind::Sra: out << "    " << gpr_write(d.rd, mode) << "static_cast<std::uint32_t>(static_cast<std::int32_t>(" << reg(d.rt) << ") >> " << d.sa << "u));\n"; break;
+    case psprecomp::OpcodeKind::Rotr: out << "    " << gpr_write(d.rd, mode) << "std::rotr(" << reg(d.rt) << ", " << d.sa << "));\n"; break;
+    case psprecomp::OpcodeKind::Sllv: out << "    " << gpr_write(d.rd, mode) << reg(d.rt) << " << (" << reg(d.rs) << " & 31u));\n"; break;
+    case psprecomp::OpcodeKind::Srlv: out << "    " << gpr_write(d.rd, mode) << reg(d.rt) << " >> (" << reg(d.rs) << " & 31u));\n"; break;
+    case psprecomp::OpcodeKind::Srav: out << "    " << gpr_write(d.rd, mode) << "static_cast<std::uint32_t>(static_cast<std::int32_t>(" << reg(d.rt) << ") >> (" << reg(d.rs) << " & 31u)));\n"; break;
+    case psprecomp::OpcodeKind::Rotrv: out << "    " << gpr_write(d.rd, mode) << "std::rotr(" << reg(d.rt) << ", static_cast<int>(" << reg(d.rs) << " & 31u)));\n"; break;
     case psprecomp::OpcodeKind::Clz:
-        out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::uint32_t>(std::countl_zero(" << reg(d.rs) << ")));\n";
+        out << "    " << gpr_write(d.rd, mode) << "static_cast<std::uint32_t>(std::countl_zero(" << reg(d.rs) << ")));\n";
         break;
     case psprecomp::OpcodeKind::Clo:
-        out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::uint32_t>(std::countl_one(" << reg(d.rs) << ")));\n";
+        out << "    " << gpr_write(d.rd, mode) << "static_cast<std::uint32_t>(std::countl_one(" << reg(d.rs) << ")));\n";
         break;
     case psprecomp::OpcodeKind::Ext: {
         const std::uint32_t size = d.rd + 1u;
         const std::uint32_t mask = size == 32u ? 0xFFFFFFFFu : ((1u << size) - 1u);
-        out << "    ctx.set_gpr(" << d.rt << ", (" << reg(d.rs) << " >> " << d.sa << "u) & " << psprecomp::hex32(mask) << "u);\n";
+        out << "    " << gpr_write(d.rt, mode) << "(" << reg(d.rs) << " >> " << d.sa << "u) & " << psprecomp::hex32(mask) << "u);\n";
         break;
     }
     case psprecomp::OpcodeKind::Ins: {
         const std::uint32_t size = d.rd >= d.sa ? d.rd - d.sa + 1u : 0u;
         const std::uint32_t source_mask = size == 32u ? 0xFFFFFFFFu : (size == 0u ? 0u : ((1u << size) - 1u));
         const std::uint32_t destination_mask = source_mask << d.sa;
-        out << "    ctx.set_gpr(" << d.rt << ", (" << reg(d.rt) << " & ~" << psprecomp::hex32(destination_mask)
+        out << "    " << gpr_write(d.rt, mode) << "(" << reg(d.rt) << " & ~" << psprecomp::hex32(destination_mask)
             << "u) | ((" << reg(d.rs) << " & " << psprecomp::hex32(source_mask) << "u) << " << d.sa << "u));\n";
         break;
     }
     case psprecomp::OpcodeKind::Seb:
-        out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(" << reg(d.rt) << "))));\n";
+        out << "    " << gpr_write(d.rd, mode) << "static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(" << reg(d.rt) << "))));\n";
         break;
     case psprecomp::OpcodeKind::Seh:
-        out << "    ctx.set_gpr(" << d.rd << ", static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(" << reg(d.rt) << "))));\n";
+        out << "    " << gpr_write(d.rd, mode) << "static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(" << reg(d.rt) << "))));\n";
         break;
     case psprecomp::OpcodeKind::Bitrev:
-        out << "    ctx.set_gpr(" << d.rd << ", [](std::uint32_t value) { "
+        out << "    " << gpr_write(d.rd, mode) << "[](std::uint32_t value) { "
                "value = ((value >> 1u) & 0x55555555u) | ((value & 0x55555555u) << 1u); "
                "value = ((value >> 2u) & 0x33333333u) | ((value & 0x33333333u) << 2u); "
                "value = ((value >> 4u) & 0x0F0F0F0Fu) | ((value & 0x0F0F0F0Fu) << 4u); "
@@ -245,27 +268,27 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
                "return (value >> 16u) | (value << 16u); }(" << reg(d.rt) << "));\n";
         break;
     case psprecomp::OpcodeKind::Wsbh:
-        out << "    ctx.set_gpr(" << d.rd << ", ((" << reg(d.rt) << " & 0x00FF00FFu) << 8u) | ((" << reg(d.rt) << " & 0xFF00FF00u) >> 8u));\n";
+        out << "    " << gpr_write(d.rd, mode) << "((" << reg(d.rt) << " & 0x00FF00FFu) << 8u) | ((" << reg(d.rt) << " & 0xFF00FF00u) >> 8u));\n";
         break;
     case psprecomp::OpcodeKind::Wsbw:
-        out << "    ctx.set_gpr(" << d.rd << ", ((" << reg(d.rt) << " & 0x000000FFu) << 24u) | ((" << reg(d.rt) << " & 0x0000FF00u) << 8u) | ((" << reg(d.rt) << " & 0x00FF0000u) >> 8u) | ((" << reg(d.rt) << " & 0xFF000000u) >> 24u));\n";
+        out << "    " << gpr_write(d.rd, mode) << "((" << reg(d.rt) << " & 0x000000FFu) << 24u) | ((" << reg(d.rt) << " & 0x0000FF00u) << 8u) | ((" << reg(d.rt) << " & 0x00FF0000u) >> 8u) | ((" << reg(d.rt) << " & 0xFF000000u) >> 24u));\n";
         break;
-    case psprecomp::OpcodeKind::Lw: out << "    ctx.set_gpr(" << d.rt << ", rt.memory().aot_load32(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << ")));\n"; break;
-    case psprecomp::OpcodeKind::Lwl: out << "    ctx.set_gpr(" << d.rt << ", rt.memory().aot_load_word_left(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), " << reg(d.rt) << "));\n"; break;
-    case psprecomp::OpcodeKind::Lwr: out << "    ctx.set_gpr(" << d.rt << ", rt.memory().aot_load_word_right(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), " << reg(d.rt) << "));\n"; break;
+    case psprecomp::OpcodeKind::Lw: out << "    " << gpr_write(d.rt, mode) << "rt.memory().aot_load32(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << ")));\n"; break;
+    case psprecomp::OpcodeKind::Lwl: out << "    " << gpr_write(d.rt, mode) << "rt.memory().aot_load_word_left(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), " << reg(d.rt) << "));\n"; break;
+    case psprecomp::OpcodeKind::Lwr: out << "    " << gpr_write(d.rt, mode) << "rt.memory().aot_load_word_right(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), " << reg(d.rt) << "));\n"; break;
     case psprecomp::OpcodeKind::Sw: out << "    rt.memory().aot_store32(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), " << reg(d.rt) << ");\n"; break;
     case psprecomp::OpcodeKind::Swl: out << "    rt.memory().aot_store_word_left(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), " << reg(d.rt) << ");\n"; break;
     case psprecomp::OpcodeKind::Swr: out << "    rt.memory().aot_store_word_right(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), " << reg(d.rt) << ");\n"; break;
-    case psprecomp::OpcodeKind::Lh: out << "    ctx.set_gpr(" << d.rt << ", static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(rt.memory().aot_load16(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "))))));\n"; break;
-    case psprecomp::OpcodeKind::Lhu: out << "    ctx.set_gpr(" << d.rt << ", rt.memory().aot_load16(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << ")));\n"; break;
+    case psprecomp::OpcodeKind::Lh: out << "    " << gpr_write(d.rt, mode) << "static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(rt.memory().aot_load16(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "))))));\n"; break;
+    case psprecomp::OpcodeKind::Lhu: out << "    " << gpr_write(d.rt, mode) << "rt.memory().aot_load16(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << ")));\n"; break;
     case psprecomp::OpcodeKind::Sh: out << "    rt.memory().aot_store16(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), static_cast<std::uint16_t>(" << reg(d.rt) << "));\n"; break;
-    case psprecomp::OpcodeKind::Lb: out << "    ctx.set_gpr(" << d.rt << ", static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(rt.memory().aot_load8(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "))))));\n"; break;
-    case psprecomp::OpcodeKind::Lbu: out << "    ctx.set_gpr(" << d.rt << ", rt.memory().aot_load8(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << ")));\n"; break;
+    case psprecomp::OpcodeKind::Lb: out << "    " << gpr_write(d.rt, mode) << "static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(rt.memory().aot_load8(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "))))));\n"; break;
+    case psprecomp::OpcodeKind::Lbu: out << "    " << gpr_write(d.rt, mode) << "rt.memory().aot_load8(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << ")));\n"; break;
     case psprecomp::OpcodeKind::Sb: out << "    rt.memory().aot_store8(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), static_cast<std::uint8_t>(" << reg(d.rt) << "));\n"; break;
     case psprecomp::OpcodeKind::Lwc1: out << "    ctx.fpr[" << d.rt << "] = std::bit_cast<float>(rt.memory().aot_load32(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << ")));\n"; break;
     case psprecomp::OpcodeKind::Swc1: out << "    rt.memory().aot_store32(" << reg(d.rs) << " + static_cast<std::uint32_t>(" << imm << "), std::bit_cast<std::uint32_t>(ctx.fpr[" << d.rt << "]));\n"; break;
-    case psprecomp::OpcodeKind::Mfhi: out << "    ctx.set_gpr(" << d.rd << ", ctx.hi);\n"; break;
-    case psprecomp::OpcodeKind::Mflo: out << "    ctx.set_gpr(" << d.rd << ", ctx.lo);\n"; break;
+    case psprecomp::OpcodeKind::Mfhi: out << "    " << gpr_write(d.rd, mode) << "ctx.hi);\n"; break;
+    case psprecomp::OpcodeKind::Mflo: out << "    " << gpr_write(d.rd, mode) << "ctx.lo);\n"; break;
     case psprecomp::OpcodeKind::Mthi: out << "    ctx.hi = " << reg(d.rs) << ";\n"; break;
     case psprecomp::OpcodeKind::Mtlo: out << "    ctx.lo = " << reg(d.rs) << ";\n"; break;
     case psprecomp::OpcodeKind::Mult:
@@ -298,27 +321,26 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
     case psprecomp::OpcodeKind::Divu:
         if (d.rt == 0u) {
             out << "    { const std::uint32_t dividend = " << reg(d.rs) << "; "
-                << "ctx.lo = 0xFFFFFFFFu; ctx.hi = dividend; }\n";
+                << "ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend; }\n";
         } else {
             out << "    { const std::uint32_t dividend = " << reg(d.rs) << "; const std::uint32_t divisor = " << reg(d.rt) << "; "
-                << "if (divisor == 0u) { ctx.lo = 0xFFFFFFFFu; ctx.hi = dividend; } "
+                << "if (divisor == 0u) { ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend; } "
                 << "else { ctx.lo = dividend / divisor; ctx.hi = dividend % divisor; } }\n";
         }
         break;
     case psprecomp::OpcodeKind::Madd:
-        out << "    { const std::int64_t acc = static_cast<std::int64_t>((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) + "
-            << "static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rs) << ")) * static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rt) << ")); "
-            << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(static_cast<std::uint64_t>(acc) >> 32u); }\n";
+    case psprecomp::OpcodeKind::Msub:
+        // P3P3DS: signed 32x32 product, unsigned HI:LO accumulation (#12).
+        out << "    { const std::int64_t product = static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rs)
+            << ")) * static_cast<std::int32_t>(" << reg(d.rt) << "); "
+            << "const std::uint64_t acc = ((static_cast<std::uint64_t>(ctx.hi) << 32u) | ctx.lo) "
+            << (d.kind == psprecomp::OpcodeKind::Madd ? "+" : "-") << " static_cast<std::uint64_t>(product); "
+            << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(acc >> 32u); }\n";
         break;
     case psprecomp::OpcodeKind::Maddu:
         out << "    { const std::uint64_t acc = ((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) + "
             << "static_cast<std::uint64_t>(" << reg(d.rs) << ") * static_cast<std::uint64_t>(" << reg(d.rt) << "); "
             << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(acc >> 32u); }\n";
-        break;
-    case psprecomp::OpcodeKind::Msub:
-        out << "    { const std::int64_t acc = static_cast<std::int64_t>((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) - "
-            << "static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rs) << ")) * static_cast<std::int64_t>(static_cast<std::int32_t>(" << reg(d.rt) << ")); "
-            << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(static_cast<std::uint64_t>(acc) >> 32u); }\n";
         break;
     case psprecomp::OpcodeKind::Msubu:
         out << "    { const std::uint64_t acc = ((static_cast<std::uint64_t>(ctx.hi) << 32u) | static_cast<std::uint64_t>(ctx.lo)) - "
@@ -326,13 +348,13 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
             << "ctx.lo = static_cast<std::uint32_t>(acc); ctx.hi = static_cast<std::uint32_t>(acc >> 32u); }\n";
         break;
     case psprecomp::OpcodeKind::Mfc1:
-        out << "    ctx.set_gpr(" << d.rt << ", std::bit_cast<std::uint32_t>(ctx.fpr[" << d.rd << "]));\n";
+        out << "    " << gpr_write(d.rt, mode) << "std::bit_cast<std::uint32_t>(ctx.fpr[" << d.rd << "]));\n";
         break;
     case psprecomp::OpcodeKind::Mtc1:
         out << "    ctx.fpr[" << d.rd << "] = std::bit_cast<float>(" << reg(d.rt) << ");\n";
         break;
     case psprecomp::OpcodeKind::Cfc1:
-        if (d.rd == 31u) out << "    ctx.set_gpr(" << d.rt << ", ctx.fcr31);\n";
+        if (d.rd == 31u) out << "    " << gpr_write(d.rt, mode) << "ctx.fcr31);\n";
         else out << "    rt.unsupported(" << psprecomp::hex32(pc) << "u, " << psprecomp::hex32(d.word) << "u, \"unsupported CFC1 control register\"); return;\n";
         break;
     case psprecomp::OpcodeKind::Ctc1:
@@ -531,7 +553,7 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
         out << "    ctx.set_vfpu_scalar_bits(" << (d.word & 0xFFu) << "u, " << reg(d.rt) << ");\n";
         break;
     case psprecomp::OpcodeKind::Mfv:
-        out << "    ctx.set_gpr(" << d.rt << ", ctx.vfpu_scalar_bits(" << (d.word & 0xFFu) << "u));\n";
+        out << "    " << gpr_write(d.rt, mode) << "ctx.vfpu_scalar_bits(" << (d.word & 0xFFu) << "u));\n";
         break;
     case psprecomp::OpcodeKind::VmidT: {
         const std::uint32_t size_code = ((d.word >> 7u) & 1u) | (((d.word >> 15u) & 1u) << 1u);
@@ -897,7 +919,8 @@ bool is_link_branch(psprecomp::OpcodeKind kind) {
     return kind == K::Bltzal || kind == K::Bgezal || kind == K::Bltzall || kind == K::Bgezall;
 }
 
-std::string branch_condition(const psprecomp::DecodedInstruction &d) {
+std::string branch_condition(const psprecomp::DecodedInstruction &d, GprMode mode = GprMode::Direct) {
+    const auto reg = mode == GprMode::Local ? local_gpr : ::reg;
     using K = psprecomp::OpcodeKind;
     switch (d.kind) {
     case K::Beq: case K::Beql: return reg(d.rs) + " == " + reg(d.rt);
@@ -1091,7 +1114,7 @@ constexpr std::uint32_t kWordCopyPacketInstructions = 16u;
 constexpr std::uint32_t kWordCopyPacketBytes = kWordCopyPacketInstructions * 4u;
 bool emit_aligned_word_copy_packet(std::ostringstream &body, const psprecomp::GuestMemory &memory,
                                    const std::set<std::uint32_t> &instructions,
-                                   const std::set<std::uint32_t> &entries, std::uint32_t pc) {
+                                   const std::set<std::uint32_t> &entries, std::uint32_t pc, GprMode mode = GprMode::Direct) {
     if (g_record_transfers || pc > std::numeric_limits<std::uint32_t>::max() - kWordCopyPacketBytes)
         return false;
     const auto first = memory.load32(pc);
@@ -1146,7 +1169,7 @@ bool emit_aligned_word_copy_packet(std::ostringstream &body, const psprecomp::Gu
          << "    {\n";
     for (std::uint32_t i = 0u; i < kWordCopyPacketInstructions; ++i) {
         const auto address = pc + i * 4u;
-        body << emit_regular(psprecomp::decode_allegrex(memory.load32(address)), address);
+        body << emit_regular(psprecomp::decode_allegrex(memory.load32(address)), address, mode);
     }
     body << "    }\n"
          << "    }\n";
@@ -1158,7 +1181,7 @@ bool emit_aligned_word_copy_packet(std::ostringstream &body, const psprecomp::Gu
 // and the scalar path for watchpoints, VRAM and partial memory faults.
 std::uint32_t emit_stack_packet(std::ostringstream &body, const psprecomp::GuestMemory &memory,
                                 const std::set<std::uint32_t> &instructions,
-                                const std::set<std::uint32_t> &entries, std::uint32_t pc) {
+                                const std::set<std::uint32_t> &entries, std::uint32_t pc, GprMode mode = GprMode::Direct) {
     using K = psprecomp::OpcodeKind;
     if (g_record_transfers || g_stack_ranges.empty()) return 0;
     const auto range = g_stack_ranges.upper_bound(pc);
@@ -1202,7 +1225,7 @@ std::uint32_t emit_stack_packet(std::ostringstream &body, const psprecomp::Guest
         i = j;
     }
     body << "      } else\n#endif\n      {\n";
-    for (std::size_t i = 0; i < words.size(); ++i) body << emit_regular(words[i], pc + 4u*i);
+    for (std::size_t i = 0; i < words.size(); ++i) body << emit_regular(words[i], pc + 4u*i, mode);
     body << "      }\n#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)\n    }\n#endif\n";
     return static_cast<std::uint32_t>(words.size() * 4);
 }
@@ -1231,7 +1254,7 @@ bool uses_dense_dispatch(const std::set<std::uint32_t> &entry_labels) {
 
 std::string emit_function_source(const GeneratedFunctionInput &function,
                                  const psprecomp::GuestMemory &memory,
-                                 const std::string &cpp_name) {
+                                 const std::string &cpp_name, GprMode mode) {
     std::ostringstream body;
 
     // Unit entry dispatch.  A `switch (ctx.pc)` over several hundred sparse
@@ -1360,11 +1383,11 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
                     const bool likely_branch = is_likely_branch(decoded.kind);
                     const std::string condition = branch_condition(decoded);
                     if (is_link_branch(decoded.kind)) {
-                        body << "    ctx.set_gpr(31, " << psprecomp::hex32(pc + 8u) << "u);\n";
+                        body << "    " << gpr_write(31u, mode) << psprecomp::hex32(pc + 8u) << "u);\n";
                     }
                     if (likely_branch) {
                         body << "    if (" << condition << ") {\n"
-                             << emit_regular(slot, pc + 4u);
+                             << emit_regular(slot, pc + 4u, mode);
                         if (g_record_transfers) body << "    rt.record_transfer(" << psprecomp::hex32(pc) << "u, " << psprecomp::hex32(decoded.word) << "u, " << psprecomp::hex32(target) << "u);\n";
                         emit_target(body, target, function.entry_labels, "        ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
                         body << "    }\n";
@@ -1372,7 +1395,7 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
                         emit_target(body, fallthrough, function.entry_labels, "    ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
                     } else {
                         body << "    { const bool branch_taken = " << condition << ";\n"
-                             << emit_regular(slot, pc + 4u)
+                             << emit_regular(slot, pc + 4u, mode)
                              << "      if (branch_taken) {\n";
                         if (g_record_transfers) body << "    rt.record_transfer(" << psprecomp::hex32(pc) << "u, " << psprecomp::hex32(decoded.word) << "u, " << psprecomp::hex32(target) << "u);\n";
                         emit_target(body, target, function.entry_labels, "          ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
@@ -1385,9 +1408,9 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
                            decoded.kind == psprecomp::OpcodeKind::Jal) {
                     const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (decoded.target << 2u);
                     if (decoded.kind == psprecomp::OpcodeKind::Jal) {
-                        body << "    ctx.set_gpr(31, " << psprecomp::hex32(pc + 8u) << "u);\n";
+                        body << "    " << gpr_write(31u, mode) << psprecomp::hex32(pc + 8u) << "u);\n";
                     }
-                    body << emit_regular(slot, pc + 4u);
+                    body << emit_regular(slot, pc + 4u, mode);
                     // P3P3DS frontier proof: record the edge actually executed,
                     // after its delay slot, even when the callee cannot chain.
                     if (g_record_transfers) body << "    rt.record_transfer(" << psprecomp::hex32(pc) << "u, "
@@ -1465,9 +1488,9 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
                     const std::uint32_t link = decoded.rd == 0u ? 31u : decoded.rd;
                     body << "    jump_target = " << reg(decoded.rs) << ";\n";
                     if (decoded.kind == psprecomp::OpcodeKind::Jalr) {
-                        body << "    ctx.set_gpr(" << link << ", " << psprecomp::hex32(pc + 8u) << "u);\n";
+                        body << "    " << gpr_write(link, mode) << psprecomp::hex32(pc + 8u) << "u);\n";
                     }
-                    body << emit_regular(slot, pc + 4u);
+                    body << emit_regular(slot, pc + 4u, mode);
                     if (g_record_transfers) body << "    rt.record_transfer(" << psprecomp::hex32(pc) << "u, "
                          << psprecomp::hex32(decoded.word) << "u, jump_target);\n";
                     if (decoded.kind == psprecomp::OpcodeKind::Jalr) {
@@ -1507,10 +1530,10 @@ std::string emit_function_source(const GeneratedFunctionInput &function,
             }
 
             const bool word_copy = decoded.kind == psprecomp::OpcodeKind::Lwl &&
-                emit_aligned_word_copy_packet(body, memory, function.instructions, function.entry_labels, pc);
+                emit_aligned_word_copy_packet(body, memory, function.instructions, function.entry_labels, pc, mode);
             const auto packet = word_copy ? kWordCopyPacketBytes :
-                emit_stack_packet(body, memory, function.instructions, function.entry_labels, pc);
-            if (!packet) body << emit_regular(decoded, pc);
+                emit_stack_packet(body, memory, function.instructions, function.entry_labels, pc, mode);
+            if (!packet) body << emit_regular(decoded, pc, mode);
             const std::uint32_t next = pc + (packet ? packet : 4u);
             if (!function.instructions.contains(next)) {
                 body << "    ctx.pc = " << psprecomp::hex32(next) << "u; return;\n";
@@ -1606,6 +1629,59 @@ bool classify_leaf(const psprecomp::FunctionAnalysis &f, const psprecomp::GuestM
     return returns;
 }
 
+// #210: opt-in, forward-only integer leaves. A slot need not be a label.
+// A conditional write (or a branch around a write) preserves the input value.
+struct LeafRegisters {
+    std::set<std::uint32_t> reads, writes;
+
+    bool include(const psprecomp::DecodedInstruction &d, bool slot) {
+        using K = psprecomp::OpcodeKind;
+        if (slot && d.is_control_flow()) return false;
+        switch (d.kind) {
+        case K::Nop: return true;
+        case K::Jr: return d.rs == 31u;
+        case K::Beq: case K::Bne: case K::Beql: case K::Bnel:
+            reads.insert(d.rt);
+            [[fallthrough]];
+        case K::Blez: case K::Bgtz: case K::Bltz: case K::Bgez:
+        case K::Blezl: case K::Bgtzl: case K::Bltzl: case K::Bgezl:
+            reads.insert(d.rs);
+            return d.immediate > 0;
+        case K::Lui:
+            writes.insert(d.rt);
+            break;
+        case K::Addiu: case K::Slti: case K::Sltiu: case K::Andi: case K::Ori: case K::Xori:
+            reads.insert(d.rs);
+            writes.insert(d.rt);
+            break;
+        case K::Addu: case K::Subu: case K::And: case K::Or: case K::Xor: case K::Nor:
+        case K::Slt: case K::Sltu: case K::Max: case K::Min: case K::Movz: case K::Movn:
+        case K::Sllv: case K::Srlv: case K::Srav: case K::Rotrv:
+            reads.insert(d.rs);
+            [[fallthrough]];
+        case K::Sll: case K::Srl: case K::Sra: case K::Rotr:
+            reads.insert(d.rt);
+            writes.insert(d.rd);
+            break;
+        default: return false; // Includes memory, traps, callbacks and non-GPR state.
+        }
+        return !writes.contains(31u);
+    }
+
+    bool collect(const psprecomp::FunctionAnalysis &f, const psprecomp::GuestMemory &memory) {
+        if (f.labels.size() > 64u) return false;
+        for (const auto pc : f.labels) {
+            const auto d = psprecomp::decode_allegrex(memory.load32(pc));
+            if (!include(d, false)) return false;
+            if (d.has_delay_slot() && !include(psprecomp::decode_allegrex(memory.load32(pc + 4u)), true))
+                return false;
+        }
+        writes.erase(0u);
+        reads.erase(0u);
+        return !writes.empty();
+    }
+};
+
 // Direct functions return true when they returned to their caller's return
 // address; false hands ctx.pc (already set) to the dispatcher: the caller
 // unwinds (a pure function whose restored $ra differs from the one it got).
@@ -1616,6 +1692,9 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
         return "bool leaf_" + psprecomp::hex32(f.entry).substr(2) +
                "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n    " +
                native->second.function + "(rt, ctx, aot_mem);\n    return true;\n}\n\n";
+    LeafRegisters regs;
+    const bool local = g_local_integer_leaves && !pure && !g_block_trace && regs.collect(f, memory);
+    const auto mode = local ? GprMode::Local : GprMode::Direct;
     std::set<std::uint32_t> starts{f.entry};
     for (const auto pc : f.labels) {
         const auto d = psprecomp::decode_allegrex(memory.load32(pc));
@@ -1636,6 +1715,14 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
     body << "bool leaf_" << psprecomp::hex32(f.entry).substr(2)
          << "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n"
          << "    (void)rt; (void)aot_mem;\n";
+    if (local) {
+        // Initialize even write-only destinations for paths that skip the write.
+        for (const auto r : regs.reads)
+            if (!regs.writes.contains(r))
+                body << "    const std::uint32_t " << local_gpr(r) << " = " << reg(r) << ";\n";
+        for (const auto r : regs.writes)
+            body << "    std::uint32_t " << local_gpr(r) << " = " << reg(r) << ";\n";
+    }
     if (pure) body << "    const std::uint32_t entry_ra = ctx.gpr[31];\n";
     body << "    goto " << label(f.entry) << ";\n";
     for (const auto start : starts) {
@@ -1652,7 +1739,7 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
                 const bool word_copy = d.kind == K::Lwl && emit_aligned_word_copy_packet(body, memory, f.labels, starts, pc);
                 const auto packet = word_copy ? kWordCopyPacketBytes :
                     emit_stack_packet(body, memory, f.labels, starts, pc);
-                if (!packet) body << emit_regular(d, pc);
+                if (!packet) body << emit_regular(d, pc, mode);
                 pc += packet ? packet : 4u;
                 if (starts.contains(pc)) { body << "    goto " << label(pc) << ";\n"; break; }
                 continue;
@@ -1660,24 +1747,24 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
             const auto slot = psprecomp::decode_allegrex(memory.load32(pc + 4u));
             if (is_branch(d.kind)) {
                 const std::uint32_t target = pc + 4u + static_cast<std::uint32_t>(static_cast<std::int32_t>(d.immediate) * 4);
-                const std::string condition = branch_condition(d);
+                const std::string condition = branch_condition(d, mode);
                 if (is_likely_branch(d.kind)) {
-                    body << "    if (" << condition << ") {\n" << emit_regular(slot, pc + 4u)
+                    body << "    if (" << condition << ") {\n" << emit_regular(slot, pc + 4u, mode)
                          << "        goto " << label(target) << ";\n    }\n"
                          << "    goto " << label(pc + 8u) << ";\n";
                 } else {
-                    body << "    { const bool branch_taken = " << condition << ";\n" << emit_regular(slot, pc + 4u)
+                    body << "    { const bool branch_taken = " << condition << ";\n" << emit_regular(slot, pc + 4u, mode)
                          << "      if (branch_taken) goto " << label(target) << ";\n"
                          << "      goto " << label(pc + 8u) << ";\n    }\n";
                 }
             } else if (d.kind == K::J) {
                 const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
-                body << emit_regular(slot, pc + 4u);
+                body << emit_regular(slot, pc + 4u, mode);
                 if (f.labels.contains(target)) body << "    goto " << label(target) << ";\n";
                 else body << "    return " << direct(target) << "; // tail call\n";
             } else if (d.kind == K::Jal) {
                 const std::uint32_t target = ((pc + 4u) & 0xF0000000u) | (d.target << 2u);
-                body << "    ctx.set_gpr(31, " << psprecomp::hex32(pc + 8u) << "u);\n" << emit_regular(slot, pc + 4u);
+                body << "    " << gpr_write(31u, GprMode::Direct) << psprecomp::hex32(pc + 8u) << "u);\n" << emit_regular(slot, pc + 4u, mode);
                 if (import_stubs != nullptr && import_stubs->contains(target)) {
                     // P3P3DS: run the import in place (Runtime::invoke_chained_import)
                     // and resume locally if it returned to pc + 8 on the same thread.
@@ -1689,11 +1776,15 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
                 }
                 body << "    goto " << label(pc + 8u) << ";\n";
             } else if (pure) { // jr $ra
-                body << "    { const std::uint32_t jump_target = ctx.gpr[31];\n" << emit_regular(slot, pc + 4u)
+                body << "    { const std::uint32_t jump_target = ctx.gpr[31];\n" << emit_regular(slot, pc + 4u, mode)
                      << "      if (jump_target != entry_ra) { ctx.pc = jump_target; return false; }\n"
                      << "      return true; }\n";
             } else { // jr $ra of a leaf (never writes $ra): back at the caller's return address
-                body << emit_regular(slot, pc + 4u) << "    return true;\n";
+                body << emit_regular(slot, pc + 4u, mode);
+                if (local)
+                    for (const auto r : regs.writes)
+                        body << "    " << reg(r) << " = " << local_gpr(r) << ";\n";
+                body << "    return true;\n";
             }
             break;
         }
@@ -1786,7 +1877,7 @@ int generate_manual(const std::filesystem::path &elf_path,
     for (const auto &fn : merged_functions) {
         GeneratedFunctionInput input{fn.name, fn.primary_address, fn.instructions, fn.entry_labels};
         input.import_stubs = &manual_import_stubs; // P3P3DS: see emit_target
-        out << emit_function_source(input, memory, safe_name(input.name, input.address));
+        out << emit_function_source(input, memory, safe_name(input.name, input.address), GprMode::Checked);
         generated.push_back(std::move(input));
     }
 
@@ -1811,80 +1902,6 @@ int generate_manual(const std::filesystem::path &elf_path,
     return 0;
 }
 
-
-// The generated corpus uses architectural register numbers known
-// at code-generation time.  Keeping those writes behind AllegrexContext::set_gpr()
-// leaves a call/branch-shaped abstraction at more than half a million static
-// sites.  MSVC cannot reliably inline a tiny helper into the enormous AOT unit
-// functions even under LTCG, so lower constant writes in the emitted source:
-//   ctx.set_gpr(8, expr) -> ctx.gpr[8] = (expr)
-//   ctx.set_gpr(0, expr) -> (void)(expr)
-// The second form preserves source/memory evaluation (including any guest
-// fault/side effect) while discarding only the architectural write to $zero.
-// This pass is deliberately limited to --auto output; manual fixtures retain the
-// readable helper form used by their source-level tests.
-std::string lower_constant_gpr_writes(std::string text) {
-    // P3P3DS: build the result in a separate buffer. The original in-place
-    // text.replace() was O(n^2) and did not finish for whole-.text units.
-    constexpr std::string_view needle = "ctx.set_gpr(";
-    std::string lowered;
-    lowered.reserve(text.size());
-    std::size_t copied = 0u;
-    std::size_t search = 0u;
-    while ((search = text.find(needle, search)) != std::string::npos) {
-        const std::size_t open = search + needle.size() - 1u;
-        std::size_t cursor = open + 1u;
-        while (cursor < text.size() && std::isspace(static_cast<unsigned char>(text[cursor]))) ++cursor;
-        const std::size_t index_begin = cursor;
-        while (cursor < text.size() && std::isdigit(static_cast<unsigned char>(text[cursor]))) ++cursor;
-        if (cursor == index_begin) { search += needle.size(); continue; }
-        const std::uint32_t index = static_cast<std::uint32_t>(
-            std::strtoul(text.substr(index_begin, cursor - index_begin).c_str(), nullptr, 10));
-        while (cursor < text.size() && std::isspace(static_cast<unsigned char>(text[cursor]))) ++cursor;
-        if (cursor >= text.size() || text[cursor] != ',') { search += needle.size(); continue; }
-        const std::size_t expression_begin = cursor + 1u;
-
-        int paren_depth = 1;
-        bool in_string = false;
-        bool in_char = false;
-        bool escaped = false;
-        std::size_t close = std::string::npos;
-        for (cursor = expression_begin; cursor < text.size(); ++cursor) {
-            const char ch = text[cursor];
-            if (escaped) { escaped = false; continue; }
-            if ((in_string || in_char) && ch == '\\') { escaped = true; continue; }
-            if (!in_char && ch == '"') { in_string = !in_string; continue; }
-            if (!in_string && ch == '\'') { in_char = !in_char; continue; }
-            if (in_string || in_char) continue;
-            if (ch == '(') ++paren_depth;
-            else if (ch == ')' && --paren_depth == 0) { close = cursor; break; }
-        }
-        if (close == std::string::npos) { search += needle.size(); continue; }
-
-        std::size_t first = expression_begin;
-        std::size_t last = close;
-        while (first < last && std::isspace(static_cast<unsigned char>(text[first]))) ++first;
-        while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1u]))) --last;
-        const std::string expression = text.substr(first, last - first);
-        std::string replacement;
-        if (index == 0u) {
-            replacement = "(void)(" + expression + ")";
-        } else if (index < 32u) {
-            replacement = "ctx.gpr[" + std::to_string(index) + "] = (" + expression + ")";
-        } else {
-            // Defensive fallback.  Automatic Allegrex decoding should never emit
-            // an out-of-range architectural GPR, but preserve validation if it does.
-            search = close + 1u;
-            continue;
-        }
-        lowered.append(text, copied, search - copied);
-        lowered += replacement;
-        search = close + 1u;
-        copied = search;
-    }
-    lowered.append(text, copied, std::string::npos);
-    return lowered;
-}
 
 std::string lower_aot_memory_accesses(std::string text) {
     // the outer generated-unit wrapper creates one AotFastView and
@@ -2094,8 +2111,8 @@ bool write_text_if_changed(const std::filesystem::path &path, const std::string 
     return true;
 }
 
-// P3P3DS: profile patch list ("<address> <value> <width>" hex lines, see
-// tools/cwcheat_patches.py), applied after relocation so generated code and
+// P3P3DS: optional patch list ("<address> <value> <width>" hex lines),
+// applied after relocation so generated code and
 // the runtime image (apply_generated_patches) both see the patched EBOOT.
 std::vector<ImagePatch> load_patches(const std::filesystem::path &path) {
     std::vector<ImagePatch> patches;
@@ -2141,7 +2158,7 @@ int generate_auto(const std::filesystem::path &elf_path,
     if (const auto module = elf.find_module_info(memory, load_base)) imports = elf.scan_imports(memory, *module);
     std::set<std::uint32_t> import_stubs;
     for (const auto &import : imports) import_stubs.insert(import.stub_address);
-    auto program = psprecomp::analyze_program(elf, memory, load_base);
+    auto program = psprecomp::analyze_program(elf, memory, load_base, 131072u, g_extra_entries);
     // P3P3DS: never emit the 8-byte import stubs (`jr ra` + delay slot) as
     // ordinary code. Their PCs belong to the import wrappers; a local JR or
     // dispatch-table entry into the stub body would silently skip the HLE.
@@ -2332,7 +2349,7 @@ int generate_auto(const std::filesystem::path &elf_path,
         out << lower_constant_vfpu_accesses(
                 lower_aot_memory_accesses(
                     lower_constant_fpr_accesses(
-                        lower_constant_gpr_writes(emit_function_source(generated_unit, memory, generated_unit.name) + leaf_text))));
+                        emit_function_source(generated_unit, memory, generated_unit.name, GprMode::Direct) + leaf_text)));
         out << "void register_generated_unit_" << unit.bucket << "(Runtime &runtime) {\n";
         out << "    runtime.register_generated_unit(" << unit.bucket << "u, "
             << psprecomp::hex32(generated_unit.address) << "u, " << unit_span_bytes
@@ -2420,7 +2437,16 @@ int main(int argc, char **argv) {
             int out = 1;
             for (int i = 1; i < argc; ++i) {
                 if (std::string_view(argv[i]) == "--no-transfer-records") g_record_transfers = false;
+                else if (std::string_view(argv[i]) == "--extra-entry") {
+                    if (++i == argc) throw psprecomp::Error("Missing --extra-entry address");
+                    const std::string arg(argv[i]);
+                    std::size_t end = 0;
+                    const auto pc = std::stoull(arg, &end, 0);
+                    if (end != arg.size() || pc > 0xFFFFFFFFu) throw psprecomp::Error("Invalid --extra-entry address");
+                    g_extra_entries.push_back(static_cast<std::uint32_t>(pc));
+                }
                 else if (std::string_view(argv[i]) == "--native-leaves" && i + 1 < argc) load_native_leaves(argv[++i]);
+                else if (std::string_view(argv[i]) == "--local-integer-leaves") g_local_integer_leaves = true;
                 else if (std::string_view(argv[i]) == "--block-trace") g_block_trace = true;
                 else argv[out++] = argv[i];
             }
@@ -2428,7 +2454,7 @@ int main(int argc, char **argv) {
         }
         if (argc >= 4 && std::string_view(argv[2]) == "--auto") {
             if (argc > 7) {
-                std::cerr << "Usage: psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list]\n";
+                std::cerr << "Usage: psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list] [--extra-entry address]\n";
                 return 2;
             }
             const std::uint32_t load_base = argc >= 5
@@ -2444,7 +2470,8 @@ int main(int argc, char **argv) {
         if (argc == 4) return generate_manual(argv[1], argv[2], argv[3]);
         std::cerr << "Usage:\n"
                   << "  psp_recomp <ELF> <functions.csv> <generated_manifest.cpp>\n"
-                  << "  psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes]\n";
+                  << "  psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes] [patch_list] [--extra-entry address]\n"
+                  << "    [--no-transfer-records [--local-integer-leaves]]\n";
         return 2;
     } catch (const std::exception &e) {
         std::cerr << "psp_recomp error: " << e.what() << "\n";

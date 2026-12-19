@@ -2,16 +2,15 @@
 """Assemble the P3P3DS Builder release package for the host platform.
 
 Windows: out/P3P3DS-Builder-<version>/ + .zip. Linux: out/P3P3DS-Builder-<version>-linux/
-+ .tar.gz (keeps the executable bits).
++ .tar.gz (keeps the executable bits). macOS: out/P3P3DS-Builder-<version>-macos/ + .tar.gz.
 
 Prerequisites (maintainer machine): the host build in build/ (P3P3DS-Builder,
 psp_recomp), the New 3DS build in build/3ds/ (runtime objects) and the mod
 tools: tools/texpack (`cargo build --release --locked`, build/texpack/release)
 and tools/cpk (the same, build/cpk/release). Nothing derived
 from the game goes into the package: sdk/ holds only the prebuilt P3P3DS
-runtime for the 3DS, the code generator, its headers and the CWCheat patch
-list, tools/ the two mod tools (#125), which are all project code or community
-data.
+runtime for the 3DS, the code generator and its headers. The tools/ folder
+holds the two mod tools (#125).
 
 Usage: python platform/pc/builder/make_release.py [--version 0.1.0]
            [--texpack <p3p-texpack>] [--cpk <p3p-cpk>]
@@ -28,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build"
 BUILD3DS = BUILD / "3ds"
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 EXE = ".exe" if WINDOWS else ""
 
 RUNTIME_OBJECTS = {
@@ -37,6 +37,15 @@ RUNTIME_OBJECTS = {
     "libp3p3ds_core.a": BUILD3DS / "libp3p3ds_core.a",
     "libpsprecomp_runtime.a": BUILD3DS / "libpsprecomp_runtime.a",
     "libp3p_atrac3plus.a": BUILD3DS / "libp3p_atrac3plus.a",  # LGPL-2.1-or-later, COPYING.LGPLv2.1.txt
+}
+
+# Licence notices shipped beside the Builder (README.txt names each); the launcher package
+# (platform/pc/launcher/package.py) carries the same files. CTest p3p_license_notices checks them.
+NOTICES = {
+    "LICENSE.txt": "LICENSE",  # GPL-3.0-or-later
+    "LICENSE-MIT.txt": "LICENSES/MIT.txt",  # P3P3DS up to 90b3235 and its contributors
+    "LICENSE-PSPRecomp.txt": "recomp/PSPRecomp/LICENSE",  # sdk/bin/psp_recomp, sdk/include/psprecomp
+    "COPYING.LGPLv2.1.txt": "third_party/atrac3plus/COPYING.LGPLv2.1",  # libp3p_atrac3plus.a
 }
 
 README_WINDOWS = """P3P3DS Builder {version}
@@ -78,14 +87,30 @@ Mods
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.
 
-State of the port: see README.md on GitHub (saves work, no sound yet).
+State of the port: see README.md on GitHub (sound and saves work, no
+opening movie yet).
 
-P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
-The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,
-under the GNU LGPL 2.1 or later (COPYING.LGPLv2.1.txt). It is linked into
-p3p3ds.3dsx from sdk/lib/libp3p_atrac3plus.a; its source, and the source of
-all of P3P3DS, is at github.com/endercodezz/P3P3DS (third_party/atrac3plus),
-so you can rebuild it with a changed decoder.
+Licence
+  P3P3DS {version}, Copyright (C) 2026 enderlit (aka endercodezz) and
+  contributors. It is free software: you can redistribute it and/or modify it
+  under the terms of the GNU General Public License as published by the Free
+  Software Foundation, either version 3 of the License, or (at your option)
+  any later version (LICENSE.txt). It comes WITHOUT ANY WARRANTY.
+  The game loads loose files from mods/bind, then mod.cpk and mod1.cpk
+  through mod3.cpk in mods, then its original archives. No patch list is needed.
+  Its complete source is at github.com/endercodezz/P3P3DS, tag v{version}.
+  Parts keep their own licences, whose notices are in this folder:
+    LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
+                           of the code contributed under it
+    LICENSE-PSPRecomp.txt  upstream PSPRecomp by Jessica Natalia (MIT),
+                           new P3P3DS changes GPL-3.0-or-later: sdk/bin,
+                           sdk/include/psprecomp and its code in sdk/lib
+    COPYING.LGPLv2.1.txt   the movie sound decoder, FFmpeg's ATRAC3plus decoder
+                           by Maxim Poliakovski, under the GNU LGPL 2.1 or
+                           later. It is linked into p3p3ds.3dsx from
+                           sdk/lib/libp3p_atrac3plus.a; its source is in
+                           third_party/atrac3plus, so you can rebuild it with
+                           a changed decoder.
 Persona 3 Portable is (c) ATLUS. This project is not affiliated with ATLUS or SEGA.
 """
 
@@ -131,16 +156,50 @@ Mods (texture packs made for PPSSPP, mods as a folder with data/ or a .cpk):
 The resulting p3p3ds.3dsx contains code made from your copy of the game:
 keep it to yourself, do not share it.
 
-State of the port: see README.md on GitHub (saves work, no sound yet).
+State of the port: see README.md on GitHub (sound and saves work, no
+opening movie yet).
 
-P3P3DS by enderlit aka endercodezz - MIT License (see LICENSE.txt).
-The movie sound decoder is FFmpeg's ATRAC3plus decoder by Maxim Poliakovski,
-under the GNU LGPL 2.1 or later (COPYING.LGPLv2.1.txt). It is linked into
-p3p3ds.3dsx from sdk/lib/libp3p_atrac3plus.a; its source, and the source of
-all of P3P3DS, is at github.com/endercodezz/P3P3DS (third_party/atrac3plus),
-so you can rebuild it with a changed decoder.
+Licence
+  P3P3DS {version}, Copyright (C) 2026 enderlit (aka endercodezz) and
+  contributors. It is free software: you can redistribute it and/or modify it
+  under the terms of the GNU General Public License as published by the Free
+  Software Foundation, either version 3 of the License, or (at your option)
+  any later version (LICENSE.txt). It comes WITHOUT ANY WARRANTY.
+  The game loads loose files from mods/bind, then mod.cpk and mod1.cpk
+  through mod3.cpk in mods, then its original archives. No patch list is needed.
+  Its complete source is at github.com/endercodezz/P3P3DS, tag v{version}.
+  Parts keep their own licences, whose notices are in this folder:
+    LICENSE-MIT.txt        the MIT notice of P3P3DS up to commit 90b3235 and
+                           of the code contributed under it
+    LICENSE-PSPRecomp.txt  upstream PSPRecomp by Jessica Natalia (MIT),
+                           new P3P3DS changes GPL-3.0-or-later: sdk/bin,
+                           sdk/include/psprecomp and its code in sdk/lib
+    COPYING.LGPLv2.1.txt   the movie sound decoder, FFmpeg's ATRAC3plus decoder
+                           by Maxim Poliakovski, under the GNU LGPL 2.1 or
+                           later. It is linked into p3p3ds.3dsx from
+                           sdk/lib/libp3p_atrac3plus.a; its source is in
+                           third_party/atrac3plus, so you can rebuild it with
+                           a changed decoder.
 Persona 3 Portable is (c) ATLUS. This project is not affiliated with ATLUS or SEGA.
 """
+
+# macOS: the same console Builder as on Linux; only what differs is replaced.
+README_MACOS = README_LINUX.replace(
+    """P3P3DS Builder {version} (Linux x86-64)
+========================================""",
+    """P3P3DS Builder {version} (macOS, Apple silicon)
+================================================""").replace(
+    """  * Linux x86-64 (the builder and its code generator are static binaries)""",
+    """  * a Mac with Apple silicon (M1 or later), macOS 13 or newer
+  * macOS blocks programs downloaded from the internet that are not notarized.
+    Once, in Terminal, in this folder:
+      xattr -dr com.apple.quarantine .""").replace(
+    """  * devkitPro with the 3DS packages (https://devkitpro.org/wiki/devkitPro_pacman:
+    `sudo dkp-pacman -S 3ds-dev`); found in $DEVKITPRO or /opt/devkitpro.
+    NixOS: devkitPro's binaries need an FHS environment (see shell.nix, p3p-3ds).""",
+    """  * devkitPro with the 3DS packages (https://devkitpro.org/wiki/devkitPro_pacman:
+    the macOS installer, then `sudo dkp-pacman -S 3ds-dev`); found in
+    $DEVKITPRO or /opt/devkitpro.""")
 
 
 def git_version() -> str:
@@ -148,6 +207,25 @@ def git_version() -> str:
         return subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+
+
+def package_native_profile(sdk: Path) -> None:
+    config = ROOT / "profiles/p3p/config"
+    shutil.copy2(config / "native_leaves.txt", sdk / "native_leaves.txt")
+    # Only the generated code's dependencies, including transitive headers.
+    for header in (
+        "p3p_attack_motion.hpp",
+        "p3p_battle_state.hpp",
+        "p3p_field_walk.hpp",
+        "p3p_keyframe_channels.hpp",
+        "p3p_model_names.hpp",
+        "p3p_native_libc.hpp",
+        "p3p_native_matrix.hpp",
+        "p3p_native_record_scan.hpp",
+        "p3p_native_trig.hpp",
+        "p3p_particle_vertices.hpp",
+    ):
+        shutil.copy2(config / header, sdk / "include" / header)
 
 
 def main() -> int:
@@ -164,13 +242,13 @@ def main() -> int:
     tools = {f"p3p-texpack{EXE}": args.texpack, f"p3p-cpk{EXE}": args.cpk}
     required = {builder: BUILD / builder,
                 recomp: BUILD / "recomp/PSPRecomp" / recomp,
-                "patches.txt": BUILD3DS / "generated/patches.txt", **RUNTIME_OBJECTS, **tools}
+                **RUNTIME_OBJECTS, **tools}
     missing = [name for name, path in required.items() if not path.exists()]
     if missing:
         print("missing build outputs: " + ", ".join(missing), file=sys.stderr)
         return 1
 
-    name = f"P3P3DS-Builder-{args.version}" + ("" if WINDOWS else "-linux")
+    name = f"P3P3DS-Builder-{args.version}" + ("" if WINDOWS else "-macos" if MACOS else "-linux")
     out = ROOT / "out" / name
     if out.exists():
         shutil.rmtree(out)
@@ -182,17 +260,17 @@ def main() -> int:
     for tool, path in tools.items():  # the Mods tab runs them from here (mod_tools.hpp)
         shutil.copy2(path, out / "tools" / tool)
     shutil.copy2(required[recomp], sdk / "bin" / recomp)
-    shutil.copy2(required["patches.txt"], sdk / "patches.txt")
     strip = Path(args.devkitpro) / f"devkitARM/bin/arm-none-eabi-strip{EXE}" if args.devkitpro else None
     for obj, path in RUNTIME_OBJECTS.items():
         shutil.copy2(path, sdk / "lib" / obj)
         if strip and strip.exists():  # debug info is 95 % of the archives
             subprocess.check_call([str(strip), "--strip-debug", str(sdk / "lib" / obj)])
     shutil.copytree(ROOT / "recomp/PSPRecomp/include/psprecomp", sdk / "include" / "psprecomp")
+    package_native_profile(sdk)
     (sdk / "VERSION").write_text(f"{args.version} {git_version()}\n", encoding="utf-8", newline="\n")
-    shutil.copy2(ROOT / "LICENSE", out / "LICENSE.txt")
-    shutil.copy2(ROOT / "third_party/atrac3plus/COPYING.LGPLv2.1", out / "COPYING.LGPLv2.1.txt")
-    readme = README_WINDOWS if WINDOWS else README_LINUX
+    for notice, source in NOTICES.items():
+        shutil.copy2(ROOT / source, out / notice)
+    readme = README_WINDOWS if WINDOWS else README_MACOS if MACOS else README_LINUX
     (out / "README.txt").write_text(readme.format(version=args.version), encoding="utf-8", newline="\r\n" if WINDOWS else "\n")
 
     if WINDOWS:

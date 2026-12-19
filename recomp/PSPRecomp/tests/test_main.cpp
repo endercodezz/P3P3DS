@@ -428,6 +428,9 @@ static std::vector<std::uint8_t> make_divzero_codegen_test_elf() {
     const std::uint32_t code[] = {
         0x0080001Au, // div  a0, zero
         0x0080001Bu, // divu a0, zero
+        0x0085001Bu, // divu a0, a1
+        0x0085001Cu, // madd a0, a1
+        0x0085002Eu, // msub a0, a1
         0x03E00008u, // jr ra
         0x00000000u, // nop
     };
@@ -602,7 +605,7 @@ static void test_codegen_zero_divisor_constant_folding() {
 
     const auto bytes = make_divzero_codegen_test_elf();
     { std::ofstream out(elf_path, std::ios::binary); out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())); }
-    { std::ofstream out(csv_path); out << "name,address,size\ndivzero_test,0x08804000,0x00000010\n"; }
+    { std::ofstream out(csv_path); out << "name,address,size\ndivzero_test,0x08804000,0x0000001C\n"; }
 
     const std::filesystem::path codegen_path = PSPRECOMP_CODEGEN_PATH;
     const std::string command = shell_quote(codegen_path) + " " + shell_quote(elf_path) + " " + shell_quote(csv_path) + " " + shell_quote(cpp_path);
@@ -615,8 +618,13 @@ static void test_codegen_zero_divisor_constant_folding() {
     }
     require(text.find("const std::int32_t dividend = static_cast<std::int32_t>(ctx.gpr[4]); ctx.lo = dividend >= 0 ? 0xFFFFFFFFu : 1u") != std::string::npos,
             "DIV with $zero divisor did not lower directly to Allegrex divide-by-zero semantics");
-    require(text.find("const std::uint32_t dividend = ctx.gpr[4]; ctx.lo = 0xFFFFFFFFu; ctx.hi = dividend") != std::string::npos,
+    require(text.find("const std::uint32_t dividend = ctx.gpr[4]; ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend") != std::string::npos,
             "DIVU with $zero divisor did not lower directly to Allegrex divide-by-zero semantics");
+    require(text.find("if (divisor == 0u) { ctx.lo = dividend <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; ctx.hi = dividend;") != std::string::npos,
+            "DIVU with a register divisor missed the short quotient");
+    require(text.find("+ static_cast<std::uint64_t>(product)") != std::string::npos &&
+            text.find("- static_cast<std::uint64_t>(product)") != std::string::npos,
+            "MADD/MSUB must accumulate in unsigned arithmetic");
     require(text.find("divisor = static_cast<std::int32_t>(0u)") == std::string::npos &&
                 text.find("const std::uint32_t divisor = 0u") == std::string::npos,
             "$zero divisor must never be materialized as a compile-time zero divisor");
@@ -794,6 +802,68 @@ static void test_automatic_cfg_and_codegen() {
     }
     require(text.find("ctx.set_gpr(") == std::string::npos,
             "Automatic codegen retained set_gpr helper calls instead of direct constant GPR writes");
+
+    // #210: test the direct leaf separately from the unit fallback in the same file.
+    const auto integer_leaf = [&](std::uint32_t branch, std::uint32_t slot, std::uint32_t ret_slot,
+                                  const std::string &flags) {
+        auto fixture = bytes;
+        put32(fixture, 0x80, 0x0085400Au); // movz t0,a0,a1 (preserve t0 on false)
+        put32(fixture, 0x84, branch);
+        put32(fixture, 0x88, slot);
+        put32(fixture, 0x98, ret_slot);
+        { std::ofstream out(elf_path, std::ios::binary);
+          out.write(reinterpret_cast<const char *>(fixture.data()), static_cast<std::streamsize>(fixture.size())); }
+        require(std::system(shell_command(command + flags).c_str()) == 0, "Integer leaf generation failed");
+        std::ifstream generated(generated_dir / "generated_unit_0000.cpp");
+        const std::string source((std::istreambuf_iterator<char>(generated)), {});
+        const auto start = source.find("bool leaf_08804000(");
+        require(start != std::string::npos, "Missing direct integer leaf");
+        return source.substr(start, source.find("\n}", start) - start);
+    };
+    const std::string direct = " --no-transfer-records";
+    const auto locals = direct + " --local-integer-leaves";
+    auto leaf = integer_leaf(0x11000002u, 0x25080001u, 0x01001021u, locals);
+    const auto test = leaf.find("const bool branch_taken = g8 == 0u");
+    const auto increment = leaf.find("g8 = (g8 +");
+    const auto copy = leaf.find("g2 = (g8 + 0u)");
+    const auto flush = leaf.find("ctx.gpr[2] = g2");
+    require(leaf.find("std::uint32_t g8 = ctx.gpr[8]") != std::string::npos &&
+            leaf.find("if (g5 == 0u) g8 = (g4)") != std::string::npos &&
+            test < increment && increment < copy && copy < flush && flush < leaf.find("return true;") && leaf.find("return true;") != std::string::npos &&
+            leaf.find("ctx.gpr[8] = g8") != std::string::npos, "Integer leaf lost a conditional or slot write");
+    leaf = integer_leaf(0x51000002u, 0x25080001u, 0u, locals); // beql
+    require(leaf.find("if (g8 == 0u) {") < leaf.find("g8 = (g8 +") &&
+            leaf.find("g8 = (g8 +") < leaf.find("goto L_08804010;") &&
+            leaf.find("goto L_08804010;") != std::string::npos, "Likely slot escaped taken path");
+    for (const auto &fallback : {
+             integer_leaf(0x11000002u, 0x25080001u, 0u, direct),
+             integer_leaf(0x11000002u, 0x8C800004u, 0u, locals), // lw zero,4(a0)
+             integer_leaf(0x11000002u, 0u, 0xAC820000u, locals), // sw v0,0(a0)
+             integer_leaf(0x1100FFFEu, 0x25080001u, 0u, locals)}) // backward edge
+        require(fallback.find("std::uint32_t g8 =") == std::string::npos &&
+                fallback.find("ctx.gpr[8] = (ctx.gpr[4])") != std::string::npos,
+                "Unsafe or disabled leaf used local registers");
+
+    // P3P3DS: an ignored destination must not suppress the load or its fault.
+    // Exercise a conditional write and a link visible in the delay slot too.
+    auto writes = bytes;
+    put32(writes, 0x80, 0x8C800004u); // lw zero,4(a0)
+    put32(writes, 0x84, 0x0085100Au); // movz v0,a0,a1
+    put32(writes, 0x88, 0x0E201005u); // jal 0x08804014
+    put32(writes, 0x8C, 0x03E04021u); // addu t0,ra,zero
+    { std::ofstream out(elf_path, std::ios::binary); out.write(reinterpret_cast<const char *>(writes.data()), static_cast<std::streamsize>(writes.size())); }
+    require(std::system(shell_command(command).c_str()) == 0, "GPR destination fixture generation failed");
+    {
+        std::ifstream generated(generated_dir / "generated_unit_0000.cpp");
+        text.assign((std::istreambuf_iterator<char>(generated)), std::istreambuf_iterator<char>());
+    }
+    require(text.find("(void)(aot_mem.aot_load32(ctx.gpr[4] + static_cast<std::uint32_t>(4)))") != std::string::npos &&
+            text.find("ctx.gpr[0] =") == std::string::npos, "Load into $zero lost its read or wrote the zero register");
+    require(text.find("if (ctx.gpr[5] == 0u) ctx.gpr[2] = (ctx.gpr[4]);") != std::string::npos,
+            "MOVZ lost its conditional destination");
+    const auto link = text.find("ctx.gpr[31] = (0x08804010u);");
+    const auto slot = text.find("ctx.gpr[8] = (ctx.gpr[31] + 0u);");
+    require(link < slot && slot != std::string::npos, "JAL link must be visible to the delay slot");
     std::filesystem::remove_all(root);
 #endif
 }
@@ -1409,6 +1479,23 @@ int main() {
                     vdot_context.vfpu_ctrl[2] == 0u,
                 "VDOT.T did not consume VFPU prefixes");
 
+        // P3P3DS #12: the generator specializes VDOT to the _ct path.
+        // Compare result bits since float equality cannot distinguish +/-0.
+        const auto check_dot = [](const float (&s)[4], const float (&t)[4], std::uint32_t expected) {
+            psprecomp::AllegrexContext interpreted{};
+            interpreted.write_vfpu_vector(s, 0u, 4u);
+            interpreted.write_vfpu_vector(t, 4u, 4u);
+            auto generated = interpreted;
+            interpreted.execute_vfpu_vdot(0u, 0u, 4u, 4u);
+            generated.execute_vfpu_vdot_ct<0u, 0u, 4u, 4u>();
+            require(interpreted.vfpu_scalar_bits(0u) == expected, "VDOT.Q interpreter bits");
+            require(generated.vfpu_scalar_bits(0u) == expected, "VDOT.Q AOT bits");
+        };
+        check_dot({-0.f, -0.f, -0.f, -0.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
+        check_dot({0.f, 0.f, 0.f, 0.f}, {-1.f, -2.f, -3.f, -4.f}, 0u);
+        check_dot({1.f, 2.f, -1.f, -2.f}, {1.f, 1.f, 1.f, 1.f}, 0u);
+        check_dot({1.f, 2.f, 3.f, 4.f}, {-1.f, -1.f, -1.f, -1.f}, 0xC1200000u);
+
         psprecomp::AllegrexContext vhdp_context{};
         vhdp_context.eat_vfpu_prefixes();
         const float vhdp_source[4]{2.0f, 3.0f, 4.0f, 5.0f};
@@ -1954,6 +2041,27 @@ int main() {
         fpu_context.set_fpu_condition(false);
         require(!fpu_context.fpu_condition(), "FCR31 condition clear failed");
         fpu_context.fcr31 = 0u;
+        // pspautotests cpu/fpu/roundmode.expected: unlike CVT.W.S, ROUND.W.S
+        // ignores the FCR31 rounding mode, including at negative ties.
+        for (std::uint32_t mode = 0; mode < 4; ++mode) {
+            psprecomp::AllegrexContext ctx{};
+            ctx.fcr31 = mode;
+            const auto check_round = [&](float value, std::uint32_t expected) {
+                require(ctx.fpu_float_to_word(value, 0u) == expected, "ROUND.W.S interpreter bits");
+                require(ctx.fpu_float_to_word_ct<0u>(value) == expected, "ROUND.W.S AOT bits");
+            };
+            check_round(0.5f, 0u);
+            check_round(-0.5f, 0u);
+            check_round(1.5f, 2u);
+            check_round(-1.5f, 0xFFFFFFFEu);
+            check_round(2.5f, 2u);
+            check_round(-2.5f, 0xFFFFFFFEu);
+            check_round(std::bit_cast<float>(0x3EFFFFFFu), 0u);
+            check_round(std::bit_cast<float>(0x3F000001u), 1u);
+            check_round(1e30f, 0x7FFFFFFFu);
+            check_round(-1e30f, 0x80000000u);
+            check_round(std::numeric_limits<float>::quiet_NaN(), 0x7FFFFFFFu);
+        }
         require(fpu_context.fpu_float_to_word(2.5f, 4u) == 2u, "CVT.W.S ties-to-even conversion failed");
         require(fpu_context.fpu_float_to_word(3.5f, 4u) == 4u, "CVT.W.S ties-to-even upward conversion failed");
         require(fpu_context.fpu_float_to_word(-2.75f, 1u) == static_cast<std::uint32_t>(-2), "TRUNC.W.S conversion failed");

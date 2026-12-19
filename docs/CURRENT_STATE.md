@@ -1,6 +1,154 @@
 # P3P3DS current execution state
 
+## mvd:STD probe merged, opening movie still skipped (#198, 2026-12-19)
+
+- The probe `p3p_mvd_probe.3dsx` is a separate developer program; the game runtime does not use MVD. The opening movie stays skipped on the 3DS and no setting was added (#218, maintainer decision).
+- [UNVERIFIED] The hardware run is still pending, so #198 stays open: `mvd:STD` access, picture accuracy and timing.
+
+## VDOT signed zero and ROUND.W.S (#12, 2026-12-13)
+
+- [VERIFIED] At dd30926, four negative-zero products yielded 0x00000000 in the interpreter and 0x80000000 in specialized AOT. The initial codegen call is rewritten to execute_vfpu_vdot_ct in codegen_main.cpp. Both paths now use vdot_sum in allegrex_context.hpp and return +0. [INFERRED] The sign agrees with the behaviour reference (PPSSPP vfpu_dot_reference). The local PSP transcripts lack this specific case.
+- [VERIFIED] All 120 ROUND.W.S results in cpu/fpu/roundmode.expected match across four FCR31 modes after using round_ties_to_even in both helpers. Overall roundmode mismatches fell from 63 to 51. No regressions in 67 programs (tools/run_autotests.py). PSPRecomp tests cover signed zero, cancellation, ties, adjacent floats and saturation.
+- [VERIFIED] The vector PRX stops before VDOT at unsupported opcode 0xD0438480. An isolated PC comparison using the first five vector.c inputs for both operands and lengths 2/3/4 matched 73 of 75 VDOT rows in vector.expected before and after. The two operand orders of (-4,-5) and (-0.1,1000) give -4999.600098 versus PSP -4999.599609. This nonzero precision difference remains separate from the signed-zero fix.
+- [VERIFIED] Release CTest passed 53, skipping p3p_builder_update_notice. All 1200 differential cases passed. Bootstrap passed. Both 20M-dispatch runs stopped at 0x08B7FD44 and matched dd30926 (event SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed, WAV ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20).
+
+## Allegrex integer arithmetic (#12, 2026-12-13)
+
+- [VERIFIED] At a518fbf, DIVU by zero disagreed with four lines in pspautotests cpu/cpu_alu/cpu_div.expected. The interpreter and both AOT divisor paths now use the short quotient for 16-bit dividends and leave the dividend in HI. The exact 0xFFFF/0x10000 boundary follows the behaviour reference (PPSSPP Core/MIPS/Interpreter.cpp, DIVU). The hardware transcript samples small and large values but omits that boundary.
+- [VERIFIED] core/src/interpreter.cpp and PSPRecomp tools/codegen_main.cpp now use signed 32x32 products and unsigned 64-bit MADD/MSUB accumulation to avoid signed overflow. 17 cases passed in test_allegrex_integer and in a local four-function generated ELF fixture. Of 237 regenerated units, 66 changed. Normalizing only the three instruction expansions reproduced all original unit hashes.
+- [VERIFIED] tools/run_autotests.py --update improved cpu_div to 56/56, cpu_alu stayed 83/83, no regressions across 67 programs. Release CTest passed 53 with p3p_builder_update_notice skipped. All 1200 differential cases passed. Bootstrap and two 20M-dispatch runs matched a518fbf at 0x08B7FD44 (events SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed, WAV ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20).
+- [UNVERIFIED] Remaining floating-point issues need separate hardware comparisons. Both VDOT paths now call execute_vfpu_vdot. ROUND.W.S currently uses floor(x + 0.5) in both conversion helpers. The earlier code review below predates these observations.
+
+## Duplicate PRX libraries (#99, 2026-12-13)
+
+- [VERIFIED] tests/test_guest_memory.cpp::duplicate_library_keeps_first_export failed five checks on 145bb89. The second load redirected the resident export before start. The local ISO test also found early binding. Both passed after moving binding to StartModule and checking library names before dispatch. See uOFW modulemgr.c (_PrologueModule, _StartModule) and loadcore.c (SCE_ERROR_KERNEL_LIBRARY_ALREADY_EXISTS). Weak export version replacement remains outside the observed profile.
+- [VERIFIED] Thread 2 loaded libsuppreacc.prx at stub 0x08B7FBD4 (UID 256), started it at 0x08B7FBCC and entered 0x09ED0B00 via 0x08B8019C. The module_load bound field counts matching imports. Release CTest passed 52, skipping p3p_builder_update_notice. Bootstrap passed. Both 20M-dispatch runs stopped at 0x08B7FD44 and matched 145bb89 (event SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed, WAV ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20).
+
+## Mod Support audit (#235, 2026-12-13)
+
+- [VERIFIED] `profiles/p3p/config/mod_support.hpp` sizes work areas by TOC below volatile RAM. `mod_cpk.hpp` rejects a first-sector-only archive accepted by 5ddecc1. See VERIFICATION.md for memory, timing, timeout and translation evidence.
+- [VERIFIED] Release CTest passed 52 tests, with p3p_builder_update_notice skipped. Ten local ISO cases include masked and large indexes, four simultaneous CPKs, loose priority and original fallback. `p3p_mod_validation` also runs without a game. The devkitARM 3DSX built. Bootstrap passed and both 20M-dispatch runs reproduced the event and WAV hashes from 5ddecc1 (see below).
+- [UNVERIFIED] Hardware performance, arbitrary compressed payload contents and complete translation coverage.
+
+## Differential memory checks (#48, 2026-12-13)
+
+- [VERIFIED] At 145bb89, Windows Release test_interpreter_diff took 31.43 s standalone. Scanning all RAM/VRAM and saving only changed 4 KiB pages took 8.33, 7.83 and 7.46 s. Under three full ctest -j6 runs the test took 10.58, 12.63 and 11.83 s. Suite totals were 52.68, 15.45 and 14.02 s. Each passed 52 with p3p_builder_update_notice skipped.
+- [VERIFIED] All standalone summaries matched 145bb89 exactly (400 functions, 1200 cases, 0 failures, 22672 transfers, 400 interior starts, 400 fallback entries, 3108 fallback instructions, budget 21, import 75, left_code 314, memory_error 790). The issue's older counts refer to f876554. tests/test_interpreter_diff.cpp injects distinct RAM changes and checks detection and restoration. No runtime changes.
+
+## Native Mod Support (#231, 2026-12-13)
+
+- [VERIFIED] Based on ca1fa59, the new `profiles/p3p/config/mod_support.hpp` registers layers through the original guest binder. The old INI, xdelta files, selection, converter and SDK patch list are gone. No third-party patch is required. This supersedes the release blocker below.
+- [VERIFIED] `p3p_mod_support` used the local ISO's init.bin in eight PC trials. Loose files, each CPK in order, base fallback and two invalid archive cases passed. The extra directory entry produced 237 AOT units on both targets. Bootstrap passed. Two 20M-dispatch runs without mods stopped at 0x08B7FD44 with identical events (SHA-256 af75b73ac9a8c50840ae1e0dd5f755d970b0495053ebdcd2ad77c695e15fd5ed) and identical PCM WAVs.
+- [VERIFIED] Release CTest passed 51 tests with the Windows update notice skipped. Built devkitARM runtime objects. Windows Builder ZIP, Portable and full nupkg contained no legacy patch files. Release now checks the source and packaging paths before building.
+- [UNVERIFIED] A physical New 3DS and a full fan translation still need testing (#23). Instruction-changing mods require separate profile work.
+
+## Licence audit (#231, 2026-12-13)
+
+- [VERIFIED] Windows Builder zip, Portable and full nupkg contain the four Builder notices. Launcher packages also carry THIRD-PARTY-NOTICES.txt (platform/pc/launcher/notices.py, resolved NuGet assets and LICENSES/launcher).
+- [VERIFIED] At c237551 the Release workflow blocked uploads while the profile selected unlicensed community patches. Superseded by the native implementation above. See VERIFICATION.md.
+
 This is the current source of truth, newest entries first. Evidence concerns ULUS-10512; each section says whether it was measured on the PC runner, in Azahar or on a real New 3DS.
+
+## Launcher: hardening and cleanup (#230, 2026-12-13)
+
+- [VERIFIED] Based on GPL-3.0-or-later revision c237551 (#232). The window cancels its own notes and animations on close. Updates survive language changes until the final window closes. Picker results are disposed (LauncherWindow*.cs, Updates.cs).
+- [VERIFIED] Windows headless tests (tests/launcher/Program.cs) passed in Release JIT and Native AOT. After 60 navigation cycles the measured managed heap changed by +18 and +27 KiB respectively. CTest passed 50 with the update notice test skipped. Local update_e2e.py passed from 0.4.6 to 0.4.7 using test feeds.
+- [UNVERIFIED] Full pixel parity during transitions and device-specific file picker behaviour on macOS and Linux.
+- Security:
+  - links and folders reach the system only through `Shell`: http(s) links only; folders only as an existing full path, opened by the file manager (never ShellExecute of an arbitrary path);
+  - release notes are read with a size limit and an escaped tag;
+  - Markdown nesting is capped (`Markdown.MaxDepth`);
+  - Builder stderr is kept as a bounded tail, and `launcher.log` rotates to `launcher.log.1` past 2 MiB;
+  - malformed Builder events become a protocol error;
+  - argument ranges are checked;
+  - a relative Builder folder or update feed is refused.
+- Cleanup:
+  - product names, SD layout, limits and URLs are in `Product.cs`; colours and the monospace font in `Look`'s palette;
+  - the window is split into `LauncherWindow{,.Home,.Pages,.Updates}.cs`, and `Updates`/`ReleaseNotes` moved to `Updates.cs`;
+  - the dead Builder update check and 13 unused strings are gone.
+  - `launcher.json` keeps its format.
+- [VERIFIED] Headless launcher tests pass with the JIT and with Native AOT, with new checks for each guard above. The notes screens render pixel-identical to #228. The AOT self-update check `tests/launcher/update_e2e.py` passed (0.4.3 → 0.4.4).
+
+## Launcher: Native AOT and delta updates (#228, 2026-12-13)
+
+- [VERIFIED] Windows, the same Builder, `sdk/` and `tools/`. With Native AOT (`OptimizationPreference=Size`):
+  - `Setup.exe` goes from 62.7 to 32.2 MB, the update package from 55.2 to 24.7 MB, the installed size from 118 to 52 MB;
+  - the launcher is 5 files instead of 223;
+  - settings JSON now comes from the source generator;
+  - no trim or AOT warnings.
+- [VERIFIED] Headless launcher tests pass with the JIT and with the tests themselves compiled by Native AOT. The AOT build needs the launcher's `ru/` satellite next to the executable.
+- [VERIFIED] Local feed, AOT builds, `tests/launcher/update_e2e.py`:
+  - an installed portable 0.4.3 downloaded 0.4.4 in the background, applied it when its window closed, and 0.4.4 then started and recorded itself as updated;
+  - the portable zip has no base package, so the first update downloads the full package;
+  - 0.4.4 → 0.4.5 then used the 16 KB delta (only the version differed, so real deltas are larger).
+- `package.py --previous github` downloads the last release for the delta. With no launcher release yet, `vpk` finds none and the package is full only. The output keeps only this version's files.
+- [UNVERIFIED] AOT link on the Linux and macOS runners; a delta after a `Setup.exe` install.
+
+## P3P3DS Launcher beta 0.4.2 (#174, 2026-12-13)
+
+- Planned for the next release, 0.4.2 (not tagged yet; 0.4.1 still ships the Builder): `platform/pc/launcher/` (C#, Avalonia 12, Velopack) replaces the Builder's wizard as the download. One Velopack package per system carries the launcher, the console Builder, `sdk/` and `tools/`, so they update together; `release.yml` publishes only these packages. `builder.rc` goes to 0.4.2.
+- [VERIFIED] Windows, local feed (`P3P3DS_UPDATE_FEED`): an installed portable 0.4.1 found 0.4.2, downloaded it in the background, and *Update and restart* replaced itself (`current/sq.version` = 0.4.2). The Updates page shows the release notes (GitHub Markdown) of the newer version, or of the installed one after updating; the first start after an update offers *What's new*. Settings has a language choice (system, English, Russian), built from the translations shipped with the launcher; switching rebuilds the window and keeps a running update download.
+- [VERIFIED] `tests/launcher`, headless: en/ru key and placeholder parity, 7 screens at 1200x720, 900x590 and 1600x900, the Markdown renderer (blocks, links, `#n` references, dropped HTML, `javascript:` links not clickable), 60 navigation cycles under 4 MiB, Builder protocol, cancellation and SD staging. Scene layers build in about 22 ms.
+- [UNVERIFIED] `vpk pack` on the Linux and macOS runners, and the GitHub feed with a real tag: needs a `workflow_dispatch` release run. The launcher tests are not yet in `ci.yml`.
+
+## Opt-in local integer registers (#210, part of #148, 2026-12-13)
+
+- [VERIFIED] `psp_recomp --auto` with `--no-transfer-records --local-integer-leaves` changed 484 leaf functions. The direct differential passed 30,976 cases. Eight paired PC first-battle windows averaged 2.084 s baseline and 2.052 s with locals. The largest isolated ARM frame at `-Os` grew from 4 to 12 bytes. Keep the option off by default. [UNVERIFIED] New 3DS speed. See [method and results](VERIFICATION.md#integer-leaf-registers-210).
+- [VERIFIED] Release CTest passed 49 tests, skipped `p3p_builder_update_notice`. Bootstrap passed. Two diagnostic 20M title runs stopped at the dispatch limit at `0x08A87150` with identical SHA-256 hashes for events (`633053b2d3845a5c08627106b980ddb46eb92a4bf4b35366ac4a457b6349bdd8`) and WAV (`ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20`).
+- Next: #211 measures RAM checks and FPR traffic. Memory operations and floating-point instructions still exclude a function from local integer lowering.
+
+## Sequential AOT chaining evaluated (#209, part of #148, 2026-12-13)
+
+- [VERIFIED] PC production first battle, eight paired runs. The prototype reduced outer dispatch iterations by 13.91% but won only three pairs (mean 2.031 s baseline vs 2.071 s chained). The three busiest source units added 1,385 bytes of ARM object text in total. Keep the existing path. [UNVERIFIED] Console speed and stack high water. See [measurements and reproduction](VERIFICATION.md#sequential-chaining-experiment-209-2026-12-13).
+- [VERIFIED] Production WAV and PC matched at both vblank endpoints. The diagnostic generator output was identical and two 20M title replays matched (events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`). Next for #148 is the integer-leaf differential in #210.
+
+## Sequential AOT exit census (#209, part of #148, 2026-12-13)
+
+- [VERIFIED] PC production, first battle, vblanks 22,165 to 32,165. Of 135 static sequential exits, 26 ran in the window, 94,572 crossings in total. The busiest target accounted for 52,152. Temporary counters only. See [VERIFICATION.md](VERIFICATION.md#sequential-aot-unit-exits-209-part-of-148-2026-12-13) for the procedure and hashes.
+- [VERIFIED] The uninstrumented diagnostic runner also reached vblank 32,165 at `0x08B7FE34` with WAV `b083cb347e1a036e...` and `late=0 clipped=2946`, matching the instrumented runs. The older #144 WAV `20e559297e275076...` differs. [UNVERIFIED] Cause of that historical difference. Host CTest passed 49 tests, skipped `p3p_builder_update_notice`. Bootstrap passed.
+- Next for #209: measure whether guarded chaining saves outer dispatches and battle time without changing replay results or exceeding stack limits. No runtime change or speed claim.
+
+## Release 0.4.1 prepared (#221, 2026-12-13)
+
+- `platform/pc/builder/builder.rc` goes to 0.4.1; the tag `v0.4.1` is set by the maintainer after the merge. 0.5.0 waits for #198 and #179 (maintainer decision).
+- Contents since `v0.4.0`: Builder output equal to the 3DS CMake build (#215), the opening movie always skipped and "& contributors" on the boot screen and in Credits (#219, #220), save export (#193), `--progress-json` (#184), batched texture evictions (#206), thread start fixes (#182, #183), the experimental macOS build script (#204, #216, #217), the Rust CPK and BinDiff tools (#188, #190) and the ATRAC3plus module for the movie sound (#201, #203; on the 3DS the movie is skipped). The release ships `COPYING.LGPLv2.1.txt` and `sdk/native_leaves.txt`.
+- [UNVERIFIED] 0.4.1 on hardware: the speed of a Builder-made `.3dsx` with the native leaves, and the Credits line with the console font.
+
+## 3DS: the opening movie is always skipped (#218, 2026-12-13)
+
+- Maintainer decision: the movie is neither verified nor optimized on the console (black picture, #19; ATRAC3plus decode time [UNVERIFIED], #200). *Play the opening movie* is gone from the bottom-screen Settings; `play_movies` in `config.ini` and `play_movies.txt` are ignored, so the runner always presses START through it. Credits read "by enderlit aka endercodezz & contributors" (`credits.contributors`, translatable).
+- [VERIFIED] devkitARM build of `platform/3ds`: the `.3dsx` contains neither "Play the opening movie" nor `play_movies`, and contains "& contributors". Host Release CTest 49 passed, `p3p_builder_update_notice` skipped.
+- [UNVERIFIED] The Credits page with the console's system font (15 px): the longer line may wrap; the page clips at the bottom, so the last legal line is the first to go. Check on hardware.
+
+## Builder on macOS: free memory and its own path (refs #53, 2026-12-13)
+
+- `Pipeline::automatic_jobs` reads free memory on macOS from `host_statistics64` (free, speculative, inactive and purgeable pages; close to Linux `MemAvailable` [INFERRED]) instead of falling back to the core count; `tools/build_mac.sh` no longer passes `--jobs` and leaves the count to the Builder. The Builder finds itself with `_NSGetExecutablePath` and `fs::canonical`, so `sdk/` and `tools/` are found when it is started through a symlink or a relative path.
+- [VERIFIED] `zig c++` 0.17.1 (clang, libc++, darwin headers) compiles all eight Builder sources for `aarch64-macos` and `x86_64-macos`, before and after this change; the whole Builder with the core links to a `Mach-O 64-bit arm64 executable` without undefined symbols. Host Release CTest unchanged on Windows.
+- [UNVERIFIED] Running on macOS: Apple clang, the memory figures and the path lookup were not executed on a Mac.
+
+## macOS build script follows the Builder package (#204, refs #53, 2026-12-13)
+
+- [VERIFIED] `tools/build_mac.sh` (contributed in #204) now fills every `@NAME@` of `aot_layout.hpp.in` from `aot_layout.cmake` (output equal to CMake's `configure_file`), ships `native_leaves.txt` and the profile headers through `make_release.py::package_native_profile`, and limits the Builder's jobs by memory. `--sdk-only` builds `psp_recomp` and `sdk/` without an ISO.
+- [VERIFIED] On the Windows host with mingw `c++` in place of clang (`CXX`), `--sdk-only` finished in 53 s. A Builder using that `sdk/` (its `psp_recomp` relinked `-static`, as mingw needs) built ULUS-10512 in 298 s; the generated code equals `build/3ds/generated/auto`. Its runtime objects disassemble and dump `.rodata` identically to the release package's (only local `.LC` symbols left by CMake's `-g` differ); `main.o` differs only in `find_iso`, the `._*.iso` skip of #204.
+- [VERIFIED] CTest `p3p_build_mac_script` compares the script's 3DS defines, code flags and Builder sources, and the Builder's `kCompileFlags`, with CMake; it failed on a removed define in either copy and on a removed Builder source. Host Release CTest: 49 passed, `p3p_builder_update_notice` skipped.
+- [UNVERIFIED] On macOS: Apple clang, `sysctl`, `/Volumes` and the SD copy were not run here; the contributor built and booted `640f84e` on a New 3DS.
+
+## Builder generates the same code as 3DS CMake (#208, part of #148, 2026-12-13)
+
+- [VERIFIED] The P3P3DS Builder ran `psp_recomp` without `--native-leaves`, so release builds lacked the native walk and attack leaves of the CMake build (20 of 237 units differed on f4313c1). `platform/pc/builder/pipeline.cpp::generate` now passes `sdk/native_leaves.txt`; `make_release.py::package_native_profile` ships it with the ten `profiles/p3p/config/p3p_*.hpp` headers the generated code includes (CTest `p3p_builder_profile`). A Builder packaged from this tree generated all 239 `generated_*` files byte for byte equal to `build/3ds/generated/auto`.
+- [VERIFIED] Cache: the generation stamp hashes `psp_recomp`, `patches.txt`, `native_leaves.txt` and `VERSION`; object stamps add a hash of `sdk/include`. Equal inputs: 3 s, `Compiling 0 of 238`. An edited header recompiles without regenerating; an edited `native_leaves.txt` regenerates; after a cancel the rebuilt `.3dsx` matched the uncancelled one byte for byte (VERIFICATION.md #208).
+- [VERIFIED] AOT optimization flags come from `profiles/p3p/config/aot_layout.cmake` on both paths. Host Release CTest passed 48 tests and skipped `p3p_builder_update_notice`. Bootstrap passed. Two 20M PC replays matched the #207 hashes (events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, dispatch limit at `0x08A87150`). [UNVERIFIED] Walk and battle speed of a Builder-made `.3dsx` on hardware.
+
+## PSPRecomp emits GPR destinations directly (#207, part of #148, 2026-12-13)
+
+- [VERIFIED] `recomp/PSPRecomp/tools/codegen_main.cpp::gpr_write` selects the destination from the decoded register. The generator no longer parses whole units to find register writes. Manual output keeps checked writes. `test_automatic_cfg_and_codegen` covers a discarded load, conditional MOVZ and JAL link visibility in the delay slot. All 239 generated files matched the baseline in each of three configurations (VERIFICATION.md #207).
+- [VERIFIED] Host Release CTest passed 47 tests and skipped `p3p_builder_update_notice`. Bootstrap passed. Two 20M PC replays stopped at the dispatch limit at `0x08A87150` with identical events (`633053b2d3845a5c...`) and WAV (`ac9ddd172ca7a9f3...`).
+- Next, #208 tracks the different native profiles used by Builder and 3DS CMake. [UNVERIFIED] The performance impact of that difference on hardware.
+
+## 3DS texture cache under pressure (#205, part of #179, 2026-12-12)
+
+- [VERIFIED] `ge::evict_textures` batches victims with the same last-use frame. `tests/test_ge_geometry.cpp::texture_cache_checks` checks 512 cases against stable oldest-first order and 4,096 deferred releases across two slots. The devkitARM Release build produced the 3DSX. Host Release CTest passed 47 tests and skipped `p3p_builder_update_notice`. Bootstrap passed. Two 20M PC replays matched (events `633053b2d3845a5c...`, WAV `ac9ddd172ca7a9f3...`, dispatch limit at `0x08A87150`). PC replay does not exercise citro3d.
+- [UNVERIFIED] Floor 25 still needs a hardware replay. Compare the same view at load and after exploration, recording FPS, GE wait, heap and linear memory, and the new `tex B` counters. No leak or FPS gain has been established there.
 
 ## Probe build with C++ ATRAC3plus (#198, 2026-12-12)
 

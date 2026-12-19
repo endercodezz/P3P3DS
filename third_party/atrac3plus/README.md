@@ -6,8 +6,9 @@ reverse-engineered one in [FFmpeg](https://ffmpeg.org). This folder is a C++
 port of that decoder, a separate module under its own licence: the **GNU
 Lesser General Public License, version 2.1 or later**
 ([`COPYING.LGPLv2.1`](COPYING.LGPLv2.1)), because it is a derivative of the
-FFmpeg code. The rest of P3P3DS stays under the MIT License (maintainer
-decisions, 2026-12-12: #200 for the module, #202 for the port to C++).
+FFmpeg code. The rest of P3P3DS is under the GPL-3.0-or-later (#231), with
+which this licence is compatible (maintainer decisions, 2026-12-12: #200 for
+the module, #202 for the port to C++).
 
 ## What is here
 

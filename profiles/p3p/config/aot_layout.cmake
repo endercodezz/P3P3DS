@@ -13,6 +13,14 @@
 set(P3P_AOT_LOAD_BASE "0x08804000")
 set(P3P_AOT_UNIT_SPAN "16384")
 set(P3P_AOT_UNIT_COUNT 237)
+# [VERIFIED] The original directory binder is only called by our mod profile.
+set(P3P_MOD_DIRECTORY_ENTRY "0x08B38B10")
+
+# Shared by the release Builder and fresh 3DS CMake builds. Keep cache
+# overrides local to the developer build (docs/3DS_PLATFORM.md section 8.5).
+set(P3P_AOT_DEFAULT_OPT "-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2")
+set(P3P_AOT_DEFAULT_HOT_OPT "-O2 -fgcse -fschedule-insns2")
+
 set(P3P_AOT_NATIVE_LIBC_UNIT "generated_unit_0219.cpp") # contains the native copy leaf
 set(P3P_AOT_RECORD_SCAN_UNIT "generated_unit_0210.cpp")
 

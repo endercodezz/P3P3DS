@@ -1,4 +1,8 @@
-# P3P3DS Builder packages for Windows and Linux. Pushing a tag v<version>
+# P3P3DS Launcher (beta) packages for Windows, Linux and macOS (Apple silicon). Each platform
+# builds the console Builder package first, then wraps it with the launcher into one Velopack
+# package (platform/pc/launcher/package.py): Setup/Portable for people to download and the
+# update feed (releases.<rid>.json, .nupkg) that installed launchers read to replace themselves.
+# Only the launcher packages are published; the Builder rides inside them. Pushing a tag v<version>
 # builds and publishes a GitHub release; the tag must match the version in
 # platform/pc/builder/builder.rc. Run by hand (Actions -> Release -> Run
 # workflow) it builds the packages of any ref as workflow artifacts without
@@ -34,6 +38,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.REF }}
+      - name: Verify licences and independent mod loader before packaging
+        run: python3 -B tests/test_license_notices.py
       - id: version
         name: Version from builder.rc (a release tag must match it)
         run: |
@@ -84,7 +90,6 @@ jobs:
             build/3ds/libp3p3ds_core.a
             build/3ds/libpsprecomp_runtime.a
             build/3ds/libp3p_atrac3plus.a
-            build/3ds/generated/patches.txt
 
   linux:
     name: Linux package
@@ -95,7 +100,8 @@ jobs:
         with:
           ref: ${{ env.REF }}
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14
+        # clang and zlib: the launcher's Native AOT link (#228).
+        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 clang zlib1g-dev
       - name: Build the mod tools (p3p-texpack and p3p-cpk static for musl)
         run: |
           for tool in texpack cpk; do
@@ -131,6 +137,19 @@ jobs:
           name: package-linux
           if-no-files-found: error
           path: out/P3P3DS-Builder-*-linux.tar.gz
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Launcher package (the Builder inside, Velopack update feed)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)" --previous github
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-launcher-linux
+          if-no-files-found: error
+          path: out/launcher/packages/*/*/*
 
   windows:
     name: Windows package
@@ -190,16 +209,85 @@ jobs:
           name: package-windows
           if-no-files-found: error
           path: out/P3P3DS-Builder-*.zip
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Launcher package (the Builder inside, Velopack update feed)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)" --previous github
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-launcher-windows
+          if-no-files-found: error
+          path: out/launcher/packages/*/*/*
+
+  macos:
+    name: macOS package
+    needs: [check, n3ds]
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REF }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build the mod tools (p3p-texpack and p3p-cpk)
+        run: |
+          for tool in texpack cpk; do
+            (cd tools/$tool && cargo build --release --locked)
+          done
+      - name: Build host tools and tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j3
+      - name: Test
+        run: ctest --test-dir build -j3 --output-on-failure --no-tests=error
+      - uses: actions/download-artifact@v8
+        with:
+          name: n3ds-runtime
+          path: build/3ds
+      - name: Package
+        run: python platform/pc/builder/make_release.py --version "${{ needs.check.outputs.version }}"
+      - name: Mods tab back end with the packaged tools
+        run: |
+          pkg=$(ls -d out/P3P3DS-Builder-*/)
+          file "$pkg"P3P3DS-Builder "$pkg"sdk/bin/psp_recomp "$pkg"tools/*
+          otool -L "$pkg"P3P3DS-Builder
+          python tests/test_builder_mod_tools.py --builder "$pkg"P3P3DS-Builder --texpack "$pkg"tools/p3p-texpack \
+            --cpk "$pkg"tools/p3p-cpk --scratch build/release_mod_tools --require-all
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-macos
+          if-no-files-found: error
+          path: out/P3P3DS-Builder-*-macos.tar.gz
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Launcher package (the Builder inside, Velopack update feed)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python platform/pc/launcher/package.py "$(ls -d out/P3P3DS-Builder-*/ | head -1)" --previous github
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-launcher-macos
+          if-no-files-found: error
+          path: out/launcher/packages/*/*/*
 
   publish:
     name: Publish GitHub release
-    needs: [check, linux, windows]
+    needs: [check, linux, windows, macos]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: package-*
+          pattern: package-launcher-*
           merge-multiple: true
           path: dist
       - name: Create or update the release
@@ -210,6 +298,6 @@ jobs:
           if gh release view "$REF" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$REF" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$REF" dist/* --repo "$GITHUB_REPOSITORY" --title "P3P3DS Builder ${{ needs.check.outputs.version }}" \
-              --notes "Builds P3P3DS from your own Persona 3 Portable (ULUS-10512) ISO: Windows (zip) and Linux x86-64 (tar.gz). See README.md for the current state of the port."
+            gh release create "$REF" dist/* --repo "$GITHUB_REPOSITORY" --title "P3P3DS Launcher ${{ needs.check.outputs.version }} (beta)" \
+              --notes "P3P3DS Launcher (beta) builds P3P3DS from your own Persona 3 Portable (ULUS-10512) ISO and updates itself from these releases. Windows: P3P3DS.Launcher-win-x64-Setup.exe or the Portable zip; Linux x86-64: the AppImage; macOS on Apple silicon: the pkg or Portable zip. The console Builder is inside the package. See README.md for the current state of the port."
           fi

@@ -1,7 +1,7 @@
 # Build and test without the game: CI has no EBOOT/ISO, so the AOT code, the
 # PC runner and the tests that execute game code are left out by CMake
 # (P3P_HAVE_GAME). What is built: the runtime, tools, P3P3DS Builder and the
-# host tests (Linux and Windows), and the New 3DS runtime the Builder ships
+# host tests (Linux, Windows and macOS), and the New 3DS runtime the Builder ships
 # (devkitPro container). See README.md, "Continuous integration".
 name: CI
 
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04, windows-2022, macos-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -64,6 +64,21 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build -j4 --output-on-failure --timeout 1800
 
+  launcher:
+    name: Launcher headless tests (Windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and exercise the Launcher
+        shell: pwsh
+        run: |
+          dotnet build tests/launcher -c Release --artifacts-path build/launcher --configfile platform/pc/launcher/NuGet.Config
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./build/launcher/bin/Launcher.Tests/release/Launcher.Tests.exe build/launcher/screens
+
   windows:
     name: Windows host build + tests
     runs-on: windows-2022
@@ -88,6 +103,24 @@ jobs:
         run: cmake --build build -j4
       - name: Test
         run: ctest --test-dir build -j4 --output-on-failure
+
+  macos:
+    # Apple silicon; the release's macOS package is built the same way (release.yml).
+    name: macOS host build + tests
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j3
+      - name: Test
+        run: ctest --test-dir build -j3 --output-on-failure
 
   n3ds:
     name: New 3DS runtime (devkitARM)

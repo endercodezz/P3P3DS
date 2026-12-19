@@ -43,6 +43,9 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 extern char **environ;
 #endif
 
@@ -196,7 +199,7 @@ Outcome run_export(const fs::path &source, const fs::path &to, bool replace) {
 
 // Console options of the Mods tab (#125).
 struct ModRequest {
-    fs::path texture_pack, mod, iso, sd;
+    fs::path texture_pack, mod, iso, sd, work;
     bool replace = false;
     unsigned max_size = 512;
     bool any() const { return !texture_pack.empty() || !mod.empty(); }
@@ -212,7 +215,9 @@ Outcome run_mod_install(const fs::path &exe_dir, const ModRequest &r) {
     }
     const std::atomic<bool> never{false};
     try {
-        const fs::path tools = exe_dir / "tools", work = exe_dir / "work" / "mods";
+        // An installed launcher may live on a read-only AppImage mount.
+        const fs::path tools = exe_dir / "tools";
+        const fs::path work = (r.work.empty() ? exe_dir / "work" : r.work) / "mods";
         InstallOptions options;
         options.replace = r.replace;
         options.create_folder = true; // named on the command line: no question to ask
@@ -634,8 +639,10 @@ void create_controls() {
         L"You need: your Persona 3 Portable ISO, and devkitPro with the 3DS development tools installed. "
         L"The build takes about 5-15 minutes depending on your CPU.\n\n"
         L"The result contains code made from your game: it is for you only. Please do not share it.\n\n"
-        L"P3P3DS by enderlit aka endercodezz. Persona 3 Portable © ATLUS. This project is not affiliated with ATLUS or SEGA.",
-        SS_LEFT, left, y + 40, width, 260);
+        L"P3P3DS (C) 2026 enderlit (aka endercodezz) and contributors. Free software under the GNU GPL v3 or later, "
+        L"WITHOUT ANY WARRANTY; LICENSE.txt has the terms, github.com/endercodezz/P3P3DS the source.\n"
+        L"Persona 3 Portable © ATLUS. This project is not affiliated with ATLUS or SEGA.",
+        SS_LEFT, left, y + 40, width, 290);
     // Import
     add(Import, L"STATIC",
         L"Continue on the New 3DS where you stopped on a PSP or in PPSSPP, or the other way round. Saves of the North "
@@ -1011,6 +1018,7 @@ int run_cli(int argc, wchar_t **argv) {
         else if (a == L"--install-texture-pack" && i + 1 < argc) mod.texture_pack = argv[++i];
         else if (a == L"--install-mod" && i + 1 < argc) mod.mod = argv[++i];
         else if (a == L"--iso" && i + 1 < argc) mod.iso = argv[++i];
+        else if (a == L"--work" && i + 1 < argc) mod.work = argv[++i];
         else if (a == L"--max-size" && i + 1 < argc) mod.max_size = static_cast<unsigned>(_wtoi(argv[++i]));
     }
     for (int i = 1; i < argc; ++i)
@@ -1112,7 +1120,13 @@ std::string curl_get(const std::string &url) {
     // Close-on-exec, so tools the Builder starts meanwhile do not keep the
     // pipe open; dup2 onto curl's stdout clears the flag there.
     int out[2];
+#ifdef __APPLE__ // no pipe2
+    if (pipe(out) != 0) return {};
+    fcntl(out[0], F_SETFD, FD_CLOEXEC);
+    fcntl(out[1], F_SETFD, FD_CLOEXEC);
+#else
     if (pipe2(out, O_CLOEXEC) != 0) return {};
+#endif
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
@@ -1170,9 +1184,19 @@ private:
 } // namespace
 
 int main(int argc, char **argv) {
+    // The Builder's own path, symlinks resolved: sdk/ and tools/ are next to it.
     std::error_code ec;
+#ifdef __APPLE__
+    fs::path self;
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size); // reports the size needed
+    std::string exe(size, '\0');
+    if (_NSGetExecutablePath(exe.data(), &size) == 0) self = fs::canonical(exe.c_str(), ec);
+    else ec = std::make_error_code(std::errc::filename_too_long);
+#else
     fs::path self = fs::read_symlink("/proc/self/exe", ec); // Linux; elsewhere fall back to argv[0]
-    if (ec) self = fs::absolute(argv[0]);
+#endif
+    if (ec || self.empty()) self = fs::absolute(argv[0]);
     Settings s = default_settings(self.parent_path());
     fs::path save, sd, exported, to;
     bool import = false, replace = false, export_ = false;
@@ -1242,6 +1266,7 @@ int main(int argc, char **argv) {
     const auto print_notice = [&] { if (check_updates) notice.print_if_ready(); };
     if (mod.any()) {
         mod.iso = s.iso;
+        mod.work = s.work;
         mod.sd = sd;
         mod.replace = replace;
         return run_mode(mod.mod.empty() ? "install-texture-pack" : "install-mod",

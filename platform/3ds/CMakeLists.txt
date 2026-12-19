@@ -20,17 +20,16 @@ endif()
 get_filename_component(P3P_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(P3P_HOST_BUILD "${P3P_ROOT}/build" CACHE PATH "Host build directory providing psp_recomp")
 set(P3P_ELF "${P3P_ROOT}/profiles/p3p/game/eboot.elf" CACHE FILEPATH "Decrypted ULUS-10512 EBOOT")
-# Same flags as the P3P3DS Builder (platform/pc/builder/pipeline.cpp): GCSE and
-# scheduling cost 27 % of the compile time for 0.8 % of code (docs/3DS_PLATFORM.md 8.5).
-set(P3P_AOT_OPT "-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2" CACHE STRING "Optimization flags for the generated AOT units")
-set(P3P_AOT_HOT_OPT "-O2 -fgcse -fschedule-insns2" CACHE STRING "Optimization flags for P3P_AOT_HOT_UNITS (profiles/p3p/config/aot_layout.cmake)")
+include("${P3P_ROOT}/profiles/p3p/config/aot_layout.cmake")
+set(P3P_AOT_OPT "${P3P_AOT_DEFAULT_OPT}" CACHE STRING "Optimization flags for the generated AOT units")
+set(P3P_AOT_HOT_OPT "${P3P_AOT_DEFAULT_HOT_OPT}" CACHE STRING "Optimization flags for P3P_AOT_HOT_UNITS (profiles/p3p/config/aot_layout.cmake)")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # Without the local EBOOT (CI, a fresh clone) only the game-independent part is
 # built: the P3P3DS runtime objects and libraries the P3P3DS Builder ships, the
-# shader and the CWCheat patch list. With it, also the AOT code and the .3dsx.
+# shader. With it, also the AOT code and the .3dsx.
 if(EXISTS "${P3P_ELF}")
     set(P3P_HAVE_GAME ON)
     find_program(P3P_PSP_RECOMP NAMES psp_recomp psp_recomp.exe HINTS "${P3P_HOST_BUILD}/recomp/PSPRecomp" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
@@ -38,7 +37,6 @@ else()
     set(P3P_HAVE_GAME OFF)
     message(STATUS "No ${P3P_ELF}: building the runtime without the game (no AOT code, no .3dsx)")
 endif()
-include("${P3P_ROOT}/profiles/p3p/config/aot_layout.cmake")
 include("${P3P_ROOT}/cmake/p3p3ds_sources.cmake")
 
 # Code size is the constraint on 3DS (docs/3DS_PLATFORM.md section 8.5): compile
@@ -52,20 +50,7 @@ add_compile_definitions(PSPRECOMP_AOT_PRODUCTION_FASTPATHS=1 PSPRECOMP_NO_FRONTI
 
 # ---- AOT generation (host tool), without per-transfer diagnostics ----------
 set(GEN_DIR "${CMAKE_BINARY_DIR}/generated/auto")
-set(PATCH_LIST "${CMAKE_BINARY_DIR}/generated/patches.txt")
 file(MAKE_DIRECTORY "${GEN_DIR}")
-# CWCheat patch list (community codes selected in profiles/p3p/config): input
-# of the AOT generation and shipped with the P3P3DS Builder.
-add_custom_command(
-    OUTPUT "${PATCH_LIST}"
-    COMMAND "${Python3_EXECUTABLE}" "${P3P_ROOT}/tools/cwcheat_patches.py" "${P3P_ROOT}/p3p/p3p-patches/ULUS10512.ini"
-            "${P3P_ROOT}/profiles/p3p/config/cwcheat_patches.txt" "${PATCH_LIST}"
-    DEPENDS "${P3P_ROOT}/tools/cwcheat_patches.py" "${P3P_ROOT}/p3p/p3p-patches/ULUS10512.ini"
-            "${P3P_ROOT}/profiles/p3p/config/cwcheat_patches.txt"
-    COMMENT "CWCheat patch list"
-    VERBATIM
-)
-add_custom_target(p3p_patch_list ALL DEPENDS "${PATCH_LIST}")
 set(AOT_SOURCES "${GEN_DIR}/generated_registry.cpp")
 math(EXPR _last "${P3P_AOT_UNIT_COUNT} - 1")
 foreach(_unit RANGE 0 ${_last})
@@ -77,10 +62,10 @@ endforeach()
 if(P3P_HAVE_GAME)
 add_custom_command(
     OUTPUT ${AOT_SOURCES} "${GEN_DIR}/generated_units.hpp"
-    COMMAND "${P3P_PSP_RECOMP}" "${P3P_ELF}" --auto "${GEN_DIR}" "${P3P_AOT_LOAD_BASE}" "${P3P_AOT_UNIT_SPAN}" "${PATCH_LIST}" --no-transfer-records
-            --native-leaves "${P3P_ROOT}/profiles/p3p/config/native_leaves.txt"
+    COMMAND "${P3P_PSP_RECOMP}" "${P3P_ELF}" --auto "${GEN_DIR}" "${P3P_AOT_LOAD_BASE}" "${P3P_AOT_UNIT_SPAN}" --no-transfer-records
+            --extra-entry "${P3P_MOD_DIRECTORY_ENTRY}" --native-leaves "${P3P_ROOT}/profiles/p3p/config/native_leaves.txt"
     COMMAND "${Python3_EXECUTABLE}" "${P3P_ROOT}/tools/verify_aot_layout.py" "${GEN_DIR}" "${P3P_AOT_UNIT_COUNT}" "${P3P_AOT_UNIT_SPAN}"
-    DEPENDS "${P3P_PSP_RECOMP}" "${P3P_ELF}" "${P3P_ROOT}/profiles/p3p/config/aot_layout.cmake" "${PATCH_LIST}"
+    DEPENDS "${P3P_PSP_RECOMP}" "${P3P_ELF}" "${P3P_ROOT}/profiles/p3p/config/aot_layout.cmake"
             "${P3P_ROOT}/profiles/p3p/config/native_leaves.txt"
     COMMENT "Generating P3P AOT units for 3DS (${P3P_AOT_UNIT_COUNT} x ${P3P_AOT_UNIT_SPAN} bytes)..."
     VERBATIM

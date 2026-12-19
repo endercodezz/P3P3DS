@@ -2,9 +2,105 @@
 
 This registry tracks the verification status of all technical claims, hardware parameters, memory addresses, and architectural assumptions in the P3P3DS project, adhering to the `MEASURE FIRST` engineering principle.
 
+[VERIFIED] #205, synthetic cache pressure (`tests/test_ge_geometry.cpp::texture_cache_checks`, trial 0). For 256 one-byte entries last used in one frame, evicting 128 used 383 entry visits in the host run. The previous loop in `e3c183a:platform/3ds/gpu_renderer.cpp::evict_textures` visited 256 + ... + 129 = 24,640 entries. [INFERRED] Distinct last-use frames can still require a full search per victim. This measures lookup work only.
+
 Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md). Earlier milestone/decoder rows below record historical observations and must not be read as the latest frontier or current lowering coverage.
 
 ---
+
+## Native mod binding (#231, 2026-12-13)
+
+- [VERIFIED] `docs/P3P_RESEARCH.md` section 5 records the original ELF call sites. `--extra-entry` seeds the directory function without changing the guest image. PC and 3DS generated registries have an empty `apply_generated_patches` body. The profile restores the original CPK entry after interception.
+- [VERIFIED] Reserving four work areas from the game's own partition caused a fault at 0x08A9B8B4. The original fixed slots in 5ddecc1 occupied up to 3.75 MiB plus 576 bytes of existing guest RAM, overlapping the future volatile partition. No heap leak was observed. The profile now uses [0x08000000, 0x08400000) in GuestMemory, below volatile RAM, the image and user SysMem. This assumes HLE without a resident guest kernel. Revisit if that changes.
+- [VERIFIED] `mod_cpk.hpp::work_bytes` checks the first sector and TOC in the prospective guest buffer. It bounds UTF schema, strings, rows, file ranges and sizes before the game sees them. No member data is decoded. A 320-byte TOC now uses 4416 work bytes. A 26,001-entry TOC (1,118,167 bytes) used 1,122,304 work bytes and delivered init.bin in a 5M-dispatch PC trial. [INFERRED] The 4096-byte margin covers the observed overhead for both original volumes. Additional CPK formats need separate testing.
+- [VERIFIED] `p3p_mod_validation` exercises malformed tables, the 4 GiB rejection, capacity, cold restart, status errors and 20,000 pending polls. The timeout returns the saved context to the original binder and skips remaining layers. It does not cancel a guest operation already submitted. `p3p_iofilemgr` checks an empty bind directory. On Windows, 10,000 warm calls to discover with a fixed empty HostFileSystem averaged 3.17 µs before and 3.46 µs after. No work buffer or interception was installed. This measures one startup step only.
+- [VERIFIED] A local Russian translation lacking TocSize was skipped directly. Using `p3p-cpk bind` produced 1369 files and 183 containers, leaving 70 unresolved resources. A 2M-dispatch PC trace read translated init.bin and init_free.bin from bind/. [UNVERIFIED] Rendering, full playthrough and New 3DS hardware timing.
+- [VERIFIED] `tests/test_mod_support.py` checks the read paths and byte counts with the user's original file. A CPK missing TocSize faulted in CRI at 0x08B47B60 before status polling. The profile now rejects that header and the test verifies base fallback. This check does not validate arbitrary archive contents.
+- [VERIFIED] Builder stamps include the directory seed. Changing from the old SDK forces regeneration. `tests/test_license_notices.py` checks that the old inputs and packaging steps are absent.
+
+## Relicensing to GPL-3.0-or-later (#231, 2026-12-13)
+
+- [VERIFIED] `LICENSE` is the GNU GPL v3 text unchanged: sha256 `3972dc97…36986`, 674 lines, the hash of gnu.org's `gpl-3.0.txt` (CTest `p3p_license_notices`).
+- [VERIFIED] MIT covered P3P3DS from 55c4f31 (2026-10-01, `git log -- LICENSE`) to 90b3235 (master, 2026-12-13), the last MIT revision; releases v0.1.0 to v0.4.1 (`gh release list`) keep it. Authors besides enderlit/endercodezz (`git log`, `gh pr list`): Dmitri Shimanski (PR 1), jaidynemma (PR 162, 163), CosmoKnot-Billy (PR 204), all after 55c4f31, so under MIT; credited with the notice in `LICENSES/MIT.txt`.
+- [INFERRED] MIT allows sublicensing and LGPL-2.1-or-later can be used under GPL-3.0 (FSF licence list), so the combined project can be distributed under GPL-3.0-or-later with `recomp/PSPRecomp` (MIT upstream, GPL-3.0-or-later for new P3P3DS changes) and `third_party/atrac3plus` (LGPL) keeping their own licences. Not legal advice.
+- [VERIFIED] `p3p/p3p-patches` (zarroboogs/p3p-patches) has no licence upstream (`gh api repos/zarroboogs/p3p-patches`: `license: null`). Its "Mod Support" code (`profiles/p3p/config/cwcheat_patches.txt`) reaches `sdk/patches.txt` in every release and each built `p3p3ds.3dsx`; it includes a hand-written MIPS hook routine (`_L 0x20006DF0…`). Historical finding at c237551. Resolved by the independent profile above.
+
+## Integer leaf registers (#210)
+
+[VERIFIED] ULUS-10512, base `91333ed`. Run `psp_recomp profiles/p3p/game/eboot.elf --auto <out> 0x08804000 16384 build/generated/patches.txt --native-leaves profiles/p3p/config/native_leaves.txt --no-transfer-records` twice in distinct directories, adding `--local-integer-leaves` on the second run. The experiment changed 484 direct leaf bodies in 80 units. Normal production and transfer-recording output each matched the pre-change generator across 237 units, registry and header. The flag has no effect with transfer records on.
+
+- [VERIFIED] `recomp/PSPRecomp/tools/codegen_main.cpp::LeafRegisters` checks strict leaves up to 64 labels, including separately decoded slots. Only forward conditional branches, integer register operations and returns qualify. A written register keeps its entry value if a conditional write is skipped. `test_automatic_cfg_and_codegen` covers MOVZ, branch-before-slot order, a likely branch, return-slot flush, the default path, a loop and memory accesses in slots.
+- [VERIFIED] Temporary direct-call differential, all 484 changed symbols × 64 inputs = 30,976 cases. Load and relocate the same patched ELF in two runtimes. Use `mt19937(210)`, zero, all ones, sign-bit, low-range and full-range GPR inputs, randomized HI/LO, FPR bits, FCR31, VFPU lanes and controls. Check that the leaf returns true and leaves PC at entry, then apply the caller's return to the sentinel in RA. Compare every context field against `Interpreter::step` through the return, including 645 conditional transfers (256 nonsequential, 389 sequential). Compare all RAM and VRAM after each leaf's batch. No mismatches. The normal diagnostic differential exercises the dispatch path separately.
+
+[VERIFIED] Isolated ARM comparison. Compile the same 484 generated definitions together per variant with devkitARM, the 3DS CMake AOT defines and CPU flags, `-fstack-usage` and the indicated optimization. Count static `ldr*`/`str*` instructions addressed through r1 (context argument on entry) in `arm-none-eabi-objdump -drC`. This proxy excludes multiple-register transfers and other base registers. Text is from `arm-none-eabi-size`, stack is the largest individual GCC frame.
+
+| Flags | r1 loads/stores | Text bytes | Max frame bytes |
+| --- | ---: | ---: | ---: |
+| -Os | 571 → 568 | 12,972 → 12,996 | 4 → 12 |
+| -O2 | 583 → 572 | 13,076 → 13,024 | 4 → 4 |
+
+[VERIFIED] PC production, same first-battle procedure as #209. Two runs per build at each endpoint matched the census WAV hashes, stop PC and outer counts. Eight additional alternating pairs without heartbeat or WAV capture, vblanks 22,165 to 32,165. Mean 2.084 → 2.052 s, six pairs faster, median paired change −0.94%, range −10.33% to +3.42%.
+
+| Window time (ms) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 2117.858 | 2081.401 | 2066.821 | 2016.954 | 2013.578 | 2236.980 | 2116.639 | 2021.752 |
+| Local GPRs | 2099.971 | 2020.844 | 2029.182 | 2085.935 | 1992.840 | 2005.842 | 2100.750 | 2079.841 |
+
+Keep this opt-in. [UNVERIFIED] Speed on New 3DS and whether the small PC difference is attributable to register traffic. The size and stack regression at `-Os` needs investigation before rollout.
+
+## Sequential chaining experiment (#209, 2026-12-13)
+
+**Decision: keep the dispatcher for sequential exits.** [VERIFIED] Eight paired PC runs on the first-battle route below, alternating baseline-first and prototype-first. Both stopped at vblank 32,165 at `0x08B7FE34`. The prototype won three pairs. Mean window time was 2.031 s baseline and 2.071 s chained, median 1.995 s and 2.049 s. Paired relative changes ranged from −8.66% to +13.21%. These runs establish no repeatable speedup. [UNVERIFIED] New 3DS timing and peak stack usage. The prototype was discarded.
+
+| Window time (ms) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 1926.894 | 2209.875 | 2003.777 | 1971.393 | 1974.607 | 2152.260 | 2019.652 | 1985.821 |
+| Chained | 2056.366 | 2018.460 | 1998.543 | 2004.419 | 2120.623 | 2081.792 | 2040.686 | 2248.241 |
+
+- [VERIFIED] Temporary prototype at `6c6d27b`. In `emit_function_source` at the sequential exit below, require a nonzero span, an aligned next unit base, an exact nonzero entry ID and a non-import target. Only with transfer recording off and both production macros (`PSPRECOMP_AOT_PRODUCTION_FASTPATHS`, `PSPRECOMP_NO_FRONTIER_DIAGNOSTICS`) emit a call via `direct_unit_chain_expression` followed by a return. Keep the old PC assignment and return when chain observers or the starvation interval are active. This reuses the override, depth and invalidation checks in `Runtime::invoke_chained_direct`.
+- [VERIFIED] Compared both generators on ULUS-10512 with the same patches and native leaves. Only the 135 new guarded blocks differed in production. All 239 diagnostic sources matched. The PC comparison compiled both versions of the 135 units with the flags below and linked the same unchanged units and runner. Timing used a steady clock in the vblank callback at 22,165 and 32,165. Wall times exclude boot and shutdown. No sampler, heartbeat, WAV capture or rasterization during timing.
+- [VERIFIED] Isolated production test at `0x08A93FFC` in unit 0163 with synthetic RAM. The load populated `a0`, entry 1 in 0164 ran the indirect call and delay slot (`ra=0x08A94014`, `a2=42`). With a host override at the target, starvation interval 1 or `PSPRECOMP_NO_CHAIN=1`, execution instead returned at `0x08A94000` with the load complete and target registers untouched.
+
+[VERIFIED] devkitARM, cached 3DS CMake flags from `CMakeFiles/p3p_aot.dir/flags.make`, plus `-fstack-usage`. The three most frequent sources, measured with `arm-none-eabi-size` and GCC `.su` files. Text is per object before linking. Stack columns are individual static frame sizes in bytes, not a high-water measurement.
+
+| Source → target | Source text before → after (bytes) | Source frame, both | Direct helper | Target frame |
+| --- | ---: | ---: | ---: | ---: |
+| 0163 → 0164 | 137683 → 138148 | 88 | 40 | 88 |
+| 0034 → 0035 | 146774 → 147234 | 96 | 48 | 64 |
+| 0154 → 0155 | 78908 → 79368 | 56 | 48 | 80 |
+
+- [VERIFIED] PC production, two runs per endpoint per build with the heartbeat and WAV capture (same command as the census). The baseline reproduced the table below. Chaining changed the outer counts to 2,786,504 and 4,188,180. The difference between endpoints fell from 1,628,199 to 1,401,676 (−13.91%). This counts the entire dispatch loop, including changes to where nested calls unwind. It is not a count of individual edges bypassed.
+- [VERIFIED] All eight stops matched the census PC and the respective WAV hashes. At 22,165, both builds also matched the PC and WAV with chaining disabled (100,237,610 iterations each) and depth limited to 1 (57,187,630 vs 57,194,563). Equal vblank endpoints matter because equal production dispatch budgets can reach different guest states.
+- [VERIFIED] Unchanged diagnostic build, two 20M title replays with `--dump-events` and `--wav`: dispatch limit at `0x08A87150`, events SHA-256 `633053b2d3845a5c08627106b980ddb46eb92a4bf4b35366ac4a457b6349bdd8`, WAV `ac9ddd172ca7a9f34024bbe0ca62455430ee9dcda8bc5b51f1177fb6e4f9dc20`. Production has no event trace.
+
+## Sequential AOT unit exits (#209, part of #148, 2026-12-13)
+
+- [VERIFIED] ULUS-10512 at `3530a49`, PC Release, `P3P_PRODUCTION_RUNTIME=ON`, `P3P_AOT_OPT="-Os -fno-gcse -fno-schedule-insns -fno-schedule-insns2"`. In a temporary copy of `recomp/PSPRecomp/tools/codegen_main.cpp::emit_function_source`, instrument only the `!function.instructions.contains(next)` exit after regular or packet emission. Emit a function-local static counter at each site immediately before the PC assignment. Increment on execution and print the target and 64-bit count on process exit. A site never entered contributes zero. This excludes explicit jumps, calls, conditional branches and returns.
+- [VERIFIED] All 135 sites target the next unit's base and have a matching label there (check the unit index and `L_<target>:` using `profiles/p3p/config/aot_layout.cmake`). Removing only the emitted counter lines and added `<cstdio>` includes for comparison leaves all 239 generated files byte-identical to the #208 CMake reference (237 units, registry and header).
+- Reproduce with separate copies of the same 4/9 save. Run twice per endpoint and subtract per-target counts at 22,165 from those at 32,165 for the S0 window. Compare each pair's WAV and stop PC. Production disables event tracing, so this checks repeatability of those outputs only.
+
+```text
+p3p_pc_bootstrap --run-until-blocker --max-dispatches 200000000 --ms0 <copy> --savedata 1 --input profiles/p3p/input/local/first_battle.txt --render-from 9999999 --stop-vblank <endpoint> --wav <run.wav>
+```
+
+| Stop vblank | Sequential exits | Distinct targets | Last outer heartbeat | WAV SHA-256 |
+| ---: | ---: | ---: | ---: | --- |
+| 22,165 | 160,937 | 27 | 3,185,487 | `2a659b95908edabf4df7098d52f9154dd87ad90b656131cb13fa0ace9a651dcf` |
+| 32,165 | 255,509 | 30 | 4,813,686 | `b083cb347e1a036ec050deb7ee52cd032b020f8ef8e1fde67b20f8b98aaa44ea` |
+
+- [VERIFIED] Two further runs per endpoint set `set_runtime_heartbeat_hook` with interval 1 before `rt.run` and retained the last dispatch number (see `Runtime::run`, production loop). All four runs per endpoint agreed on the per-target counters, WAV and stop PC (`0x08B7FE34`). The heartbeat runs agreed on the dispatch numbers. The window contains 94,572 exits to 26 targets, or 9.4572 per vblank and 5.81 per 100 outer loop iterations. A nested return can resume within a caller. This ratio does not measure avoidable dispatches or CPU time.
+- [VERIFIED] The three busiest targets are `0x08A94000` (52,152), `0x08890000` (15,000) and `0x08A70000` (10,004). The first follows the load at `0x08A93FFC` in generated unit 0163. [INFERRED] The concentration warrants a bounded prototype with a fallback. [UNVERIFIED] Net benefit after extra checks, code size and stack costs on ARM.
+
+## Builder native profile (#208, 2026-12-13)
+
+- [VERIFIED] Builder packaged by `make_release.py` from this tree, ULUS-10512, `--jobs 8`. Its `work/generated` equals `build/3ds/generated/auto` for all 237 units, the registry and the header; `auto_codegen_report.json` differs only in `rewritten_translation_units` and `registry_rewritten` (CMake rewrote an existing directory).
+- [VERIFIED] Cache, same work folder: equal inputs printed `Generated code is up to date.` and `Compiling 0 of 238` (3 s), `.3dsx` unchanged. A comment added to `sdk/include/p3p_field_walk.hpp`: no generation, `Compiling 238 of 238`; cancelled after 20 s, 230 object stamps left. A line added to `sdk/native_leaves.txt`: generation started. Inputs restored: generation, `Compiling 20 of 238` (8 cancelled units and 12 compiled with the edited header), `.3dsx` byte-identical to the uncancelled build.
+- [VERIFIED] devkitARM GCC, units 0035 and 0211 with the Builder's former hot flags `-O2` and with `-O2 -fgcse -fschedule-insns2`: byte-identical objects; `-Q --help=optimizers` shows both enabled at `-O2`.
+
+## PSPRecomp GPR emission (#207, 2026-12-13)
+
+- [VERIFIED] Compared Release `psp_recomp` before (f4313c1) and after changing `tools/codegen_main.cpp::gpr_write` in the fork. ULUS-10512, `--auto <out> 0x08804000 16384 build/3ds/generated/patches.txt`. Diagnostic used `--native-leaves profiles/p3p/config/native_leaves.txt`, Builder used `--no-transfer-records`, and 3DS CMake used both. Each pair matched byte for byte across all 237 unit sources, the registry and the header. The comparison is within each mode. Builder and 3DS CMake still differ (#208).
+- [VERIFIED] Local Windows host, same populated output directory, 3DS CMake arguments above. Four runs per executable in ABBA BAAB order (A = f4313c1), with a PC replay running concurrently. Wall times in seconds, A 9.760, 10.163, 9.545, 9.676 and B 9.000, 8.735, 9.019, 9.106. Median 9.718 to 9.010 s. Median process CPU time 9.461 to 8.672 s. This covers generation and comparison against existing output only. [UNVERIFIED] Effect on a full clean build.
 
 ## ATRAC3plus decoder in C++ (#202, 2026-12-12)
 

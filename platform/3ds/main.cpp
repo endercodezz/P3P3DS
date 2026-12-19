@@ -5,7 +5,7 @@
 // (core/include/p3p3ds/ui/bottom_ui.hpp), the save and load lists, boot and
 // exit messages. Settings are kept in sdmc:/p3p3ds/config.ini (`key = value`;
 // a key missing there falls back to the empty flag file used before, e.g.
-// play_movies.txt).
+// report_live.txt).
 // The debug report is written to sdmc:/p3p3ds/report.txt at the start, on exit
 // and by Debug > Save report; report_live writes it every 5 s, for runs that
 // may end without an exit (a crash, a killed emulator): the writes can hold up
@@ -26,7 +26,8 @@
 // movie (checked on the PC runner: title screen 0.6 s after START instead of
 // at 133 s). Only while the screen shows a CPU-written picture: the title
 // screen also decodes video, and a START there would pick a menu entry.
-// play_movies turns this off.
+// Always on (#218): the movie is neither verified nor optimized on the 3DS, so
+// there is no setting to play it (config.ini play_movies is ignored).
 // Short slowdowns: profile_seconds writes the time split of every second to
 // sdmc:/p3p3ds/profile_seconds.csv.
 // Frame cadence: frame_pacing.txt (FROM TO guest vblanks) buffers top-screen
@@ -49,7 +50,7 @@
 #include "p3p_attack_motion.hpp"
 #include "p3p_field_walk.hpp"
 #include "native_overrides.hpp" // profiles/p3p/config: minimap constants
-#include "mod_paths.hpp"
+#include "mod_support.hpp"
 #include "gpu_renderer.hpp"
 #include "ndsp_audio.hpp"
 #include "p3p3ds/ge/async_renderer.hpp"
@@ -80,7 +81,6 @@
 
 namespace psprecomp {
 void register_generated_functions(Runtime &);
-void apply_generated_patches(GuestMemory &);
 } // namespace psprecomp
 
 // libctru: main thread stack. Translated guest code chains through host calls.
@@ -175,7 +175,6 @@ struct Stats {
     std::uint64_t dump_every{};
     std::uint64_t dump_from[4]{}, dump_to[4]{~0ull};
     unsigned dump_windows{1};
-    bool skip_movies{true};
     std::uint64_t movie_vblanks{}, movie_frames_seen{};
     // Memory over the run (sample_memory, once per second): heap in use now,
     // at the start of the run and at its highest; linear memory free now and
@@ -544,7 +543,6 @@ struct RunnerSetting {
     bool restart, developer;
 };
 constexpr RunnerSetting kSettings[] = {
-    {{"play_movies", "0", "play_movies.txt"}, "Play the opening movie", false, false},
     {{"report_live", "0", "report_live.txt"}, "Save the report every 5 s", false, false},
     {{"audio", "1", "no_audio.txt", true}, "Sound", true, false},
     // Controls (#163), on by default: A confirms and B goes back (off: by
@@ -648,6 +646,11 @@ void boot_log(const std::string &line) {
 
 std::string tr(std::string_view key, std::string_view fallback) { return g_bottom.ui->tr(key, fallback); }
 
+// "by <author> & contributors", the same on the boot screen and in Credits.
+std::string by_line(std::string_view by_key) {
+    return tr(by_key, "by") + " " + kAuthor + " " + tr("credits.contributors", "& contributors");
+}
+
 void bottom_settings() {
     std::vector<p3p3ds::ui::SettingItem> items;
     for (const auto &s : kSettings) {
@@ -665,10 +668,9 @@ void bottom_settings() {
 void bottom_credits() {
     g_bottom.ui->set_credits({
         tr("credits.subtitle", "Persona 3 Portable static recompilation"),
-        tr("credits.by", "by") + " " + kAuthor,
+        by_line("credits.by"),
         "",
         "PSPRecomp: Jessica Natalia",
-        "CWCheat patches: zarroboogs/p3p-patches",
         "libctru, citro3d: devkitPro",
         "",
         "~" + tr("credits.legal", "Persona 3 Portable belongs to ATLUS. P3P3DS is not affiliated with ATLUS, SEGA, Sony or Nintendo. "
@@ -877,7 +879,12 @@ std::string gpu_text() {
                   static_cast<unsigned long long>(c.hits / 1000u), static_cast<unsigned long long>(c.misses / 1000u),
                   static_cast<unsigned long long>(c.volatile_skips / 1000u), static_cast<unsigned long long>(c.full / 1000u),
                   static_cast<unsigned long long>(g.run_draws / 1000u), static_cast<unsigned long long>(g.model_runs / 1000u));
-    return std::string(buf) + vc;
+    char cache[160];
+    std::snprintf(cache, sizeof cache, "tex B  : active %lu deferred %lu peak deferred %lu evicted %llu visits %llu\n",
+                  static_cast<unsigned long>(g.cache.active), static_cast<unsigned long>(g.cache.deferred),
+                  static_cast<unsigned long>(g.cache.peak_deferred), static_cast<unsigned long long>(g.cache.evictions),
+                  static_cast<unsigned long long>(g.cache.visits));
+    return std::string(buf) + vc + cache;
 }
 
 TimeSample time_sample(const Stats &s, std::uint64_t guest_us) {
@@ -1264,7 +1271,7 @@ void write_upload_log(u64 run_start, std::uint64_t vblank) {
                      static_cast<unsigned>(r.path), static_cast<unsigned>(r.changed), static_cast<unsigned long>(r.bytes),
                      static_cast<unsigned long long>(r.hash), ms(r.hash_ticks), ms(r.decode_ticks), ms(r.tile_ticks),
                      static_cast<unsigned long>(r.cached_textures), static_cast<unsigned long>(r.cached_bytes / 1024u),
-                     static_cast<unsigned long long>(g_gpu->gpu_stats().evicted_textures));
+                     static_cast<unsigned long long>(g_gpu->gpu_stats().cache.evictions));
 }
 
 // One stalls.csv line for a vblank period whose non-sleep time reached 34 ms
@@ -1403,8 +1410,7 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         "cores  : %s\n"
         "%s"
         "iso    : %s\n"
-        "stop   : %s\n"
-        "%s",
+        "stop   : %s\n",
         kAuthor, P3P3DS_BUILD_ID, static_cast<unsigned long>(g_report_writes.load(std::memory_order_relaxed)),
         static_cast<unsigned long>(g_snapshot_writes.load(std::memory_order_relaxed)),
         s.status.c_str(), s.fps, s.vblank_rate, wall > 0 ? 100.0 * guest / wall : 0.0, guest, wall,
@@ -1420,8 +1426,8 @@ std::string report_text(const Stats &s, const psprecomp::Runtime &rt, p3p3ds::Ke
         static_cast<unsigned long>((s.linear_lowest == 0xFFFFFFFFu ? s.linear_now : s.linear_lowest) / 1024u),
         static_cast<unsigned long>(g_report_write_max_ms.load(std::memory_order_relaxed)), s.cores.c_str(),
         audio_summary_line().c_str(), s.iso.c_str(),
-        rt.stopped() ? rt.stop_reason().c_str() : "-", profile_text(s).c_str());
-    return buf;
+        rt.stopped() ? rt.stop_reason().c_str() : "-");
+    return std::string(buf) + profile_text(s);
 }
 
 // Settings changed in the Settings tab (a small file, written by the report
@@ -1554,7 +1560,8 @@ std::string find_iso() {
     for (const auto &e : std::filesystem::directory_iterator(kBase, ec)) {
         auto ext = e.path().extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (e.is_regular_file(ec) && ext == ".iso") return e.path().string();
+        // macOS leaves a "._name.iso" metadata file next to a copied image on FAT cards.
+        if (e.is_regular_file(ec) && ext == ".iso" && !e.path().filename().string().starts_with("._")) return e.path().string();
     }
     return {};
 }
@@ -1597,7 +1604,7 @@ int main(int argc, char **argv) {
     Stats stats;
     Autotest autotest;
     stats.start_ms = stats.last_report_ms = stats.last_fps_ms = osGetTime();
-    boot_log(tr("boot.by", "by") + " " + kAuthor + "\nbuild " + P3P3DS_BUILD_ID + "\n\n" + tr("boot.loading", "Loading..."));
+    boot_log(by_line("boot.by") + "\nbuild " + P3P3DS_BUILD_ID + "\n\n" + tr("boot.loading", "Loading..."));
     stats.cores = probe_cores();
     boot_log("cores: " + stats.cores);
 
@@ -1651,7 +1658,6 @@ int main(int argc, char **argv) {
             const auto elf = psprecomp::Elf32Image::from_file("romfs:/eboot.elf");
             entry = elf.runtime_entry();
             (void)elf.load_and_relocate(rt.memory());
-            psprecomp::apply_generated_patches(rt.memory());
             stats.field_pad_tuned = g_stick_assist && psprecomp::tune_field_pad(rt.memory());
             const auto module = elf.find_module_info(rt.memory());
             if (!module) throw std::runtime_error("missing module info");
@@ -1674,6 +1680,7 @@ int main(int argc, char **argv) {
             kernel.savedata().root = ms0 + "/PSP/SAVEDATA";
             // Read-only and unchanged while the game runs: lookups cached (vfs.hpp).
             kernel.io().alias(p3p3ds::profile::kModPrefix, std::make_shared<p3p3ds::vfs::HostFileSystem>(std::string(kBase) + "/mods", true));
+            p3p3ds::profile::mods::install(rt, kernel);
             kernel.threads().init_root_thread("root", entry, sp, module->gp);
             std::set<std::uint32_t> stubs;
             std::vector<std::tuple<std::string, std::uint32_t, std::uint32_t>> imports;
@@ -1910,7 +1917,6 @@ int main(int argc, char **argv) {
             });
         }
 
-        stats.skip_movies = !setting_on("play_movies");
         // Unattended runs keep their own dump_every.txt (autotest folder).
         {
             const std::string dump_spec = autotest.active
@@ -2066,7 +2072,7 @@ int main(int argc, char **argv) {
                     throw psprecomp::FrontierHalt{};
                 }
             }
-            if (stats.skip_movies) {
+            { // skip the opening movie (header comment)
                 std::uint64_t decoded = 0;
                 for (const auto &[handle, inst] : kernel.mpeg().instances) decoded += inst.video_decoded;
                 if (decoded != stats.movie_frames_seen && g_gpu->last_present_from_cpu()) {
@@ -2120,8 +2126,7 @@ int main(int argc, char **argv) {
                     g_config.set(item.key, value);
                     post_config(g_config.text());
                     // Applied now; the others at the next start.
-                    if (item.key == "play_movies") stats.skip_movies = !item.value;
-                    else if (item.key == "nintendo_buttons") g_nintendo_buttons = item.value;
+                    if (item.key == "nintendo_buttons") g_nintendo_buttons = item.value;
                     else if (item.key == "fast_battle") g_fast_battle = item.value;
                     else if (item.key == "fast_walk") g_fast_walk = item.value;
                     else if (item.key == "report_live") stats.report_live = item.value;

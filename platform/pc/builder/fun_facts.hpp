@@ -24,7 +24,7 @@ inline constexpr const wchar_t *kFunFacts[] = {
     L"About 750,000 PSP instructions are being translated in this build and split across C++ files for parallel compilation.",
     L"On the 3DS, the PICA200 graphics chip draws what the PSP's Graphics Engine drew. The 480x272 picture is scaled to the 400x240 top screen.",
     L"Your ISO stays on the SD card: P3P3DS reads the game's CPK archives from it while you play.",
-    L"Mods made for the community \"Mod Support\" patch (mod.cpk, bind/) go to sdmc:/p3p3ds/mods/.",
+    L"Mods (bind/, mod.cpk, mod1.cpk through mod3.cpk) go to sdmc:/p3p3ds/mods/.",
     L"The bottom screen of P3P3DS shows a live report: frame rate, speed, memory. It is also saved to sdmc:/p3p3ds/report.txt.",
 };
 

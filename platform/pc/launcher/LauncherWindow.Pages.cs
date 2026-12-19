@@ -1,0 +1,252 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Path = System.IO.Path;
+
+namespace P3P3DS.Launcher;
+
+// The inner screens: the side rail, the page header, and the content of each page.
+internal sealed partial class LauncherWindow
+{
+    (Control, Control) BuildInner()
+    {
+        var mark = Look.Heading(T("Product"), 34);
+        mark.LetterSpacing = -2;
+        var tag = new Border
+        {
+            Background = Look.Accent, Padding = new(8, 0, 8, 1), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(6, -4, 0, 0),
+            Child = new TextBlock { Text = T("Launcher").ToUpperInvariant(), FontSize = 11, FontWeight = FontWeight.Black, LetterSpacing = 3, Foreground = Look.Night }
+        };
+        var brand = new StackPanel { Children = { mark, tag }, Margin = new(24, 24, 0, 28) };
+        brand.Cursor = new Cursor(StandardCursorType.Hand);
+        brand.PointerPressed += (_, _) => Navigate(Screen.Home);
+        for (int i = 0; i < Pages.Length; i++)
+        {
+            int id = i;
+            var icon = new PathIcon { Data = Geometry.Parse(Icons[i]), Width = 18, Height = 18 };
+            var label = new TextBlock { Text = T(Pages[i]), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var button = new Button { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = { icon, label } } };
+            button.Classes.Add("nav");
+            Avalonia.Automation.AutomationProperties.SetName(button, T(Pages[i]));
+            button.Click += (_, _) => Navigate((Screen)id);
+            nav.Add(button);
+            rail.Children.Add(button);
+            if (i == 0) rail.Children.Add(new Border { Height = 1, Background = Look.Rule, Margin = new(24, 8, 24, 8) });
+        }
+        var footer = Column(Text(T("Title"), 12.5, Look.Muted, true), Text(T("Version", Product.Version), 12.5, Look.Faint));
+        footer.Spacing = 2;
+        footer.Margin = new(28, 0, 0, 24);
+        footer.VerticalAlignment = VerticalAlignment.Bottom;
+        var side = new Grid { RowDefinitions = new("Auto,*,Auto"), Width = 232, Background = Look.Night, Children = { brand, rail, footer } };
+        Grid.SetRow(rail, 1); Grid.SetRow(footer, 2);
+
+        number.Foreground = Look.PageNumber;
+        number.Margin = new(0, -10, 0, 0);
+        number.VerticalAlignment = VerticalAlignment.Top;
+        subtitle.Margin = new(4, 2, 0, 0);
+        var titles = new StackPanel { Children = { section, subtitle }, VerticalAlignment = VerticalAlignment.Center };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Margin = new(40, 24, 36, 6), Children = { number, titles } };
+        var strip = new Border { Padding = new(40, 12, 36, 14), MinHeight = 62, Child = Pair(status, cancel) };
+        var content = new Grid { RowDefinitions = new("Auto,*,Auto,Auto") };
+        Grid.SetRow(body, 1); Grid.SetRow(progress, 2); Grid.SetRow(strip, 3);
+        content.Children.Add(head); content.Children.Add(body); content.Children.Add(progress); content.Children.Add(strip);
+        var sheet = new Border { Background = Look.Navy, BorderBrush = Look.Line, BorderThickness = new(1, 0, 0, 0), Child = content };
+        inner.ColumnDefinitions = new("Auto,*");
+        Grid.SetColumn(sheet, 1);
+        inner.Children.Add(side);
+        inner.Children.Add(sheet);
+        return (head, sheet);
+    }
+
+
+    // A path field with Browse; a mod can be a folder or a .cpk, so it gets both buttons.
+    Control Field(string label, string value, Action<string> change, Pick kind = Pick.Folder, string hint = "", bool orPack = false)
+    {
+        var edit = new TextBox { Text = value, PlaceholderText = hint };
+        edit.TextChanged += (_, _) => change(edit.Text?.Trim() ?? "");
+        var browse = ActionButton(T("Browse"), () => _ = Choose(kind, path => edit.Text = path));
+        Control buttons = orPack ? Row(browse, ActionButton(T("PackExtension"), () => _ = Choose(Pick.Cpk, path => edit.Text = path))) : browse;
+        var field = Column(Text(label, 13, Look.Muted, true), Pair(edit, buttons)); field.Spacing = 6;
+        return field;
+    }
+
+    static Control Card(string caption, params Control[] children)
+    {
+        var stack = Column(children);
+        stack.Spacing = 14;
+        var content = Column(Look.Caption(caption), stack);
+        content.Spacing = 12;
+        return new Border
+        {
+            Background = Look.Card, BorderBrush = Look.Accent, BorderThickness = new(2, 0, 0, 0),
+            Padding = new(22, 16, 22, 20), Child = content
+        };
+    }
+
+    async Task Choose(Pick kind, Action<string> set)
+    {
+        static FilePickerFileType Type(string extension) =>
+            new(extension.TrimStart('.').ToUpperInvariant()) { Patterns = ["*" + extension, "*" + extension.ToUpperInvariant()] };
+        try
+        {
+            using IStorageItem? item = kind switch
+            {
+                Pick.Folder => (await StorageProvider.OpenFolderPickerAsync(new())).FirstOrDefault(),
+                Pick.Homebrew => await StorageProvider.SaveFilePickerAsync(new()
+                {
+                    SuggestedFileName = Path.GetFileName(config.Target), DefaultExtension = Product.HomebrewExtension.TrimStart('.'),
+                    FileTypeChoices = [Type(Product.HomebrewExtension)]
+                }),
+                _ => (await StorageProvider.OpenFilePickerAsync(new()
+                {
+                    FileTypeFilter = [Type(kind == Pick.Iso ? Product.IsoExtension : ".cpk")]
+                })).FirstOrDefault()
+            };
+            if (!ClosedForUpdates && item?.TryGetLocalPath() is { } path) set(path);
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    static CheckBox Toggle(string label, bool initial, Action<bool> change)
+    {
+        var box = new CheckBox { Content = label, IsChecked = initial };
+        box.IsCheckedChanged += (_, _) => change(box.IsChecked == true);
+        return box;
+    }
+    static NumericUpDown Number(int value, int min, int max, Action<int> change)
+    {
+        var input = new NumericUpDown { Minimum = min, Maximum = max, Value = value, Width = 132, FormatString = "0", MinHeight = 40 };
+        input.ValueChanged += (_, _) => change((int)(input.Value ?? min));
+        return input;
+    }
+    Control LanguagePicker()
+    {
+        var languages = Strings.Languages();
+        var picker = new ComboBox { MinWidth = 220, MinHeight = 40 };
+        picker.Items.Add(T("SystemLanguage"));
+        foreach (var culture in languages) picker.Items.Add(Strings.Native(culture));
+        picker.SelectedIndex = languages.ToList().FindIndex(c => c.Name == config.Language) + 1;
+        picker.SelectionChanged += (_, _) =>
+        {
+            var language = picker.SelectedIndex <= 0 ? "" : languages[picker.SelectedIndex - 1].Name;
+            if (language != config.Language) Avalonia.Threading.Dispatcher.UIThread.Post(() => SwitchLanguage(language));
+        };
+        return picker;
+    }
+
+    // Rebuilds the window in another language, keeping the settings and a running update download.
+    internal LauncherWindow? SwitchLanguage(string language)
+    {
+        if (job != null) { status.Text = T("Busy"); return null; }
+        if (ClosedForUpdates) return null;
+        config.Language = language;
+        if (!preview) try { config.Save(); } catch (Exception ex) { ShowError(ex); }
+        Strings.Use(language);
+        var next = new LauncherWindow(preview, updates, config)
+        {
+            Width = Width, Height = Height, Position = Position, WindowStartupLocation = WindowStartupLocation.Manual, WindowState = WindowState
+        };
+        next.Navigate(Screen.Settings);
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = next;
+        next.Show();
+        swapping = true;
+        Close();
+        return next;
+    }
+
+    Control SdField() => Field(T("TargetFolder"), config.Sd, v => config.Sd = v);
+    Control IsoField() => Field(T("Image"), config.Iso, v => config.Iso = v, Pick.Iso);
+    Control PermitReplace() => Toggle(T("Replace"), replace, v => replace = v);
+    static Control Note(string text) => Text(text, 13, Look.Muted);
+
+    Control Page()
+    {
+        var page = Column();
+        page.Spacing = 18;
+        page.Margin = new(40, 10, 36, 28);
+        void Add(params Control[] items) { foreach (var item in items) page.Children.Add(item); }
+        switch (CurrentPage)
+        {
+            case Screen.Build:
+                Add(Card(T("GameSection"), IsoField(), Field(T("Output"), config.Output, v => config.Output = v, Pick.Homebrew, config.Target)),
+                    Card(T("SdSection"), SdField(), Toggle(T("AlsoCopy"), config.CopyToSd, v => config.CopyToSd = v), PermitReplace()),
+                    Row(ActionButton(T("StartBuild"), () => _ = Run(new(TaskKind.Build)), "primary"),
+                        ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true))),
+                    Note(T("BuildHelp")));
+                break;
+            case Screen.Mods:
+                Add(Card(T("ModSection"), SdField(), IsoField(), Field(T("ModSource"), mod, v => mod = v, orPack: true),
+                        ActionButton(T("AddMod"), () => _ = Run(new(TaskKind.Mod, mod, Replace: replace)), "primary")),
+                    Card(T("TextureSection"), Field(T("PackFolder"), pack, v => pack = v),
+                        Row(Number(maxSize, Product.MinTextureSize, Product.MaxTextureSize, v => maxSize = v), Text(T("Maximum"), 13, Look.Muted),
+                            ActionButton(T("AddTextures"), () => _ = Run(new(TaskKind.Textures, pack, Replace: replace, Size: maxSize))))),
+                    PermitReplace(), ActionButton(T("ToolsFolder"), () => Shell.OpenFolder(Path.Combine(config.Folder, Product.ToolsFolder))));
+                break;
+            case Screen.Saves:
+                Add(Card(T("ImportSection"), SdField(), Field(T("ImportSource"), save, v => save = v),
+                        ActionButton(T("Import"), () => _ = Run(new(TaskKind.Import, save, Replace: replace)), "primary")),
+                    Card(T("ExportSection"), Field(T("ExportSource"), exported, v => exported = v),
+                        Field(T("ExportFolder"), destination, v => destination = v),
+                        ActionButton(T("Export"), () => _ = Run(new(TaskKind.Export, exported, destination, replace)))),
+                    PermitReplace(), Note(T("Backup")));
+                break;
+            case Screen.Versions:
+                updateText = Text(updates.Status, 14, Look.Ink);
+                updateBar = new ProgressBar { Maximum = 100, Height = 3, MinHeight = 3 };
+                restartNow = ActionButton(T("RestartUpdate"), RestartToUpdate, "primary");
+                Add(Card(T("UpdateSection"), Text(T("Installed", Product.Version), 20, Look.Ink, true), updateText, updateBar,
+                        Row(restartNow, ActionButton(T("CheckUpdates"), () => _ = updates.Check()),
+                            ActionButton(T("Releases"), () => Shell.OpenLink(Product.Releases))),
+                        Toggle(T("AutoUpdate"), config.AutoUpdate, v =>
+                        {
+                            config.AutoUpdate = v;
+                            if (v) _ = updates.Check();
+                        })),
+                    Card(T("NotesFor", NotesVersion), Notes()));
+                fresh = false;
+                RefreshUpdates();
+                break;
+            case Screen.Log:
+                var log = new TextBox
+                {
+                    IsReadOnly = true,
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    Height = 360,
+                    FontSize = 12.5,
+                    FontFamily = Look.Mono,
+                    Padding = new(14, 10),
+                    VerticalContentAlignment = VerticalAlignment.Top,
+                    Text = File.Exists(Settings.Log) ? string.Join("\n", File.ReadLines(Settings.Log).TakeLast(250)) : T("Empty")
+                };
+                Add(Card(T("LogFile"), Note(Settings.Log), log,
+                    Row(ActionButton(T("Refresh"), () => Navigate(Screen.Log)), ActionButton(T("OpenFolder"), () => Shell.OpenFolder(Settings.Data)))));
+                log.CaretIndex = log.Text?.Length ?? 0;
+                break;
+            case Screen.Settings:
+                Add(Card(T("BuilderSection"), Field(T("BuilderPath"), config.BuilderFolder, v => config.BuilderFolder = v, hint: AppContext.BaseDirectory),
+                        Field(T("ToolsName"), config.Tools, v => config.Tools = v, hint: T("Automatic")),
+                        Field(T("Work"), config.Work, v => config.Work = v, hint: config.Cache),
+                        Pair(Text(T("Jobs"), 13, Look.Muted, true), Number(config.Jobs, 0, Product.MaxJobs, v => config.Jobs = v))),
+                    Card(T("Interface"), Pair(Text(T("LanguageSetting"), 13, Look.Muted, true), LanguagePicker()), Toggle(T("MotionSetting"), config.Motion, v =>
+                    {
+                        config.Motion = v;
+                        Motion.Enabled = v && !preview;
+                    })),
+                    Row(ActionButton(T("Save"), () => { config.Save(); Done(T("Saved")); }, "primary"),
+                        ActionButton(T("GetTools"), () => Shell.OpenLink(Product.DevkitProGuide))));
+                break;
+        }
+        page.IsEnabled = job == null || CurrentPage == Screen.Log;
+        rail.IsEnabled = job == null;
+        // Fill the width up to a readable maximum, anchored left.
+        var column = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star) { MaxWidth = 1036 }, new ColumnDefinition(GridLength.Auto) } };
+        column.Children.Add(page);
+        return new ScrollViewer { Content = column };
+    }
+
+}

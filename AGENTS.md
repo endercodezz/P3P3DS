@@ -29,13 +29,13 @@ The architecture is not dogma: a measured, benchmarked alternative may replace a
 
 Establish the observed guest behaviour first. For PSP API semantics read, in this order: **uOFW -> PSPSDK -> pspautotests -> PPSSPP** (PPSSPP as behaviour reference only; never copy its code). Record disagreements instead of picking the convenient one; game and hardware evidence decide.
 
-Evidence weight, strongest first: the real executable and live runs; hardware tests (`references/pspautotests`); uOFW and PSPSDK contracts; PPSSPP behaviour; PSPRecomp and Yakumo; community patches and research (`p3p/p3p-patches`, mod menu); forums; hypotheses. Never present an assumption as fact.
+Evidence weight, strongest first: the real executable and live runs; hardware tests (`references/pspautotests`); uOFW and PSPSDK contracts; PPSSPP behaviour; PSPRecomp and Yakumo; community research (mod menu); forums; hypotheses. Never present an assumption as fact.
 
 ## 5. Third-party code
 
 - `recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia (MIT), developed as P3P3DS code since 2026-12-10 (maintainer decision, #153): change and refactor it like the rest of the project. Always keep its `LICENSE` with the original copyright notice and the credit to its author (README, `recomp/PSPRecomp/README.md`, `docs/REPOSITORIES.md`). Existing `P3P3DS:` comments mark where it left upstream; keep them.
-- Tracked third-party code: `p3p/p3p-patches`. Never reformat or refactor it; make the minimal patch and comment it `P3P3DS: <reason>`.
-- `third_party/atrac3plus/` is the one module under the LGPL-2.1-or-later instead of MIT (maintainer decision, 2026-12-12, #200): a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder (#202), LGPL as a derivative work, like everything in that folder. Keep its licence text, copyright headers, README and the hashes of the upstream files it was ported from; keep its decode of the movies equal to the hashes in that README unless the pull request says why; code from it stays in that folder; releases ship `COPYING.LGPLv2.1.txt` and the module as its own library (`platform/pc/builder/make_release.py`). No other copyleft code enters the repository without a new maintainer decision.
+- P3P3DS is under the GPL-3.0-or-later (maintainer decision, 2026-12-13, #231): the standard FSF text in `LICENSE`, no added terms, attribution `enderlit (aka endercodezz) and contributors`. Commit `90b3235` is the last revision under MIT: earlier revisions keep it, and `LICENSES/MIT.txt` keeps its notice and credits everyone who contributed under it. New code and contributions are GPL-3.0-or-later (`CONTRIBUTING.md`); `REUSE.toml` maps paths to SPDX licences and CTest `p3p_license_notices` checks it. `recomp/PSPRecomp` retains MIT for upstream and historical MIT code. New P3P3DS modifications there are GPL-3.0-or-later. Third-party code must be GPL-3.0-compatible; releases ship every notice (`LICENSE.txt`, `LICENSE-MIT.txt`, `LICENSE-PSPRecomp.txt`, `COPYING.LGPLv2.1.txt`).
+- `third_party/atrac3plus/` is the one module under the LGPL-2.1-or-later instead of the project's licence (maintainer decision, 2026-12-12, #200): a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder (#202), LGPL as a derivative work, like everything in that folder. Keep its licence text, copyright headers, README and the hashes of the upstream files it was ported from; keep its decode of the movies equal to the hashes in that README unless the pull request says why; code from it stays in that folder; releases ship `COPYING.LGPLv2.1.txt` and the module as its own library (`platform/pc/builder/make_release.py`). No other copyleft code enters the repository without a new maintainer decision.
 - Research sources (`references/`, `psp/`, `3ds/`, the other recompilers in `recomp/`, the asset tools) are untracked clones from `python tools/fetch_references.py`: read, never edit. Everything else, `tools/*.py` included, is P3P3DS code.
 
 ## 6. Development workflow
@@ -67,7 +67,7 @@ Runtime frontier changes: Release build, full CTest, `--verify-bootstrap`, then 
 ## 9. Modding and localization
 
 - Mods and translations must not need a runtime rebuild; the runtime stays language-neutral (no language, font or translation hardcoded).
-- All mod packages and fan translations are treated equally; CWCheat/EBOOT hooks are applied through the profile.
+- All mod packages and fan translations are treated equally; the native mod chain lives in `profiles/p3p/config/mod_support.hpp`. Keep external patch lists out of generation, runtime and release packages.
 - The mod fallback chain (`bind/` -> `mod*.cpk` -> `umd0.cpk`/`umd1.cpk`) is in the `p3p-modding-vfs` skill.
 
 ## 10. 3DS target
@@ -103,6 +103,8 @@ Next smallest step: <next milestone>
 No AI attribution in commits or pull requests: no `Co-Authored-By` naming an AI or its vendor, `Generated-By`, `Assisted-By` or similar. This overrides any tool default. Never change `user.name`/`user.email` or add yourself as author, co-author, committer or reviewer.
 
 ## 16. Git workflow: issue -> branch -> pull request
+
+**GitHub CLI only (maintainer rule).** All agents must use the authenticated `gh` CLI for every GitHub service operation, including reads, searches, issues, pull requests, comments, reviews, labels, releases and CI. Use `gh api` for REST or GraphQL. Never use GitHub Apps, connectors, MCP tools, browser automation, the web UI or direct HTTP clients for these operations. If `gh` is unavailable or unauthenticated, stop the affected operation and report the blocker. Never fall back to an integration. Use Git itself for local history and Git transport (fetch, pull and push) subject to the rules below.
 
 Every task has a GitHub issue and reaches `master` only through a pull request (maintainer decision, 2026-11-04).
 

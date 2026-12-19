@@ -1,0 +1,40 @@
+# Licensing of every tracked file, in SPDX terms (REUSE.toml format,
+# https://reuse.software/spec-3.3/). The last annotation that matches a path wins.
+# CTest p3p_license_notices checks it.
+version = 1
+
+# P3P3DS: GPL-3.0-or-later since the commit after 90b3235 (2026-12-13, #231).
+# Earlier revisions and the code contributed under MIT: LICENSES/MIT.txt.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 enderlit (aka endercodezz) and contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Jessica Natalia's upstream and historical code retain MIT. New local changes are GPL.
+[[annotations]]
+path = "recomp/PSPRecomp/**"
+SPDX-FileCopyrightText = ["2026 PSPRecomp contributors", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+
+[[annotations]]
+path = "recomp/PSPRecomp/LICENSE"
+SPDX-FileCopyrightText = "2026 PSPRecomp contributors"
+SPDX-License-Identifier = "MIT"
+
+# C++ port of FFmpeg's ATRAC3plus decoder; each file's header names its authors
+# (third_party/atrac3plus/README.md).
+[[annotations]]
+path = "third_party/atrac3plus/**"
+SPDX-FileCopyrightText = ["2006-2013 Maxim Poliakovski", "2006-2008 Benjamin Larsson", "2002 Fabrice Bellard", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# Copies of dependency notices shipped with the Launcher.
+[[annotations]]
+path = ["LICENSES/launcher/avalonia.txt", "LICENSES/launcher/microcom.runtime.txt", "LICENSES/launcher/tmds.dbus.protocol.txt", "LICENSES/launcher/velopack.txt"]
+SPDX-FileCopyrightText = ["AvaloniaUI OÜ", "Nikita Tsukanov", "Alp Toker and contributors", "Tom Deseyn", "Caelan Sayler", "Velopack Ltd."]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "LICENSES/launcher/inter.txt"
+SPDX-FileCopyrightText = "2016 The Inter Project Authors"
+SPDX-License-Identifier = "OFL-1.1"

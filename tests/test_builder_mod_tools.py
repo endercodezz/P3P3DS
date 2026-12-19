@@ -104,7 +104,9 @@ def test_texture_pack(builder, release, scratch):
     made = run(builder, "--install-texture-pack", fixtures, "--sd", plain)
     check(made.returncode == 0 and "Made the folder" in made.stdout and (plain / "p3p3ds/textures/index.bin").is_file(),
           "a folder without p3p3ds/ gets one")
-    first = run(builder, "--install-texture-pack", fixtures, "--sd", sd)
+    work = scratch / "custom work"
+    first = run(builder, "--install-texture-pack", fixtures, "--sd", sd, "--work", work)
+    check((work / "mods" / "texpack.log").is_file(), "mod work may live outside the package")
     target = sd / "p3p3ds/textures"
     check(first.returncode == 0, "texture pack installs")
     check((target / "index.bin").read_bytes()[:8] == b"P3TXPACK", "index.bin is a New 3DS pack")

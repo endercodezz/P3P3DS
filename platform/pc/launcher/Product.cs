@@ -1,0 +1,46 @@
+using System.Reflection;
+
+namespace P3P3DS.Launcher;
+
+// Names, places and limits the launcher shares with the Builder, the release and the SD card.
+// Keep them here: the rest of the code refers to these, never to the literal values.
+internal static class Product
+{
+    // From the project file (RepositoryUrl, Version), so a fork or a release bump needs no code change.
+    internal static readonly string Repository = typeof(Product).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(a => a.Key == "RepositoryUrl").Value!;
+    internal static readonly string Version = typeof(Product).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+    internal static string Releases => Repository + "/releases";
+    internal static readonly string UserAgent = $"P3P3DS-Launcher/{Version}";
+
+    // The console Builder next to the launcher, and the folders inside its package.
+    internal static readonly string BuilderExe = OperatingSystem.IsWindows() ? "P3P3DS-Builder.exe" : "P3P3DS-Builder";
+    internal const string ToolsFolder = "tools";
+
+    // Per-user data: settings, log, default build output and work folder.
+    internal const string DataVariable = "P3P3DS_LAUNCHER_DATA";
+    internal const string DataFolder = "P3P3DS";
+    internal const string SettingsFile = "launcher.json";
+    internal const string LogFile = "launcher.log";
+    internal const string WorkFolder = "work";
+
+    // What the game expects on the SD card (README, "On the SD card").
+    internal const string Homebrew = "p3p3ds.3dsx";
+    internal const string HomebrewExtension = ".3dsx";
+    internal const string IsoExtension = ".iso";
+    internal const string SdHomebrewFolder = "3ds";
+    internal const string SdGameFolder = "p3p3ds";
+
+    // A local release folder instead of GitHub, for testing an update end to end.
+    internal const string FeedVariable = "P3P3DS_UPDATE_FEED";
+    internal const string DevkitProGuide = "https://devkitpro.org/wiki/Getting_Started";
+
+    // Limits that keep a broken or hostile input from exhausting memory or the stack.
+    internal const int MaxJobs = 256, MinTextureSize = 1, MaxTextureSize = 8192, DefaultTextureSize = 512;
+    internal const long LogLimit = 2 << 20;              // launcher.log moves to launcher.log.1 past this
+    internal const int ProtocolLineLimit = 64 << 10;     // one Builder JSON event
+    internal const int StderrLimit = 64 << 10;           // Builder stderr kept for the log
+    internal const int NotesLimit = 256 << 10;           // release notes text
+    internal static readonly TimeSpan NotesTimeout = TimeSpan.FromSeconds(8);
+}
