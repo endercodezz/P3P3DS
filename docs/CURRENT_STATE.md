@@ -5,8 +5,10 @@
 - `vsin`, `vcos`, `vnsin` and `vrot` used the host `sinf`/`cosf`. The interpreter, the generated code and the native leaves of the game's own sine and cosine (`profiles/p3p/config/p3p_native_trig.hpp`) now share `recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp`. It is integer code from PPSSPP f92340c (GPL-2.0-or-later; maintainer decision in `AGENTS.md` section 5).
 - [VERIFIED] All 368 inputs of pspautotests `cpu/vfpu/exact.expected` give the PSP's bits for `vsin`, `vcos` and `vnsin`. Before, 12, 104 and 12 did. `tests/test_vfpu_trig.cpp` keeps 92 of these rows and three `vrot` results in the repository, and reads the whole transcript where `references/pspautotests` is present.
 - [VERIFIED] PC microbenchmark, best of 15: `vfpu_sin` 4.47 ns against 5.52 ns for `sinf`, `vfpu_cos` 3.98 ns against 6.00 ns. [UNVERIFIED] Speed on the New 3DS.
-- [UNVERIFIED] Not run with the game: full CTest, the interpreter differential, the pspautotests programs, `--verify-bootstrap` and the 20M-dispatch runs. The local build was stopped, and CI has no game data. The event hash may differ from af75b73a..., because guest results change here; `tests/autotest_baseline.txt` is not updated.
-- Next: the local runs above, then #258.
+- [VERIFIED] With the game, GCC Release build: CTest passed 57, skipping `p3p_builder_update_notice`; all 1200 differential cases passed; `--verify-bootstrap` printed `Stable bootstrap: PASS`.
+- [VERIFIED] pspautotests: `vrot` matches exactly (356 differing lines before) and `prefix_sat` differs in 159 lines instead of 174, with no regressions in 67 programs. `exact` stays at 366 differing lines: its sine and cosine columns all match, but every line also prints functions that are still approximate (`vrcp`, `vrsq`, `vsqrt`, `vasin`, `vexp2`, `vrexp2`, `vlog2`, `vnrcp`).
+- [VERIFIED] Three 20M-dispatch runs were identical and stopped at 0x08B7FD44, as before. The events SHA-256 is now 0c5ecefef9e5c46cd5441d2222d85d1bc7f2c5a2fc4ea2feea72bab20690335e (af75b73a... before); the WAV is unchanged (ac9ddd17...). Frame 3600 shows the title screen. [INFERRED] The events differ because guest sine and cosine results do; the old and new dumps were not compared event by event.
+- Next: #258.
 
 ## NaN results of the scalar FPU (#256, #259, part of #12, 2026-12-19)
 

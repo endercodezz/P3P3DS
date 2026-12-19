@@ -36,7 +36,7 @@ cpu/vfpu/overlap_vcrsp.prx	3	5	exit
 cpu/vfpu/prefix_branch.prx	1	10	exit
 cpu/vfpu/prefix_consume.prx	65	84	stop:Unsupported Allegrex instruction 0xD0438480 at 0x08801B94: vfpu4 not lowered yet
 cpu/vfpu/prefix_ctrl.prx	8	39	exit
-cpu/vfpu/prefix_sat.prx	174	196	exit
+cpu/vfpu/prefix_sat.prx	159	196	exit
 cpu/vfpu/prefix_unpack.prx	12	34	exit
 cpu/vfpu/prefixes.prx	3	26	exit
 cpu/vfpu/specials.prx	251	262	stop:Unsupported Allegrex instruction 0xD0408480 at 0x08800964: vfpu4 not lowered yet
@@ -46,7 +46,7 @@ cpu/vfpu/vbranch_hazard.prx	3	6	exit
 cpu/vfpu/vector.prx	3962	5329	stop:Unsupported Allegrex instruction 0xD0438480 at 0x08802074: vfpu4 not lowered yet
 cpu/vfpu/vregs.prx	47	47	stop:Missing HLE import UtilsForUser::sceKernelIcacheInvalidateRange
 cpu/vfpu/vrnd.prx	121	122	stop:Unsupported Allegrex instruction 0xD0200000 at 0x08800398: vfpu4 not lowered yet
-cpu/vfpu/vrot.prx	356	409	exit
+cpu/vfpu/vrot.prx	0	409	exit
 sysmem/partition.prx	10	136	stop:Missing HLE import ThreadManForUser::0x383F7BCC
 threads/events/cancel/cancel.prx	25	25	stop:Missing HLE import ThreadManForUser::0xCD203292
 threads/events/clear/clear.prx	0	27	exit
