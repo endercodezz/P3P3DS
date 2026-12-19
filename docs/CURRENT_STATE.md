@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Launcher: light, student and headphones of the title scene (#251, 2026-12-19)
+
+- One moon lights the scene: lit patches, shadows of the furniture, the student and the props, and the shading of the props come from the same rays (`platform/pc/launcher/Classroom.Props.cs`). The invented reflections and the dashes on the clouds are gone; frame faces turned away from the moon are dark.
+- The headphones and the player are small shaded solids; the student is slimmer and drawn with curves.
+- [VERIFIED] Windows headless tests; the screens were looked at. The scene layers take longer to build than before (76-82 ms in three runs against 16-50 ms), once per window size. [UNVERIFIED] The maintainer's opinion of the look.
+
 ## Launcher: send the game to the console over FTP (#245, 2026-12-19)
 
 - *Send to the console* (Build page) uploads `p3p3ds.3dsx` to `/3ds/`, and the ISO to `/p3p3ds/` when the console has none of that size, to ftpd on port 5000 (`platform/pc/launcher/Ftp.cs`). Files go to `<name>.partial`, the size is checked, then they are renamed. ftpd with a password is refused with a hint: the launcher stores no passwords.
