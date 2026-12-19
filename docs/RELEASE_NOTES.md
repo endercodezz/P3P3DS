@@ -13,6 +13,7 @@ One section per version, newest first. `release.yml` publishes the section of th
 - See what mods and texture packs are on the SD card, and remove them
 - Any task can be cancelled; the log can be read while it runs
 - The SD card is checked before the build, and an identical ISO is not copied again
+- Damaged texture packs are refused with a list of what is wrong ([#250](https://github.com/endercodezz/P3P3DS/pull/250))
 
 ### Game
 - Mods are loaded by P3P3DS's own code; the external patch list is gone ([#231](https://github.com/endercodezz/P3P3DS/issues/231))

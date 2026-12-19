@@ -71,7 +71,7 @@ The save keeps its slot; rename the folder first to move it to another one. A ta
 
 The launcher's **Mods** page installs into the `p3p3ds` folder of the place you choose: the SD card, or any folder you copy to the card's root later. It also lists what is installed there and removes it.
 
-- **Install textures**: a PPSSPP pack (the folder with `textures.ini`) is converted for the 3DS into `p3p3ds/textures/` ([p3p-texpack](tools/texpack/README.md)).
+- **Install textures**: a PPSSPP pack (the folder with `textures.ini`) is converted for the 3DS into `p3p3ds/textures/` ([p3p-texpack](tools/texpack/README.md)). Run `p3p-texpack inspect <pack-dir>` to check the PNG files before installation.
 - **Install mod**: a mod folder (with `data` inside, laid out like `bind/`) or its `.cpk` is compared with your ISO and built into `p3p3ds/mods/bind/` ([p3p-cpk](tools/cpk/README.md) `bind`). Files it cannot place, such as ones inside an `.spr`, are listed and the game keeps its own copies.
 
 An installed pack or mod is replaced only after you agree, and the old one is kept as `.old`. **Open tools folder** opens the tools for the command line. In a console:
