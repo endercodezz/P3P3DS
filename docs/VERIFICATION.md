@@ -47,6 +47,19 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 - [VERIFIED] Whole New 3DS program: ELF text 32,538,920 bytes before and 32,288,592 after (-0.8 %), `.3dsx` 38,521,868 and 38,272,476 bytes.
 - [UNVERIFIED] Speed in Azahar and on a New 3DS, and the stack high water there.
 
+First battle in Azahar (New 3DS mode, 2026-12-20), serial runs in the order before, after, after, before. Same source and settings, only the generated code differs. The route was recorded with the live mode of #268; the report's `btl@` and `btlend@` marks give the battle, and every full second of `profile_seconds.csv` inside it is counted:
+
+| Run | Battle (vblanks) | Counted | Speed | Game fps | `aot_pct` time, ms per vblank | Draws in the run |
+|---|---|---:|---:|---:|---:|---:|
+| Before 1 | 12576-16665 | 4028 | 99.8 % | 29.79 | 13.870 | 807,201 |
+| After 1 | 12581-16671 | 4029 | 99.8 % | 29.75 | 13.788 | 807,809 |
+| After 2 | 12581-16671 | 4028 | 99.8 % | 29.76 | 13.785 | 807,809 |
+| Before 2 | 12581-16673 | 4029 | 100.0 % | 29.77 | 13.841 | 806,196 |
+
+- [VERIFIED] Mean 13.856 ms before and 13.787 ms after (-0.5 %); two runs per build differ by at most 0.03 ms. The time may include waits for the GE worker. Draw counts differ by 0.2 %, so the runs are close but not identical.
+- [WRONG] Four earlier runs with the route made before #218 were first read as this battle. They never reached it (no `btl@` mark; the party stayed in the dorm lounge).
+- [UNVERIFIED] The same comparison on a New 3DS.
+
 ## Integer leaf registers (#210)
 
 [VERIFIED] ULUS-10512, base `91333ed`. Run `psp_recomp profiles/p3p/game/eboot.elf --auto <out> 0x08804000 16384 build/generated/patches.txt --native-leaves profiles/p3p/config/native_leaves.txt --no-transfer-records` twice in distinct directories, adding `--local-integer-leaves` on the second run. The experiment changed 484 direct leaf bodies in 80 units. Normal production and transfer-recording output each matched the pre-change generator across 237 units, registry and header. The flag has no effect with transfer records on.

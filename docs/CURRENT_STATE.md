@@ -6,7 +6,8 @@
 - [VERIFIED] 2,604 strict leaves compiled alone for ARM: text 11 % smaller and 31 % fewer memory instructions at `-Os`, 8 % and 27 % at `-O2`. The mean stack frame grows from 10.5 to 15.3 bytes at `-Os`, the largest from 32 to 48.
 - [VERIFIED] 120,326 direct calls give identical results before and after. Guest register and FPR locals (S1 of #148) made the same code 16-19 % larger and were dropped. [Method and results](VERIFICATION.md#local-memory-view-in-direct-functions-211-2026-12-20).
 - [VERIFIED] First battle on the PC: same WAV and stop PC, no measurable speedup (12 pairs, mean +0.55 %, range -4.91 % to +8.16 %). New 3DS ELF text: 250,328 bytes less (-0.8 %).
-- [UNVERIFIED] Speed in Azahar and on a New 3DS. Next: compare the first battle there before and after, then decide on #148.
+- [VERIFIED] First battle in Azahar, two runs per build: CPU time 13.86 ms per vblank before, 13.79 ms after (-0.5 %). Both builds hold full speed at 30 fps, so the player sees no difference there.
+- Recommendation: keep the change for its smaller code and stop #148 before S2 (#212). Neither the PC nor Azahar shows a speedup worth the larger rewrite. [UNVERIFIED] A New 3DS has caches and memory delays that these runs may not reproduce; a clear gain there would reopen the question.
 
 ## Subnormals and NaN operands on the New 3DS (#258, part of #12, 2026-12-19)
 

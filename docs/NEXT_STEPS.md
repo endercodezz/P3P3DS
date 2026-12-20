@@ -19,7 +19,7 @@ Updated 2026-12-19. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 
 1. **#209 complete** [VERIFIED] The [guarded prototype](VERIFICATION.md#sequential-chaining-experiment-209-2026-12-13) reduced outer dispatch iterations by 13.91% without a repeatable first-battle speedup on PC. Keep the existing sequential exits.
 2. **#210 complete** [VERIFIED] [Opt-in integer leaves](VERIFICATION.md#integer-leaf-registers-210) passed 30,976 direct differential cases. Leave defaults unchanged pending investigation of the larger `-Os` frame and hardware measurements.
-3. **#211** [VERIFIED] A [local memory view](VERIFICATION.md#local-memory-view-in-direct-functions-211-2026-12-20) makes the ARM code of leaves smaller. Register and FPR locals make it larger and were dropped. Open: the first battle in Azahar and on a New 3DS, before and after. Decide on S2 from that.
+3. **#211** [VERIFIED] A [local memory view](VERIFICATION.md#local-memory-view-in-direct-functions-211-2026-12-20) makes the ARM code of leaves smaller. Register and FPR locals make it larger and were dropped. First battle in Azahar: 0.5 % less CPU time, the same full speed. Do not start S2 (#212) unless a New 3DS shows a clear gain.
 4. **#212** If S1 pays off, measure host stack peaks and thread lifetimes. Test checked returns and resumption across HLE calls, yields and callbacks with thread tests, title and first-day routes. Decide on fibers from those measurements.
 5. **#213** Record coverage, fallback counts, reproducibility, generated size, compiler memory and comparable New 3DS runs in #148. Keep the fallback and require a documented decision before switching defaults.
 
