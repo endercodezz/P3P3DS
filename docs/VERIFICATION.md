@@ -25,6 +25,28 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 - [INFERRED] MIT allows sublicensing and LGPL-2.1-or-later can be used under GPL-3.0 (FSF licence list), so the combined project can be distributed under GPL-3.0-or-later with `recomp/PSPRecomp` (MIT upstream, GPL-3.0-or-later for new P3P3DS changes) and `third_party/atrac3plus` (LGPL) keeping their own licences. Not legal advice.
 - [VERIFIED] `p3p/p3p-patches` (zarroboogs/p3p-patches) has no licence upstream (`gh api repos/zarroboogs/p3p-patches`: `license: null`). Its "Mod Support" code (`profiles/p3p/config/cwcheat_patches.txt`) reaches `sdk/patches.txt` in every release and each built `p3p3ds.3dsx`; it includes a hand-written MIPS hook routine (`_L 0x20006DF0…`). Historical finding at c237551. Resolved by the independent profile above.
 
+## Local memory view in direct functions (#211, 2026-12-20)
+
+[VERIFIED] ULUS-10512, base `fcb3153`. `recomp/PSPRecomp/tools/codegen_main.cpp::use_local_memory_view` gives each direct function with a guest memory access its own copy of `GuestMemory::AotFastView`. It changes 5,301 of 5,975 direct functions. Undoing the substitution in the new output restores all generated files byte for byte. Output with transfer records on is unchanged.
+
+[VERIFIED] Isolated ARM comparison: the same 2,604 strict leaves in one file per variant, devkitARM with the 3DS CMake defines and CPU flags, plus the unit flags of `aot_layout.cmake` (default for `-Os`, hot for `-O2`). Memory instructions are all `ldr*`, `str*`, `ldm*`, `stm*`, `push` and `pop` forms in `objdump -d`. Frames are GCC `.su` values in bytes.
+
+| Variant | Text `-Os` | Memory instr. | Mean / max frame | Text `-O2` | Memory instr. | Mean / max frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 721,976 | 86,945 | 10.5 / 32 | 824,700 | 95,135 | 11.8 / 48 |
+| Local view | 640,280 | 59,592 | 15.3 / 48 | 758,660 | 69,364 | 17.0 / 56 |
+| View and GPR locals | 849,128 | 81,055 | 29.8 / 232 | 951,584 | 95,586 | 31.5 / 232 |
+| View, GPR and FPR locals | 858,352 | 81,627 | 31.0 / 232 | 960,180 | 96,060 | 32.8 / 232 |
+
+- [VERIFIED] GPR and FPR locals were a prototype, not kept. They need a handler that stores the registers when an access throws, because the error report in `Runtime::run` prints them. Without that handler the text is still larger than with the view alone (668,336 and 668,976 bytes at `-Os`).
+- [VERIFIED] Temporary direct-call differential: 5,141 changed functions (160 that reach an import are left out), 24 seeds each, 120,326 cases with RAM, VRAM, mirror, end-of-RAM, unaligned and wild pointers; 53,195 of them end in a memory error. The units before and after the change give the same log and the same digest of registers, stack and error text. Against `Interpreter::step` both show the same 31 mismatches in four functions (0x08ADC5CC, 0x08ADC6C0, 0x08ADD020, 0x08B575B8). [INFERRED] From the printed cases: signs of NaN results on x86. Not investigated here.
+- [VERIFIED] Share of the first battle on the PC (five sampled runs, 4,528 samples): direct functions 18.7 %, unit code 45.6 %.
+- [VERIFIED] GCC Release build with the game: CTest passed 57, skipping `p3p_builder_update_notice`; `--verify-bootstrap` printed `Stable bootstrap: PASS`. Two 20M-dispatch runs match each other and master (stop 0x08B7FD44, events SHA-256 `0c5ecefef9e5c46c...`, WAV `ac9ddd172ca7a9f3...`). Direct functions are off in this build; the production runs below execute them.
+- [VERIFIED] PC production build (`-O2 -g1`), first-battle route of #209. Before and after match at both endpoints: PC 0x08B7FE34, WAV SHA-256 `d7865f65242e0689...` at vblank 22,165 and `2f4217ce74469271...` at 32,165.
+- [VERIFIED] No measurable speedup on the PC. Twelve alternating pairs, vblanks 22,165 to 32,165, with the sampler on in both: mean 1.732 s before and 1.740 s after, median 1.726 s and 1.734 s. Paired change: mean +0.55 %, median +0.49 %, range -4.91 % to +8.16 %; faster in 5 of 12 pairs.
+- [VERIFIED] Whole New 3DS program: ELF text 32,538,920 bytes before and 32,288,592 after (-0.8 %), `.3dsx` 38,521,868 and 38,272,476 bytes.
+- [UNVERIFIED] Speed in Azahar and on a New 3DS, and the stack high water there.
+
 ## Integer leaf registers (#210)
 
 [VERIFIED] ULUS-10512, base `91333ed`. Run `psp_recomp profiles/p3p/game/eboot.elf --auto <out> 0x08804000 16384 build/generated/patches.txt --native-leaves profiles/p3p/config/native_leaves.txt --no-transfer-records` twice in distinct directories, adding `--local-integer-leaves` on the second run. The experiment changed 484 direct leaf bodies in 80 units. Normal production and transfer-recording output each matched the pre-change generator across 237 units, registry and header. The flag has no effect with transfer records on.

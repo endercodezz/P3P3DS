@@ -1,5 +1,13 @@
 # P3P3DS current execution state
 
+## Local memory view in direct functions (#211, part of #148, 2026-12-20)
+
+- Direct functions of `--no-transfer-records` builds (New 3DS, Builder, PC production) read guest memory through a local copy of the memory view. Through the reference, GCC loaded the RAM pointer and limits again after each guest store. Guest registers stay in the context, so error reports do not change.
+- [VERIFIED] 2,604 strict leaves compiled alone for ARM: text 11 % smaller and 31 % fewer memory instructions at `-Os`, 8 % and 27 % at `-O2`. The mean stack frame grows from 10.5 to 15.3 bytes at `-Os`, the largest from 32 to 48.
+- [VERIFIED] 120,326 direct calls give identical results before and after. Guest register and FPR locals (S1 of #148) made the same code 16-19 % larger and were dropped. [Method and results](VERIFICATION.md#local-memory-view-in-direct-functions-211-2026-12-20).
+- [VERIFIED] First battle on the PC: same WAV and stop PC, no measurable speedup (12 pairs, mean +0.55 %, range -4.91 % to +8.16 %). New 3DS ELF text: 250,328 bytes less (-0.8 %).
+- [UNVERIFIED] Speed in Azahar and on a New 3DS. Next: compare the first battle there before and after, then decide on #148.
+
 ## Subnormals and NaN operands on the New 3DS (#258, part of #12, 2026-12-19)
 
 - [VERIFIED] Azahar, `experiments/fpscr-probe`: with libctru's FPSCR (flush-to-zero, default NaN) `mul.s` 00800000 * 0.5 gives 0, and `sqrt.s` ffc00000 and `add.s` 7f800001 + 1 give 7fc00000. The PSP gives 00400000, ffc00000 and 7fc00001 (pspautotests `cpu/fpu/roundmode.expected`). With both modes off Azahar gives the PSP's bits. The PC runner already does.
