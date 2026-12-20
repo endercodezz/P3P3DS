@@ -1682,6 +1682,16 @@ struct LeafRegisters {
     }
 };
 
+// P3P3DS (#211): a direct function reads guest memory through its own copy of
+// the view. Through the reference, every guest store could alias the view (and
+// did for GCC), so the RAM pointer and limits were loaded again for each access.
+// The view never changes after construction; callees still get the reference.
+std::string use_local_memory_view(std::string text) {
+    static const std::regex access(R"((rt\.memory\(\)|aot_mem)\.aot_(load|store)(8|16|32|q)\()");
+    if (!std::regex_search(text, access)) return text;
+    return "    const auto mem = aot_mem;\n" + std::regex_replace(text, access, "mem.aot_$2$3(");
+}
+
 // Direct functions return true when they returned to their caller's return
 // address; false hands ctx.pc (already set) to the dispatcher: the caller
 // unwinds (a pure function whose restored $ra differs from the one it got).
@@ -1712,9 +1722,9 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
     const auto label = [](std::uint32_t a) { return "L_" + psprecomp::hex32(a).substr(2); };
     const auto direct = [](std::uint32_t a) { return "leaf_" + psprecomp::hex32(a).substr(2) + "(rt, ctx, aot_mem)"; };
     std::ostringstream body;
-    body << "bool leaf_" << psprecomp::hex32(f.entry).substr(2)
-         << "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n"
-         << "    (void)rt; (void)aot_mem;\n";
+    const std::string signature = "bool leaf_" + psprecomp::hex32(f.entry).substr(2) +
+        "(Runtime &rt, AllegrexContext &ctx, const GuestMemory::AotFastView &aot_mem) {\n"
+        "    (void)rt; (void)aot_mem;\n";
     if (local) {
         // Initialize even write-only destinations for paths that skip the write.
         for (const auto r : regs.reads)
@@ -1789,8 +1799,7 @@ std::string emit_leaf_source(const psprecomp::FunctionAnalysis &f, const pspreco
             break;
         }
     }
-    body << "}\n\n";
-    return body.str();
+    return signature + use_local_memory_view(body.str()) + "}\n\n";
 }
 
 void write_import_wrappers(std::ostream &out, const std::vector<psprecomp::PspImport> &imports) {

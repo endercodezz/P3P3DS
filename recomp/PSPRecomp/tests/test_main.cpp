@@ -843,6 +843,16 @@ static void test_automatic_cfg_and_codegen() {
         require(fallback.find("std::uint32_t g8 =") == std::string::npos &&
                 fallback.find("ctx.gpr[8] = (ctx.gpr[4])") != std::string::npos,
                 "Unsafe or disabled leaf used local registers");
+    // #211: a leaf with guest memory accesses uses its own copy of the view.
+    leaf = integer_leaf(0x11000002u, 0x8C880004u, 0xAC820000u, direct); // lw t0,4(a0) / sw v0,0(a0)
+    const auto view = leaf.find("const auto mem = aot_mem;");
+    require(view != std::string::npos && view < leaf.find("ctx.gpr[8] = (mem.aot_load32(ctx.gpr[4]") &&
+            leaf.find("ctx.gpr[8] = (mem.aot_load32(ctx.gpr[4]") != std::string::npos &&
+            leaf.find("mem.aot_store32(ctx.gpr[4]") != std::string::npos &&
+            leaf.find("aot_mem.aot_") == std::string::npos && leaf.find("rt.memory()") == std::string::npos,
+            "Leaf memory accesses did not use the local view");
+    require(integer_leaf(0x11000002u, 0x25080001u, 0u, direct).find("auto mem") == std::string::npos,
+            "Leaf without memory accesses copied the view");
 
     // P3P3DS: an ignored destination must not suppress the load or its fault.
     // Exercise a conditional write and a link visible in the delay slot too.
