@@ -758,6 +758,14 @@ std::string g_marks; // autotest segment starts (report line "marks")
 // (sceCtrlReadBuffer*) is D vblanks back, so taps fall on the same game frames
 // at any CPU speed (the game reads every second vblank at 30 fps). The report's
 // marks give each segment's start as seg<i>@<vblank>/<vblanks since that read>.
+// Live mode (autotest/live/ exists; tools/live_play.py): the route comes in
+// pieces. When a piece has been played the app pauses, writes the top screen to
+// live/frame.bmp and its state to live/state.txt (last line "end"), and waits
+// for live/cmd_<n>.txt, n = 1, 2, ...: more "@idle" segments, or "@stop". The
+// pieces joined in order are an input.txt that replays the session, because
+// both go through the same segments. The pause is hidden from pacing and from
+// the virtual clock floor, but a load that ends during it took no guest time:
+// begin a piece that follows a load with "@idle", not with a fixed wait.
 struct AutotestSegment {
     std::uint64_t wait_idle{};   // vblanks without a new worker job before starting
     std::int64_t align{-1};      // required vblanks since the game's last controller read; -1: any
@@ -774,6 +782,8 @@ struct Autotest {
     int savedata_slot{-1};
     std::uint64_t stop_vblank{};
     std::string ms0;
+    std::string live_dir;        // live mode when not empty
+    unsigned live_seq{1};        // next cmd_<n>.txt
 };
 
 std::string read_text(const std::string &path) {
@@ -787,18 +797,15 @@ std::string read_text(const std::string &path) {
     return text;
 }
 
-Autotest load_autotest() {
-    Autotest a;
-    const std::string dir = std::string(kBase) + "/autotest";
-    const std::string input = read_text(dir + "/input.txt");
-    if (input.empty()) return a;
-    a.active = true;
-    {   // "@idle N" segments (see AutotestSegment)
+// "@idle N" segments (see AutotestSegment)
+std::vector<AutotestSegment> parse_segments(const std::string &input) {
+    std::vector<AutotestSegment> segments;
+    {
         AutotestSegment current;
         std::string text;
         auto flush = [&] {
             current.script = std::make_unique<p3p3ds::input::InputScript>(p3p3ds::input::InputScript::parse(text));
-            a.segments.push_back(std::move(current));
+            segments.push_back(std::move(current));
             current = AutotestSegment{};
             text.clear();
         };
@@ -822,9 +829,20 @@ Autotest load_autotest() {
         }
         flush();
     }
+    return segments;
+}
+
+Autotest load_autotest() {
+    Autotest a;
+    std::error_code ec;
+    const std::string dir = std::string(kBase) + "/autotest";
+    if (std::filesystem::is_directory(dir + "/live", ec)) a.live_dir = dir + "/live";
+    const std::string input = a.live_dir.empty() ? read_text(dir + "/input.txt") : std::string{};
+    if (input.empty() && a.live_dir.empty()) return a;
+    a.active = true;
+    a.segments = parse_segments(input); // live: one empty segment, as a route that begins with "@idle" has
     a.savedata_slot = std::atoi(read_text(dir + "/savedata.txt").c_str());
     a.stop_vblank = std::strtoull(read_text(dir + "/stop.txt").c_str(), nullptr, 10);
-    std::error_code ec;
     if (std::filesystem::is_directory(dir + "/ms0", ec)) a.ms0 = dir + "/ms0";
     return a;
 }
@@ -847,6 +865,35 @@ void write_bmp(const char *path, const std::vector<std::uint8_t> &rgb, std::uint
         std::fwrite(line.data(), 1, row, f);
     }
     std::fclose(f);
+}
+
+// Live mode: reports the state, waits for the next command and appends its
+// segments. False when the run should end.
+bool live_wait(Autotest &a, std::uint64_t vblank, bool in_battle, bool frame) {
+    std::string error;
+    for (;;) {
+        if (FILE *f = std::fopen((a.live_dir + "/state.txt").c_str(), "wb")) {
+            std::fprintf(f, "seq %u\nvblank %llu\nbattle %d\nframe %d\nmarks%s\n%s%s%send\n", a.live_seq - 1u,
+                         static_cast<unsigned long long>(vblank), in_battle ? 1 : 0, frame ? 1 : 0, g_marks.c_str(),
+                         error.empty() ? "" : "error ", error.c_str(), error.empty() ? "" : "\n");
+            std::fclose(f);
+        }
+        const std::string path = a.live_dir + "/cmd_" + std::to_string(a.live_seq) + ".txt";
+        std::string text;
+        while ((text = read_text(path)).empty()) {
+            if (!aptMainLoop()) return false;
+            svcSleepThread(30'000'000);
+        }
+        ++a.live_seq;
+        if (text.rfind("@stop", 0) == 0) return false;
+        if (text.rfind("@idle", 0) != 0) { error = "a command must begin with @idle"; continue; }
+        try {
+            auto more = parse_segments(text);
+            // more[0] is the empty text before the first "@idle".
+            for (std::size_t i = 1; i < more.size(); ++i) a.segments.push_back(std::move(more[i]));
+            return true;
+        } catch (const std::exception &e) { error = e.what(); }
+    }
 }
 
 std::string gpu_text() {
@@ -2034,7 +2081,7 @@ int main(int argc, char **argv) {
                 g_marks += (was_battle ? " btl@" : " btlend@") + std::to_string(vblank);
             }
             if (autotest.active) {
-                if (autotest.segments.size() <= 1u) {
+                if (autotest.segments.size() <= 1u && autotest.live_dir.empty()) {
                     if (!autotest.segments.empty()) hid->pad.buttons |= autotest.segments[0].script->sample(vblank).buttons;
                 } else if (autotest.segment < autotest.segments.size()) {
                     auto &seg = autotest.segments[autotest.segment];
@@ -2057,7 +2104,7 @@ int main(int argc, char **argv) {
                     } else {
                         const std::uint64_t t = vblank - autotest.segment_start;
                         hid->pad.buttons |= seg.script->sample(t).buttons;
-                        if (t > seg.last_time + 30u && autotest.segment + 1u < autotest.segments.size()) {
+                        if (t > seg.last_time + 30u && (autotest.segment + 1u < autotest.segments.size() || !autotest.live_dir.empty())) {
                             ++autotest.segment;
                             autotest.segment_started = false;
                             autotest.idle_vblanks = 0;
@@ -2214,6 +2261,22 @@ int main(int argc, char **argv) {
                     std::snprintf(path, sizeof path, "%s/frames/vblank_%06llu.bmp", kBase, static_cast<unsigned long long>(vblank));
                     write_bmp(path, rgb, 400u, 240u);
                 }
+            }
+            if (!autotest.live_dir.empty() && autotest.segment >= autotest.segments.size()) {
+                const u64 pause_start = svcGetSystemTick();
+                std::vector<std::uint8_t> rgb;
+                const bool have_screen = g_async != nullptr
+                    ? g_async->call_idle([&rgb](p3p3ds::ge::GeRenderer &) { return g_gpu->read_top_screen(rgb); })
+                    : g_gpu->read_top_screen(rgb);
+                if (have_screen) write_bmp((autotest.live_dir + "/frame.bmp").c_str(), rgb, 400u, 240u);
+                if (g_async != nullptr) g_async->drain(); // citro3d idle for aptMainLoop, as above
+                if (!live_wait(autotest, vblank, hid->in_battle, have_screen)) {
+                    rt.stop("Live session end at vblank " + std::to_string(vblank));
+                    throw psprecomp::FrontierHalt{};
+                }
+                const double pause_us = static_cast<double>(svcGetSystemTick() - pause_start) / ticks_per_us;
+                wall_minus_guest_us += pause_us;
+                g_time_floor.wall_minus_guest_us += pause_us;
             }
             ++stats.frames;
             if (fb.active && fb.topaddr != stats.last_topaddr) { ++stats.game_frames; stats.last_topaddr = fb.topaddr; }
