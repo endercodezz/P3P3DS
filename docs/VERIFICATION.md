@@ -45,7 +45,7 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 - [VERIFIED] PC production build (`-O2 -g1`), first-battle route of #209. Before and after match at both endpoints: PC 0x08B7FE34, WAV SHA-256 `d7865f65242e0689...` at vblank 22,165 and `2f4217ce74469271...` at 32,165.
 - [VERIFIED] No measurable speedup on the PC. Twelve alternating pairs, vblanks 22,165 to 32,165, with the sampler on in both: mean 1.732 s before and 1.740 s after, median 1.726 s and 1.734 s. Paired change: mean +0.55 %, median +0.49 %, range -4.91 % to +8.16 %; faster in 5 of 12 pairs.
 - [VERIFIED] Whole New 3DS program: ELF text 32,538,920 bytes before and 32,288,592 after (-0.8 %), `.3dsx` 38,521,868 and 38,272,476 bytes.
-- [UNVERIFIED] Speed in Azahar and on a New 3DS, and the stack high water there.
+- [UNVERIFIED] The stack high water in Azahar and on a New 3DS.
 
 First battle in Azahar (New 3DS mode, 2026-12-20), serial runs in the order before, after, after, before. Same source and settings, only the generated code differs. The route was recorded with the live mode of #268; the report's `btl@` and `btlend@` marks give the battle, and every full second of `profile_seconds.csv` inside it is counted:
 
