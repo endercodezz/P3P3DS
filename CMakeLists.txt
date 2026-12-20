@@ -553,6 +553,8 @@ add_executable(test_annexb tests/test_annexb.cpp)
 target_include_directories(test_annexb PRIVATE platform/3ds)
 add_test(NAME p3p_annexb COMMAND test_annexb)
 add_test(NAME p3p_mvd_probe_check COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mvd_probe_check.py")
+# Live step mode of the 3DS autotest: the host tool against a simulated app (#268).
+add_test(NAME p3p_live_play COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_live_play.py")
 # PSMF movie -> video.h264, audio.wav (ATRAC3plus), aus.csv for tools/movie_reference.py (#196).
 add_executable(p3p_mpeg_dump platform/pc/mpeg_dump.cpp)
 target_link_libraries(p3p_mpeg_dump PRIVATE p3p3ds_core)

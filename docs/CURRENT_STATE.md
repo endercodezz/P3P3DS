@@ -9,6 +9,14 @@
 - [VERIFIED] First battle in Azahar, two runs per build: CPU time 13.86 ms per vblank before, 13.79 ms after (-0.5 %). Both builds hold full speed at 30 fps, so the player sees no difference there.
 - Recommendation: keep the change for its smaller code and stop #148 before S2 (#212). Neither the PC nor Azahar shows a speedup worth the larger rewrite. [UNVERIFIED] A New 3DS has caches and memory delays that these runs may not reproduce; a clear gain there would reopen the question.
 
+## Live step mode for 3DS autotest routes (#268, 2026-12-20)
+
+- [VERIFIED] The first-battle route made before #218 does not reach the battle on the 3DS any more. The opening movie is always skipped, the title screen comes about 7,000 vblanks earlier, and the taps pick "Save" at the sign-in sheet. Frame dumps in Azahar show the dorm lounge to the end, and the report has no `btl@` mark.
+- `sdmc:/p3p3ds/autotest/live/` turns on the live mode (`platform/3ds/main.cpp`): the app plays one piece of a route, pauses, writes the top screen and its state, and waits for the next piece. `tools/live_play.py` starts a portable Azahar, sends the pieces and saves the route; it works on the command line and as an MCP server that is off by default (`docs/3DS_PLATFORM.md` section 10).
+- [VERIFIED] Azahar, 4/9 evening save: played from the title screen to the end of the first battle (`btl@12565`, `btlend@16634`). The saved route replayed on two builds without the live mode, two runs each: all four reached and finished the battle (`btl@` 12576 to 12581, `btlend@` 16665 to 16673).
+- The replays are close, not identical: the battle starts up to 5 vblanks apart and the runs draw 806,196 to 807,809 times.
+- CTest `p3p_live_play` runs the tool against a simulated app. [UNVERIFIED] The live mode on a real New 3DS.
+
 ## Subnormals and NaN operands on the New 3DS (#258, part of #12, 2026-12-19)
 
 - [VERIFIED] Azahar, `experiments/fpscr-probe`: with libctru's FPSCR (flush-to-zero, default NaN) `mul.s` 00800000 * 0.5 gives 0, and `sqrt.s` ffc00000 and `add.s` 7f800001 + 1 give 7fc00000. The PSP gives 00400000, ffc00000 and 7fc00001 (pspautotests `cpu/fpu/roundmode.expected`). With both modes off Azahar gives the PSP's bits. The PC runner already does.

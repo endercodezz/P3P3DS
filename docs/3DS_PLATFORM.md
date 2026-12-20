@@ -294,3 +294,21 @@ Since #156 the options are keys of `sdmc:/p3p3ds/config.ini` (`key = value`, `#`
 - `dump_every` (`dump_every.txt` with a number N; not in the menu): save the top screen every N vblanks to `sdmc:/p3p3ds/frames/` (compare with the PC runner's `--frames-dir`).
 
 The bottom screen is drawn by the CPU (`core/include/p3p3ds/ui/`), not citro3d, so it never waits for or disturbs the GE worker on core 2. Text uses the console's system font from shared memory (libctru `fontGetSystemFont`; A4 glyph sheets decoded and scaled in software), with libctru's 8x8 console font for the Debug report and as fallback. Labels are English for now; each has a key (`BottomUi::tr`), so a translation file can be added later without touching the drawing code. It is drawn only when its picture changes: a touch, a setting, a save list, or the Debug report every 5 s while that tab shows.
+
+### Playing and recording an autotest route (#268)
+
+`tools/live_play.py` plays the 3DS build in a portable Azahar (a `user` folder beside `azahar.exe`; `--azahar` or `P3P3DS_AZAHAR`) one step at a time. The game is paused between steps:
+
+```text
+python tools/live_play.py start --app build/3ds/p3p3ds.3dsx --ms0 <folder with saves> --savedata 1
+python tools/live_play.py press - --wait 1200
+python tools/live_play.py press CROSS --wait 60
+python tools/live_play.py press CROSS --wait 60 --idle 120
+python tools/live_play.py stop --save route.txt
+```
+
+Each step prints the vblank, the battle flag and the marks, and writes the paused screen to `.tmp/live/frame.png`. `--idle N` first waits until loading has been quiet for N vblanks: use it after every load, because a load that ends during a pause costs no guest time. The saved route is an `autotest/input.txt`. The emulator's own `autotest` folder is set aside and put back by `stop`.
+
+The same tool is an MCP server (`start`, `press`, `play`, `state`, `stop`). It is off by default; `claude --mcp-config tools/live_play.mcp.json` turns it on for one session.
+
+Protocol, in `autotest/live/`: the app writes `frame.bmp` and `state.txt` (last line `end`) and waits for `cmd_<n>.txt`, n = 1, 2, ..., which holds `@idle` segments or `@stop`.
