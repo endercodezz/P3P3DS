@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "p3p3ds-live": {
+      "command": "python",
+      "args": ["tools/live_play.py", "mcp"]
+    }
+  }
+}
