@@ -1,5 +1,12 @@
 # P3P3DS current execution state
 
+## Changing the game language takes 23 s instead of 380 s (#47, 2026-12-24)
+
+- The Builder stamped every object with the hash of the whole executable, the generator and the package version, so another language or launcher version compiled all 238 files again. An object now depends on its own source, the headers and the flags.
+- [VERIFIED] Russian 0.8.3 changes 15 of the 237 generated units. `--jobs 5`: first build 380 s; to the original language 23 s (15 files compiled) and back 24 s; the same build again 4 s. The `.3dsx` files equal those of a full build in both directions (SHA-256 a41bb3c3... and a6603cec...).
+- [VERIFIED] The first battle in Azahar with this branch: 30 fps, core 2 busy 71.46 % in the last 36 s (71.54 % before), `btl@12638`, `btlend@16726`.
+- Not covered by CTest: the check needs devkitPro and the game.
+
 ## GE SIGNAL handlers (#11, 2026-12-24)
 
 - P3P registers a SIGNAL handler (0x08B63AD0, next to its FINISH handler 0x08B63B50) that the runtime never called. SIGNAL behaviours 1 (suspend) and 2 (continue) now call it with the signal's value, the cookie and the list address after END, as uOFW `src/kd/ge/ge.c` `_sceGeListInterrupt` does for SDK versions above 0x02000010. With the lists on core 2 it runs on the game's thread in list order, like the FINISH handler.
@@ -22,7 +29,7 @@
 - [VERIFIED] Russian 0.8.3 with the real game, release layout, `--jobs 5` beside other work: 472 s; EBOOT SHA-256 4b93309f..., the value of #80; 1,369 files from 183 containers, 70 unresolved as with `--install-mod`.
 - [VERIFIED] Azahar, 4/9 evening save, two runs of that build to about vblank 4,200: menus, place names, the date and dialogue are in Russian. The runs were stopped there by a time limit and only 2 of 22 frames are byte-identical, so this shows the text, not determinism.
 - [VERIFIED] CTest `p3p_translation` (package search, hashes, marker), `p3p_builder_progress_json` (list, half of the options) and the headless launcher tests (choice, arguments, older Builder, leftover files).
-- [UNVERIFIED] A real New 3DS; Spanish and the whole-ISO xdelta of the Portuguese package, which were not available to examine.
+- [UNVERIFIED] A real New 3DS; Spanish and the whole-ISO xdelta of the Portuguese package, which were not available to examine. **Send to the console** copies the game but not the translated files.
 
 ## Vertex cache size is not the limit of heavy scenes (#179, 2026-12-23)
 
