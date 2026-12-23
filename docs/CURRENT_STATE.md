@@ -1,5 +1,22 @@
 # P3P3DS current execution state
 
+## Game language in the launcher and Builder (#180, 2026-12-23)
+
+- The Build page has a game language: the original or a fan translation from the Builder's catalog (`profiles/p3p/config/translations.hpp`, one entry per examined package; all are equal, none is shipped or downloaded). The user picks the unpacked package. The Builder checks the patch's SHA-256, patches the decrypted EBOOT before the code is generated, checks the result's SHA-256, builds, and installs the files into `mods/bind` through `p3p-cpk bind`.
+- A bad package or an occupied destination is reported before the long part. `bind/translation.txt` names the installed translation: a rebuild replaces its own files, never another mod's without permission. After a return to the original the page says that translated files are still on the card.
+- The launcher also translates the Builder's steps and the errors a user can fix, shows long times in minutes, and opens file dialogs where the field points.
+- [VERIFIED] Russian 0.8.3 with the real game, release layout, `--jobs 5` beside other work: 472 s; EBOOT SHA-256 4b93309f..., the value of #80; 1,369 files from 183 containers, 70 unresolved as with `--install-mod`.
+- [VERIFIED] Azahar, 4/9 evening save, two runs of that build to about vblank 4,200: menus, place names, the date and dialogue are in Russian. The runs were stopped there by a time limit and only 2 of 22 frames are byte-identical, so this shows the text, not determinism.
+- [VERIFIED] CTest `p3p_translation` (package search, hashes, marker), `p3p_builder_progress_json` (list, half of the options) and the headless launcher tests (choice, arguments, older Builder, leftover files).
+- [UNVERIFIED] A real New 3DS; Spanish and the whole-ISO xdelta of the Portuguese package, which were not available to examine.
+
+## Vertex cache size is not the limit of heavy scenes (#179, 2026-12-23)
+
+- Question: floor 25 draws about 2.3 times as much as the first battle, whose sources nearly fill the 2 MiB vertex cache. Would a larger cache help?
+- [WRONG] A fuller cache slows core 2 noticeably. Azahar, first-battle route, builds that differ only in the budget: 1, 2 and 8 MiB give core 2 busy 71.69, 71.54 and 71.59 % in the last 36 s of the battle, although 1 MiB refuses 18k sources and its hit rate in the last 10 s of the run falls from 97 to 75 %. The budget stays at 2 MiB.
+- [UNVERIFIED] A real New 3DS: Azahar does not model the memory delays of repeated unpacking.
+- #179 still needs the player's save or another route to a deep floor, measured with profiling on.
+
 ## Local memory view in direct functions (#211, part of #148, 2026-12-20)
 
 - Direct functions of `--no-transfer-records` builds (New 3DS, Builder, PC production) read guest memory through a local copy of the memory view. Through the reference, GCC loaded the RAM pointer and limits again after each guest store. Guest registers stay in the context, so error reports do not change.
