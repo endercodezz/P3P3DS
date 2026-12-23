@@ -348,6 +348,10 @@ std::vector<std::uint32_t> g_finish_log; // (token, end pc) of each finish callb
 void finish_handler(psprecomp::Runtime &, psprecomp::AllegrexContext &c) {
     g_finish_log.push_back(c.gpr[4]); g_finish_log.push_back(c.gpr[6]); c.pc=c.gpr[31];
 }
+void signal_handler(psprecomp::Runtime &, psprecomp::AllegrexContext &c) {
+    CHECK(c.gpr[5]==0x4321u);
+    g_finish_log.push_back(0x51600000u|c.gpr[4]); g_finish_log.push_back(c.gpr[6]); c.pc=c.gpr[31];
+}
 struct ListRun { std::vector<std::uint64_t> draws; std::vector<std::uint32_t> finishes, outcome; std::string stop; };
 ListRun run_lists(bool on_worker) {
     std::thread worker; // outlives g, whose AsyncRenderer joins it
@@ -368,7 +372,8 @@ ListRun run_lists(bool on_worker) {
     }
     r.register_function(0x08900000u,&finish_handler,"finish_handler");
     // libgu-style callback block: signal, signal arg, finish, finish arg.
-    m.store32(0x08880000u,0); m.store32(0x08880004u,0); m.store32(0x08880008u,0x08900000u); m.store32(0x0888000Cu,0x1234u);
+    r.register_function(0x08900100u,&signal_handler,"signal_handler");
+    m.store32(0x08880000u,0x08900100u); m.store32(0x08880004u,0x4321u); m.store32(0x08880008u,0x08900000u); m.store32(0x0888000Cu,0x1234u);
     const int cb=g.set_callback(m,0x08880000u); CHECK(cb==0);
     auto put=[&m](std::uint32_t at,std::initializer_list<std::uint32_t> words){ for(auto w:words){ m.store32(at,w); at+=4; } };
     // A: base, vertex type and address, world and bone matrices, CLUT, a call into B's subroutine, FINISH.
@@ -381,6 +386,9 @@ ListRun run_lists(bool on_worker) {
     put(0x08811000u,{0x21000001u,0x22000001u,0x04060004u,0x0B000000u});
     // C: built in two steps behind a stall address.
     put(0x08813000u,{0x1200011Cu,0x01830000u,0x04030003u,0x3C000000u,0x3D3F8000u,0x04040006u,0x0F000009u,0x0C000000u});
+    // S: SIGNAL suspend, a draw, SIGNAL continue, SIGNAL pause (no handler call), FINISH.
+    put(0x08815000u,{0x10080000u,0x1200019Cu,0x01820000u,0x0E010011u,0x0C000000u,0x04030003u,0x0E020022u,0x0C000000u,0x0E030033u,0x0C000000u,
+                     0x0F000044u,0x0C000000u});
     // D: RET with an empty call stack stops the run.
     put(0x08814000u,{0x0B000000u});
     ListRun out;
@@ -399,6 +407,13 @@ ListRun run_lists(bool on_worker) {
     CHECK(g.sync(r,0,0,true)==0);
     status(c);
     g.settle(r); out.outcome.push_back(g.registers().reg[0x22]); // sceGeGetCmd reads after the lists ran
+    const auto before=g_finish_log.size();
+    const int s=g.enqueue_list(r,0x08815000u,0,cb,0);
+    CHECK(g.sync(r,0,0,true)==0);
+    status(s);
+    CHECK(std::vector<std::uint32_t>(g_finish_log.begin()+static_cast<std::ptrdiff_t>(before),g_finish_log.end())==
+          (std::vector<std::uint32_t>{0x51600011u,0x08815014u,0x51600022u,0x08815020u,0x44u,0x08815030u}));
+    g_finish_log.resize(before);
     const int d=g.enqueue_list(r,0x08814000u,0,cb,0);
     g.sync(r,0,1,true);
     status(d);

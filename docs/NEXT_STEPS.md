@@ -27,7 +27,7 @@ Updated 2026-12-19. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 
 - **#179** is the priority for later gameplay. [VERIFIED] The player reports the largest drop during exploration near floor 25 ([issue and follow-up](https://github.com/endercodezz/P3P3DS/issues/179)). Compare the same save, camera and settings at session start and after extended play. Record frame rate, GE worker time, draws, vertices, uploads and free linear memory. [UNVERIFIED] Whether time in session explains the slowdown. Recheck field and first battle after any fix.
 - **#198 / #19** Measure movie decoding on hardware against reference frames before selecting a decoder. **#178** remains research after later scenes sustain the game's target rate.
-- **Host and tools** Measure Builder compile and link separately (#47), preserve differential coverage and deliberately detect a changed RAM byte (#48), then separate event overhead from rasterization (#49). Gate the ISPC experiment (#54) on identical frames and events. Compare three runs per variant for each task.
+- **Host and tools** Measure Builder compile and link separately (#47), preserve differential coverage and deliberately detect a changed RAM byte (#48), the replay itself is 29 % faster since #49. Gate the ISPC experiment (#54) on identical frames and events; its share is smaller now. Compare three runs per variant for each task.
 
 ## 1. Battle speed (#16, closed)
 
@@ -69,7 +69,7 @@ Read through `core/`, `platform/3ds`, `platform/pc` and the Builder for resource
 - **Opening movie**: H.264 + ATRAC3plus decoding ([#19](https://github.com/endercodezz/P3P3DS/issues/19), plan below); until then the movie is skipped.
 - **`.cia` packaging** from the Builder ([#21](https://github.com/endercodezz/P3P3DS/issues/21)).
 - **Mods**: mods from `p3p-cpk bind` run in Azahar; still open are a hardware test, `.spr` files, EBOOT patches in the Builder and texture replacement ([#23](https://github.com/endercodezz/P3P3DS/issues/23)); a 60 fps patch only as a separate mod (the game paces itself with `WaitVblankStartMultiCB(2)` and its logic is per frame [INFERRED]).
-- **Language choice in the Builder** ([#180](https://github.com/endercodezz/P3P3DS/issues/180)): pick a translation, the Builder checks its package and applies it (whole-ISO or EBOOT xdelta before AOT generation, assets through `p3p-cpk bind`), then builds. To be verified with Russian v0.8.3 end to end on the PC runner and in Azahar, with identical event dumps from two runs. Known translations: [`P3P_RESEARCH.md`](P3P_RESEARCH.md) section 6.4.
+- **More translations** ([#180](https://github.com/endercodezz/P3P3DS/issues/180)): the choice works with Russian 0.8.3. Spanish needs its package examined and a catalog entry; the Portuguese whole-ISO xdelta needs a step that patches the image first. Known translations: [`P3P_RESEARCH.md`](P3P_RESEARCH.md) section 6.4.
 - Builder: detection of devkitPro installs in other places ([#22](https://github.com/endercodezz/P3P3DS/issues/22)).
 
 ## Planned, but not soon: Old 3DS / 2DS — [#24](https://github.com/endercodezz/P3P3DS/issues/24)

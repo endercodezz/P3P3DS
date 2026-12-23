@@ -87,7 +87,7 @@ ar rcs "$HOST/libcore.a" "$HOST"/core/*.o "$HOST"/at3/*.o
 "$HOSTCXX" -std=c++20 -O2 $INC recomp/PSPRecomp/tools/codegen_main.cpp "$HOST/libcore.a" -o "$SDK/bin/psp_recomp"
 if [ -z "$SDK_ONLY" ]; then
     # Same files as p3p3ds_builder_core and the non-Windows p3p3ds_builder in CMakeLists.txt.
-    printf '%s\n' platform/pc/builder/{builder_main,pipeline,mod_tools,psp_eboot,game_prep,update_check,save_import,progress_json}.cpp |
+    printf '%s\n' platform/pc/builder/{builder_main,pipeline,mod_tools,translation,psp_eboot,game_prep,update_check,save_import,progress_json}.cpp |
         compile "$HOST/builder" "$HOSTCXX" -std=c++20 -O2 $INC -Iplatform/pc/builder -I"$GEN" "-DP3P3DS_BUILDER_VERSION=\"$VERSION\""
     "$HOSTCXX" "$HOST"/builder/*.o "$HOST/libcore.a" -o "$OUT/P3P3DS-Builder"
 fi

@@ -172,7 +172,8 @@ int main(int argc,char **argv) {
         for(const char *type:{"guest_enter","guest_transfer","hle_hit"}) rt.event_type_limits[type]=20000;
         for(const char *type:{"thread_wait","thread_wake","thread_preempt","io_read_async","io_open","io_getstat",
                               "callback_run","callback_return","interpreter_enter","cpu_vram_write","ge_enqueue",
-                              "ge_finish","ge_stall_update","ge_signal","ge_callback","ge_callback_complete"}) rt.event_type_limits[type]=4000;
+                              "ge_finish","ge_stall_update","ge_signal","ge_callback","ge_callback_complete",
+                              "ge_signal_callback","ge_signal_callback_complete"}) rt.event_type_limits[type]=4000;
         p3p3ds::BootstrapCheckpoint checkpoint;
         std::uint64_t frames_shown=0;
         p3p3ds::PcmMixer mixer(wav_path.string());

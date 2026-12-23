@@ -11,6 +11,9 @@
 // `--install-texture-pack <pack> --sd <SD card or folder>` and `--install-mod
 // <mod> --iso <iso> --sd <SD card or folder>` run the mod tools in tools/ (Mods
 // tab, mod_tools.hpp); the result goes to <SD card or folder>/p3p3ds/.
+// `--translation <id> --translation-package <unpacked folder> [--sd <SD card or
+// folder>]` builds with a fan translation (translation.hpp); `--list-translations`
+// prints the known ones.
 // Update notice (update_check.hpp): the window shows a banner; the Linux
 // console prints one line at the end of a run (#171). `--check-update` prints
 // the check alone; `--no-update-check` / P3P3DS_NO_UPDATE_CHECK turn it off.
@@ -71,6 +74,7 @@ namespace {
 Settings default_settings(const fs::path &exe_dir) {
     Settings s;
     s.sdk = exe_dir / "sdk";
+    s.tools = exe_dir / "tools";
     s.work = exe_dir / "work";
     s.output = exe_dir / "output" / "p3p3ds.3dsx";
     s.devkitpro = Pipeline::find_devkitpro();
@@ -133,6 +137,11 @@ Outcome failed(int code, std::string error, std::string reason = {}) {
 }
 
 Outcome run_console(const Settings &s) {
+    if (s.translation.empty() != s.translation_package.empty()) {
+        const char *usage = "usage: --translation <id> --translation-package <unpacked folder> [--sd <SD card or folder>] [--replace]";
+        std::fprintf(con.text(), "%s\n", usage);
+        return {2, usage, "usage", {}};
+    }
     const auto start = std::chrono::steady_clock::now();
     std::string last;
     Pipeline p(s, [&](const Progress &pr) {
@@ -152,6 +161,11 @@ Outcome run_console(const Settings &s) {
     });
     try {
         p.run();
+    } catch (const TargetOccupied &e) {
+        return failed(1, std::string(e.what()) + " Add --replace to replace it; the old one is kept in a folder ending in .old.",
+                      "occupied");
+    } catch (const NoDevkitPro &e) {
+        return failed(1, e.what(), "devkitpro");
     } catch (const std::exception &e) {
         return failed(1, e.what());
     }
@@ -249,6 +263,16 @@ Outcome run_check_update(const std::string &body) {
     Outcome o;
     if (latest) o.fields.emplace_back("latest", *latest);
     return o;
+}
+
+// --list-translations: the catalog, for the launcher's choice (#180).
+Outcome run_list_translations() {
+    for (const auto &t : p3p3ds::profile::kTranslations) {
+        con.event(json_event("translation").add("id", t.id).add("language", t.language).add("team", t.team)
+                      .add("version", t.version).add("page", t.page));
+        std::fprintf(con.text(), "%s  %s %s, %s  %s\n", t.id, t.language, t.version, t.team, t.page);
+    }
+    return {};
 }
 
 // Runs one console mode between the `start` and `done` events; `before_done`
@@ -1027,6 +1051,8 @@ int run_cli(int argc, wchar_t **argv) {
             const std::string body = http_get(widen(override_url && override_url[0] ? override_url : kLatestReleaseUrl));
             return run_mode("check-update", [&] { return run_check_update(body); });
         }
+    for (int i = 1; i < argc; ++i)
+        if (std::wstring(argv[i]) == L"--list-translations") return run_mode("list-translations", run_list_translations);
     if (mods) {
         mod.sd = sd;
         mod.replace = replace;
@@ -1042,7 +1068,11 @@ int run_cli(int argc, wchar_t **argv) {
         else if (a == L"--out") s.output = argv[++i];
         else if (a == L"--jobs") s.jobs = static_cast<unsigned>(_wtoi(argv[++i]));
         else if (a == L"--work") s.work = argv[++i];
+        else if (a == L"--translation") s.translation = utf8(fs::path(argv[++i]));
+        else if (a == L"--translation-package") s.translation_package = argv[++i];
     }
+    s.sd = sd;
+    s.replace = replace;
     return run_mode("build", [&] { return run_console(s); });
 }
 
@@ -1057,7 +1087,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i)
         for (const wchar_t *console : {L"--cli", L"--import-save", L"--export-save", L"--install-texture-pack", L"--install-mod",
-                                       L"--check-update", L"--progress-json"})
+                                       L"--check-update", L"--list-translations", L"--progress-json"})
             if (std::wstring(argv[i]) == console) return run_cli(argc, argv);
     for (int i = 1; i < argc; ++i)
         if (std::wstring(argv[i]) == L"--version") {
@@ -1220,6 +1250,7 @@ int main(int argc, char **argv) {
             const std::string body = curl_get(update_url());
             return run_mode("check-update", [&] { return run_check_update(body); });
         }
+        if (a == "--list-translations") return run_mode("list-translations", run_list_translations);
         if (a == "--replace") { replace = true; continue; }
         if (a == "--version") {
             std::printf("P3P3DS Builder %s\n", version_string(builder_version()).c_str());
@@ -1227,6 +1258,8 @@ int main(int argc, char **argv) {
         }
         if (a == "--help" || a == "-h") {
             std::printf("usage: %s --iso <ULUS-10512.iso> [--devkitpro <dir>] [--out <file.3dsx>] [--jobs <n>] [--work <dir>]\n"
+                        "           [--translation <id> --translation-package <unpacked folder> [--sd <SD card or folder>] [--replace]]\n"
+                        "       %s --list-translations\n"
                         "       %s --import-save <save folder> --sd <SD card> [--replace]\n"
                         "       %s --export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]\n"
                         "       %s --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
@@ -1236,12 +1269,12 @@ int main(int argc, char **argv) {
                         "Mods go to <SD card or folder>/p3p3ds/; the tools themselves are in tools/ (p3p-texpack, p3p-cpk).\n"
                         "A newer Builder release is reported at the end of a run (needs curl); --no-update-check\n"
                         "or P3P3DS_NO_UPDATE_CHECK=1 turns that off.\n",
-                        argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                        argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
             return 0;
         }
         if (!has_value || (a != "--iso" && a != "--devkitpro" && a != "--out" && a != "--jobs" && a != "--work" &&
                            a != "--import-save" && a != "--export-save" && a != "--to" && a != "--sd" && a != "--install-texture-pack" && a != "--install-mod" &&
-                           a != "--max-size")) {
+                           a != "--max-size" && a != "--translation" && a != "--translation-package")) {
             return usage_error("unknown or incomplete option: " + a + " (see --help)");
         }
         const char *v = argv[++i];
@@ -1249,6 +1282,8 @@ int main(int argc, char **argv) {
         else if (a == "--devkitpro") s.devkitpro = v;
         else if (a == "--out") s.output = v;
         else if (a == "--work") s.work = v;
+        else if (a == "--translation") s.translation = v;
+        else if (a == "--translation-package") s.translation_package = v;
         else if (a == "--import-save") { save = v; import = true; }
         else if (a == "--export-save") { exported = v; export_ = true; }
         else if (a == "--to") to = v;
@@ -1274,6 +1309,8 @@ int main(int argc, char **argv) {
     }
     if (import) return run_mode("import-save", [&] { return run_import(save, sd, replace); }, print_notice);
     if (export_) return run_mode("export-save", [&] { return run_export(exported, to, replace); }, print_notice);
+    s.sd = sd;
+    s.replace = replace;
     return run_mode("build", [&] { return run_console(s); }, print_notice);
 }
 

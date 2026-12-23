@@ -11,6 +11,8 @@ The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.
 
 ### New
 - Pages for building, mods, saves, updates, the log and settings, in English and Russian
+- Choose the game language: build with a fan translation, so far Russian 0.8.3 ([#180](https://github.com/endercodezz/P3P3DS/issues/180))
+- Changing the language, and many launcher updates, rebuild the game in seconds instead of minutes ([#47](https://github.com/endercodezz/P3P3DS/issues/47))
 - The launcher updates itself from these releases
 - Send the game to the console over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) (experimental)
 - See what mods and texture packs are on the SD card, and remove them

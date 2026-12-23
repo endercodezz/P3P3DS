@@ -194,6 +194,37 @@ int main() {
                     check(drawn == (clear ? true : kDrawn[i]), what);
                 }
     }
+    // Depth and alpha test: only a pixel that passes both is drawn, and only it writes its depth.
+    for (int i = 0; i < 8; ++i) {
+        const bool near = (i & 1) != 0, opaque = (i & 2) != 0, write = (i & 4) != 0;
+        psprecomp::GuestMemory m; SoftwareRenderer r; auto g = base_regs();
+        fill_fb(m, 0);
+        constexpr std::uint32_t kDepth = kFb + kStride * 272u * 4u;
+        g.reg[0x9E] = kDepth & 0xFFFFFFu; g.reg[0x9F] = kStride;
+        m.store16(kDepth + (kStride + 1u) * 2u, 100);
+        g.reg[0x12] = kColorVtype;
+        g.reg[0x23] = 1; g.reg[0xDE] = 7;                          // depth: greater or equal
+        g.reg[0xE7] = write ? 0 : 1;
+        g.reg[0x22] = 1; g.reg[0xDB] = 6u | (0x40u << 8) | (0xFFu << 16); // alpha: greater than 0x40
+        put_sprite(m, kColorVtype, kVerts, 1, 1, 2, 2, opaque ? 0x80FFFFFFu : 0x40FFFFFFu);
+        const auto l = vertex_layout(kColorVtype);
+        m.store16(kVerts + l.size + l.pos_offset + 4u, near ? 100 : 99);
+        m.store16(kDepth + (kStride + 1u) * 2u, static_cast<std::uint16_t>(near ? 50 : 100));
+        r.draw(m, g, Prim::Sprites, 2, kVerts, 0);
+        const bool drawn = near && opaque;
+        check((pixel(m, 1, 1) != 0) == drawn, "depth and alpha test: colour");
+        check(m.load16(kDepth + (kStride + 1u) * 2u) == (drawn && write ? 100 : near ? 50 : 100), "depth and alpha test: depth");
+        check(r.stats().pixels == (drawn ? 1u : 0u), "depth and alpha test: count");
+    }
+    // A target whose rows run past the end of EDRAM continues at its start.
+    {
+        psprecomp::GuestMemory m; SoftwareRenderer r; auto g = base_regs();
+        g.reg[0x9C] = 0x1FF800u;                                    // the last 512-pixel row
+        g.reg[0x12] = kColorVtype;
+        put_sprite(m, kColorVtype, kVerts, 3, 0, 4, 2, 0xFFFFFFFFu);
+        r.draw(m, g, Prim::Sprites, 2, kVerts, 0);
+        check(m.load32(0x041FF80Cu) == 0x00FFFFFFu && m.load32(0x0400000Cu) == 0x00FFFFFFu, "target across the end of EDRAM");
+    }
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASS", failures);
     return failures ? 1 : 0;
 }

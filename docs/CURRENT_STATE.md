@@ -1,5 +1,43 @@
 # P3P3DS current execution state
 
+## Changing the game language takes 23 s instead of 380 s (#47, 2026-12-24)
+
+- The Builder stamped every object with the hash of the whole executable, the generator and the package version, so another language or launcher version compiled all 238 files again. An object now depends on its own source, the headers and the flags.
+- [VERIFIED] Russian 0.8.3 changes 15 of the 237 generated units. `--jobs 5`: first build 380 s; to the original language 23 s (15 files compiled) and back 24 s; the same build again 4 s. The `.3dsx` files equal those of a full build in both directions (SHA-256 a41bb3c3... and a6603cec...).
+- [VERIFIED] The first battle in Azahar with this branch: 30 fps, core 2 busy 71.46 % in the last 36 s (71.54 % before), `btl@12638`, `btlend@16726`.
+- Not covered by CTest: the check needs devkitPro and the game.
+
+## GE SIGNAL handlers (#11, 2026-12-24)
+
+- P3P registers a SIGNAL handler (0x08B63AD0, next to its FINISH handler 0x08B63B50) that the runtime never called. SIGNAL behaviours 1 (suspend) and 2 (continue) now call it with the signal's value, the cookie and the list address after END, as uOFW `src/kd/ge/ge.c` `_sceGeListInterrupt` does for SDK versions above 0x02000010. With the lists on core 2 it runs on the game's thread in list order, like the FINISH handler.
+- [VERIFIED] `test_hle_graphics` checks values, addresses and order with and without the worker. The 20M-dispatch replay is unchanged: the game sends no SIGNAL there (0 `ge_signal` events), so the effect on P3P is [UNVERIFIED].
+- Still open in #11: behaviour 3 (pause) with `sceGeContinue`; callbacks run later than on the PSP when the lists are on core 2. pspautotests `gpu/signals` cannot check this yet: `p3p_autotest` interprets the program, and GE callbacks need recompiled code.
+
+## PC replay 29 % faster (#49, 2026-12-24)
+
+- [VERIFIED] 20M-dispatch run with event dump and WAV, idle Windows host: 42.4, 42.5 and 43.6 s before; 32.5, 32.7 and 31.7 s after the renderer and event changes; 30.5 and 29.6 s with the loads as well. Events (0c5ecefe...) and WAV (ac9ddd17...) are unchanged.
+- [VERIFIED] The ntdll share the issue asked about was the heap: every event built its strings and map before the limit of its type was checked. Of 3,995,529 `hle_hit` events 20,000 are kept; the rest are now only counted. ntdll fell from 7.7 to 0.4 % of the samples.
+- Software renderer: registers decoded once per draw, one address translation per draw instead of two per pixel, the depth test before texturing. `GuestMemory::load16/load32` translate the address once instead of once per byte.
+- [VERIFIED] Frames byte-identical to the build before: 20M run (71 frames), and the 4/9 route: the rooms before the battle (609), the battle with its models (vblanks 25,500-27,500) and the Velvet Room scene after it.
+- [WRONG] A precompiled header shortens the game build (#47). It saves 0.4-1.3 s on a unit compiled alone and gives identical objects, but with 7 compilers in parallel 48 units took 44.3 and 46.4 s without it and 43.6 and 47.8 s with it.
+
+## Game language in the launcher and Builder (#180, 2026-12-23)
+
+- The Build page has a game language: the original or a fan translation from the Builder's catalog (`profiles/p3p/config/translations.hpp`, one entry per examined package; all are equal, none is shipped or downloaded). The user picks the unpacked package. The Builder checks the patch's SHA-256, patches the decrypted EBOOT before the code is generated, checks the result's SHA-256, builds, and installs the files into `mods/bind` through `p3p-cpk bind`.
+- A bad package or an occupied destination is reported before the long part. `bind/translation.txt` names the installed translation: a rebuild replaces its own files, never another mod's without permission. After a return to the original the page says that translated files are still on the card.
+- The launcher also translates the Builder's steps and the errors a user can fix, shows long times in minutes, and opens file dialogs where the field points.
+- [VERIFIED] Russian 0.8.3 with the real game, release layout, `--jobs 5` beside other work: 472 s; EBOOT SHA-256 4b93309f..., the value of #80; 1,369 files from 183 containers, 70 unresolved as with `--install-mod`.
+- [VERIFIED] Azahar, 4/9 evening save, two runs of that build to about vblank 4,200: menus, place names, the date and dialogue are in Russian. The runs were stopped there by a time limit and only 2 of 22 frames are byte-identical, so this shows the text, not determinism.
+- [VERIFIED] CTest `p3p_translation` (package search, hashes, marker), `p3p_builder_progress_json` (list, half of the options) and the headless launcher tests (choice, arguments, older Builder, leftover files).
+- [UNVERIFIED] A real New 3DS; Spanish and the whole-ISO xdelta of the Portuguese package, which were not available to examine. **Send to the console** copies the game but not the translated files.
+
+## Vertex cache size is not the limit of heavy scenes (#179, 2026-12-23)
+
+- Question: floor 25 draws about 2.3 times as much as the first battle, whose sources nearly fill the 2 MiB vertex cache. Would a larger cache help?
+- [WRONG] A fuller cache slows core 2 noticeably. Azahar, first-battle route, builds that differ only in the budget: 1, 2 and 8 MiB give core 2 busy 71.69, 71.54 and 71.59 % in the last 36 s of the battle, although 1 MiB refuses 18k sources and its hit rate in the last 10 s of the run falls from 97 to 75 %. The budget stays at 2 MiB.
+- [UNVERIFIED] A real New 3DS: Azahar does not model the memory delays of repeated unpacking.
+- #179 still needs the player's save or another route to a deep floor, measured with profiling on.
+
 ## Local memory view in direct functions (#211, part of #148, 2026-12-20)
 
 - Direct functions of `--no-transfer-records` builds (New 3DS, Builder, PC production) read guest memory through a local copy of the memory view. Through the reference, GCC loaded the RAM pointer and limits again after each guest store. Guest registers stay in the context, so error reports do not change.

@@ -106,9 +106,9 @@ internal static class Look
         r["TextControlForeground"] = Ink;
         r["TextControlForegroundFocused"] = Ink;
         r["TextControlForegroundPointerOver"] = Ink;
-        r["TextControlPlaceholderForeground"] = Faint;
-        r["TextControlPlaceholderForegroundPointerOver"] = Faint;
-        r["TextControlPlaceholderForegroundFocused"] = Faint;
+        r["TextControlPlaceholderForeground"] = Muted;
+        r["TextControlPlaceholderForegroundPointerOver"] = Muted;
+        r["TextControlPlaceholderForegroundFocused"] = Muted;
         r["TextControlSelectionHighlightColor"] = TextHighlight;
         foreach (var (state, plate) in new[] { ("", Plate), ("PointerOver", PlateHover), ("Pressed", PlatePressed) })
         {

@@ -52,10 +52,10 @@ void GeManager::settle(psprecomp::Runtime &rt) {
     list_worker_->drain(); // the worker is idle; what it wrote is visible here
     host_profile().ge_commands+=worker_commands_; worker_commands_=0;
     if(!worker_error_.empty()) { rt.stop(worker_error_); worker_error_.clear(); }
-    const auto due=std::move(pending_finish_); pending_finish_.clear();
-    for(const auto &[id,end_pc]:due) {
+    const auto due=std::move(pending_callbacks_); pending_callbacks_.clear();
+    for(const auto &callback:due) {
         if(rt.stopped()) break;
-        if(const auto i=lists_.find(id); i!=lists_.end()) deliver_finish_callback(rt,i->second,end_pc);
+        if(const auto i=lists_.find(callback.list); i!=lists_.end()) deliver_callback(rt,i->second,callback);
     }
 }
 std::int32_t GeManager::set_callback(psprecomp::GuestMemory &mem, std::uint32_t ptr) {
@@ -134,11 +134,22 @@ std::int32_t GeManager::sync(psprecomp::Runtime &rt, int id, int mode, bool all)
     }
     return static_cast<std::int32_t>(status);
 }
-void GeManager::deliver_finish_callback(psprecomp::Runtime &rt, const GeListInfo &l, std::uint32_t end_pc) {
+void GeManager::raise_callback(psprecomp::Runtime &rt, const GeListInfo &l, bool signal) {
+    active_renderer().sync();
+    const PendingCallback due{static_cast<int>(l.id),l.pc,signal?l.signal&0xFFFFu:l.finish_token,signal};
+    if(on_worker_) pending_callbacks_.push_back(due); // guest code: on the game's thread, in settle()
+    else deliver_callback(rt,l,due);
+}
+// Arguments of both handlers: the command's 16-bit value, the cookie, the list
+// address after END (uOFW src/kd/ge/ge.c, _sceGeListInterrupt / _sceGeFinishInterrupt,
+// SDK versions above 0x02000010).
+void GeManager::deliver_callback(psprecomp::Runtime &rt, const GeListInfo &l, const PendingCallback &due) {
     if (l.callback_id<0) return;
-    const auto &callback=callbacks_.at(l.callback_id);
-    if (!callback.finish) return;
-    rt.event("ge_callback", {{"list",l.id}, {"target",callback.finish}, {"end_pc",end_pc}});
+    const auto &registered=callbacks_.at(l.callback_id);
+    const auto handler=due.signal?registered.signal:registered.finish, cookie=due.signal?registered.signal_arg:registered.finish_arg;
+    const auto end_pc=due.end_pc;
+    if (!handler) return;
+    rt.event(due.signal?"ge_signal_callback":"ge_callback", {{"list",l.id}, {"target",handler}, {"end_pc",end_pc}});
     // DIRTY_FIRST_FRAME: model the kernel interrupt stack with a private guest
     // scratch window. Reusing the interrupted user SP corrupts live frames.
     constexpr std::uint32_t callback_stack_base=0x09FFE000u;
@@ -148,11 +159,11 @@ void GeManager::deliver_finish_callback(psprecomp::Runtime &rt, const GeListInfo
     psprecomp::AllegrexContext callback_ctx=rt.cpu();
     callback_ctx.gpr[29]=callback_stack_base+callback_stack_size;
     callback_ctx.gpr[30]=callback_ctx.gpr[29];
-    callback_ctx.gpr[4]=l.finish_token;
-    callback_ctx.gpr[5]=callback.finish_arg;
+    callback_ctx.gpr[4]=due.token;
+    callback_ctx.gpr[5]=cookie;
     callback_ctx.gpr[6]=end_pc;
     callback_ctx.gpr[31]=0x20;
-    callback_ctx.pc=callback.finish;
+    callback_ctx.pc=handler;
     // Interrupt-context handler: it cannot block, so it runs to completion in
     // isolation. The cap only guards against a runaway handler.
     unsigned budget=1000000;
@@ -161,17 +172,17 @@ void GeManager::deliver_finish_callback(psprecomp::Runtime &rt, const GeListInfo
         const auto pc=callback_ctx.pc;
         if (!rt.invoke_isolated_aot(pc,callback_ctx)) {
             std::cout << "[GE CALLBACK MISSING] id=" << l.callback_id << " pc=" << psprecomp::hex32(pc) << "\n";
-            rt.stop("GE finish callback target is not recompiled: pc=" + psprecomp::hex32(pc)
-                    + " entry=" + psprecomp::hex32(callback.finish) + " list=" + std::to_string(l.id));
+            rt.stop("GE callback target is not recompiled: pc=" + psprecomp::hex32(pc)
+                    + " entry=" + psprecomp::hex32(handler) + " list=" + std::to_string(l.id));
             rt.memory().copy_in(callback_stack_base,callback_stack_buf_);
             return;
         }
     }
     rt.memory().copy_in(callback_stack_base,callback_stack_buf_);
-    if (!rt.stopped() && callback_ctx.pc!=0x20) rt.stop("GE finish callback dispatch budget exceeded");
-    if (!rt.stopped()) rt.event("ge_callback_complete", {{"list",l.id}, {"target",callback.finish}});
+    if (!rt.stopped() && callback_ctx.pc!=0x20) rt.stop("GE callback dispatch budget exceeded");
+    if (!rt.stopped()) rt.event(due.signal?"ge_signal_callback_complete":"ge_callback_complete", {{"list",l.id}, {"target",handler}});
     if (!rt.stopped() && rt.frontier_diagnostics) std::cout << "[GE CALLBACK COMPLETE] id=" << l.callback_id
-                                 << " token=" << l.finish_token << " end=" << psprecomp::hex32(end_pc) << "\n";
+                                 << " token=" << due.token << " end=" << psprecomp::hex32(end_pc) << "\n";
 }
 // Debug draw log: vertex type, texture, fragment state and the screen bounds
 // of the transformed vertices (registers as in count_features).
@@ -368,6 +379,7 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
     case 0x0E: { // SIGNAL: behaviours 1-3 call the signal handler (pspge.h PSP_GE_SIGNAL_HANDLER_*)
         const auto behaviour=arg>>16;
         if(behaviour<1 || behaviour>3) { fail(rt,"GE SIGNAL behaviour unsupported "+psprecomp::hex32(word)); return; }
+        l.signal=arg;
         if(!on_worker_) rt.event("ge_signal",{{"list",static_cast<std::uint32_t>(l.id)},{"behaviour",behaviour},{"value",arg&0xFFFF}});
         break;
     }
@@ -488,15 +500,18 @@ void GeManager::pump(psprecomp::Runtime &rt) {
             ++commands;
             if(op==0x0C) { // END (after FINISH: completion; after SIGNAL: continue)
                 l.pc+=4;
-                if(l.previous==0x0E) { l.previous=op; continue; }
+                if(l.previous==0x0E) {
+                    l.previous=op;
+                    // 1 (suspend) and 2 (continue) call the handler here; both resume the list by themselves.
+                    // [UNVERIFIED] 3 (pause until sceGeContinue) is not modelled: the list goes on without its handler.
+                    if((l.signal>>16)<=2u) raise_callback(rt,l,true);
+                    if(halted(rt) || queue_.empty() || queue_.front()!=id) break; // the handler ran lists
+                    continue;
+                }
                 ++l.completions; l.status=GeStatus::Completed;
                 queue_.pop_front();
                 if(!on_worker_) rt.event("ge_finish", {{"list",l.id},{"ge_pc",l.pc},{"commands",l.commands},{"completions",l.completions}});
-                if(l.previous==0x0F) {
-                    active_renderer().sync();
-                    if(on_worker_) pending_finish_.emplace_back(l.id,l.pc); // guest code: on the game's thread, in settle()
-                    else deliver_finish_callback(rt,l,l.pc);
-                }
+                if(l.previous==0x0F) raise_callback(rt,l,false);
                 break;
             }
             execute(rt,l,word);

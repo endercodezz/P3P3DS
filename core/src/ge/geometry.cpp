@@ -54,20 +54,6 @@ std::uint32_t pack_rgba(const Rgba &c) {
 
 } // namespace
 
-Rgba unpack16(std::uint32_t c, std::uint32_t format) {
-    auto expand = [](std::uint32_t v, int bits) { return static_cast<std::uint8_t>((v << (8 - bits)) | (v >> (2 * bits - 8 > 0 ? 2 * bits - 8 : 0))); };
-    switch (format) {
-    case 0: return {expand(c & 0x1F, 5), expand((c >> 5) & 0x3F, 6), expand((c >> 11) & 0x1F, 5), 255};
-    case 1: return {expand(c & 0x1F, 5), expand((c >> 5) & 0x1F, 5), expand((c >> 10) & 0x1F, 5), static_cast<std::uint8_t>((c >> 15) ? 255 : 0)};
-    default: return {static_cast<std::uint8_t>((c & 0xF) * 17), static_cast<std::uint8_t>(((c >> 4) & 0xF) * 17),
-                     static_cast<std::uint8_t>(((c >> 8) & 0xF) * 17), static_cast<std::uint8_t>(((c >> 12) & 0xF) * 17)};
-    }
-}
-
-Rgba unpack32(std::uint32_t c) {
-    return {static_cast<std::uint8_t>(c), static_cast<std::uint8_t>(c >> 8), static_cast<std::uint8_t>(c >> 16), static_cast<std::uint8_t>(c >> 24)};
-}
-
 bool draw_is_textured(const GeRegisters &regs, const VertexLayout &layout) {
     return (regs.reg[0x1E] & 1u) != 0u && layout.uv_format != 0u && (r24(regs, 0xD3) & 1u) == 0u;
 }
@@ -495,13 +481,20 @@ Rgba fetch_texel(psprecomp::GuestMemory &memory, const GeRegisters &regs, const 
     if (t.format >= 8) return {255, 0, 255, 255}; // DXT: not observed yet; magenta makes the gap visible
     const auto xbits = static_cast<std::uint32_t>(x) * bpp;
     const auto a = t.address + texel_offset(t, bpp, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
-    if (!memory.contains(a, bpp >= 16 ? bpp / 8u : 1u)) return {0, 0, 0, 0};
-    std::uint32_t raw;
+    std::uint8_t split[4]; // a texel across the end of the EDRAM image
+    const std::uint32_t bytes = bpp >= 16u ? bpp / 8u : 1u;
+    const std::uint8_t *p = memory.raw_pointer(a, bytes);
+    if (p == nullptr) {
+        if (!memory.contains(a, bytes)) return {0, 0, 0, 0};
+        for (std::uint32_t i = 0; i < bytes; ++i) split[i] = memory.load8(a + i);
+        p = split;
+    }
+    std::uint32_t raw = p[0];
     switch (bpp) {
-    case 4: raw = (memory.load8(a) >> ((xbits & 4u) ? 4 : 0)) & 0xF; break;
-    case 8: raw = memory.load8(a); break;
-    case 16: raw = memory.load16(a); break;
-    default: raw = memory.load32(a); break;
+    case 4: raw = (raw >> ((xbits & 4u) ? 4 : 0)) & 0xF; break;
+    case 8: break;
+    case 16: raw |= p[1] << 8; break;
+    default: raw |= (p[1] << 8) | (p[2] << 16) | (static_cast<std::uint32_t>(p[3]) << 24); break;
     }
     if (t.format <= 2) return unpack16(raw, t.format);
     if (t.format == 3) return unpack32(raw);

@@ -49,21 +49,32 @@ bool occupied(const fs::path &target) {
     return fs::exists(target, ec) && !(fs::is_directory(target, ec) && fs::is_empty(target, ec));
 }
 
-fs::path require_tool(const fs::path &tools_dir, const char *name) {
-    const fs::path exe = mod_tool(tools_dir, name);
-    std::error_code ec;
-    if (!fs::is_regular_file(exe, ec))
-        throw std::runtime_error("The builder's tools folder has no " + exe.filename().string() + ": reinstall the builder.");
-    return exe;
+// Inside bind/, so it goes wherever the folder goes and cannot describe another mod.
+constexpr const char *kTranslationMarker = "translation.txt";
+
+// `target` holds the translation that is being installed.
+bool same_translation(const fs::path &target, const InstallOptions &options) {
+    if (options.translation.empty()) return false;
+    const auto marker = read_lines(target / kTranslationMarker);
+    return !marker.empty() && marker.front() == options.translation;
+}
+
+// <destination>/p3p3ds/mods/bind; throws TargetOccupied when another mod is there.
+void require_free(const fs::path &target, const InstallOptions &options) {
+    if (occupied(target) && !options.replace && !same_translation(target, options))
+        throw TargetOccupied("There is already a mod in " + target.string() + ".");
 }
 
 // Copies `from` (a folder) to <target>.new, then swaps it in; an occupied target
-// becomes <target>.old (an older .old is deleted). A full card or a Builder killed
-// during the copy (the launcher's Cancel, #241) leaves the installed folder as it was.
-bool put_in_place(const fs::path &from, const fs::path &target, bool was_occupied) {
+// becomes <target>.old (an older .old is deleted), or is deleted when `keep_old` is
+// false: then <target>.old stays what it was. Returns whether <target>.old is the
+// replaced folder. A full card or a Builder killed during the copy (the launcher's
+// Cancel, #241) leaves the installed folder as it was.
+bool put_in_place(const fs::path &from, const fs::path &target, bool keep_old = true) {
+    const bool was_occupied = occupied(target);
     std::error_code ec;
     fs::path old = target, next = target;
-    old += ".old";
+    old += keep_old ? ".old" : ".previous";
     next += ".new";
     fs::remove_all(next);
     if (was_occupied) fs::remove_all(old, ec);
@@ -84,7 +95,8 @@ bool put_in_place(const fs::path &from, const fs::path &target, bool was_occupie
         if (was_occupied) fs::rename(old, target, ec);
         throw fs::filesystem_error("Cannot put the new folder in place", next, target, error);
     }
-    return was_occupied;
+    if (was_occupied && !keep_old) fs::remove_all(old, ec);
+    return was_occupied && keep_old;
 }
 
 fs::path fresh(const fs::path &dir) {
@@ -103,6 +115,25 @@ fs::path mod_tool(const fs::path &tools_dir, const char *name) {
 #endif
 }
 
+fs::path require_tool(const fs::path &tools_dir, const char *name) {
+    const fs::path exe = mod_tool(tools_dir, name);
+    std::error_code ec;
+    if (!fs::is_regular_file(exe, ec))
+        throw std::runtime_error("The builder's tools folder has no " + exe.filename().string() + ": reinstall the builder.");
+    return exe;
+}
+
+void check_mod_target(const fs::path &destination, const InstallOptions &options) {
+    InstalledMod unused;
+    require_free(p3p3ds_folder(destination, options, unused) / "mods" / "bind", options);
+}
+
+bool place_mod(const fs::path &out, const fs::path &target, const InstallOptions &options) {
+    require_free(target, options);
+    if (!options.translation.empty()) std::ofstream(out / kTranslationMarker, std::ios::binary) << options.translation << "\n";
+    return put_in_place(out, target, !same_translation(target, options));
+}
+
 InstalledMod install_texture_pack(const fs::path &tools_dir, const fs::path &pack, const fs::path &destination, const fs::path &work,
                                   const InstallOptions &options, const std::atomic<bool> &cancel) {
     std::error_code ec;
@@ -110,8 +141,7 @@ InstalledMod install_texture_pack(const fs::path &tools_dir, const fs::path &pac
         throw std::runtime_error("This folder has no textures.ini: choose the folder of a texture pack made for PPSSPP.");
     InstalledMod result;
     result.target = p3p3ds_folder(destination, options, result) / "textures";
-    const bool was_occupied = occupied(result.target);
-    if (was_occupied && !options.replace) throw TargetOccupied("There is already a texture pack in " + result.target.string() + ".");
+    if (occupied(result.target) && !options.replace) throw TargetOccupied("There is already a texture pack in " + result.target.string() + ".");
     const fs::path exe = require_tool(tools_dir, "p3p-texpack");
 
     fs::create_directories(work);
@@ -123,7 +153,7 @@ InstalledMod install_texture_pack(const fs::path &tools_dir, const fs::path &pac
     for (const auto &l : lines)
         if (l.rfind("skipped", 0) == 0) result.notes.push_back(l);
     if (!lines.empty()) result.summary = lines.back();
-    result.replaced = put_in_place(out, result.target, was_occupied);
+    result.replaced = put_in_place(out, result.target);
     return result;
 }
 
@@ -137,8 +167,7 @@ InstalledMod install_mod(const fs::path &tools_dir, const fs::path &mod, const f
     if (const auto problem = Pipeline::check_iso(iso); !problem.empty()) throw std::runtime_error(problem);
     InstalledMod result;
     result.target = p3p3ds_folder(destination, options, result) / "mods" / "bind";
-    const bool was_occupied = occupied(result.target);
-    if (was_occupied && !options.replace) throw TargetOccupied("There is already a mod in " + result.target.string() + ".");
+    require_free(result.target, options);
     const fs::path exe = require_tool(tools_dir, "p3p-cpk");
 
     fs::create_directories(work);
@@ -154,7 +183,7 @@ InstalledMod install_mod(const fs::path &tools_dir, const fs::path &mod, const f
     if (!lines.empty()) result.summary = lines.back();
     if (!fs::is_directory(out, ec) || fs::is_empty(out, ec))
         throw std::runtime_error("The mod changes nothing in the game's archives:\n" + tail(lines));
-    result.replaced = put_in_place(out, result.target, was_occupied);
+    result.replaced = place_mod(out, result.target, options);
     return result;
 }
 

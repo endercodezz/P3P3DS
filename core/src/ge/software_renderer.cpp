@@ -77,19 +77,40 @@ bool compare(std::uint32_t func, std::uint32_t a, std::uint32_t b) {
     }
 }
 
-std::array<std::uint8_t, 4> blend(const Context &c, std::array<std::uint8_t, 4> s, std::array<std::uint8_t, 4> d) {
-    const auto mode = c.r(0xDF);
-    const auto fa = unpack32(c.r(0xE0)), fb = unpack32(c.r(0xE1));
-    auto factor = [&](std::uint32_t f, bool src_side, int ch) -> int {
+// The registers the fragment pipeline reads, decoded once per draw.
+struct Fragment {
+    explicit Fragment(const Context &c, const Target &t)
+        : clear(c.r(0xD3)), alpha(c.r(0xDB)), depth_func(c.r(0xDE)), blend_mode(c.r(0xDF)), rgb_mask(c.r(0xE8)),
+          clear_mode((clear & 1u) != 0u), alpha_test(c.enabled(0x22)), depth_test(c.enabled(0x23)), blending(c.enabled(0x21)),
+          depth_write(depth_test && (c.r(0xE7) & 1u) == 0u), bpp(t.format == 3 ? 4u : 2u), fix_a(unpack32(c.r(0xE0))),
+          fix_b(unpack32(c.r(0xE1))) {
+        // The whole scissor area in one piece of host memory: pixels need no
+        // address translation. Otherwise (nullptr) each one is looked up.
+        const auto pixels = [&](std::uint32_t stride) {
+            return static_cast<std::size_t>(std::max<std::int32_t>(t.y2, 0)) * stride + static_cast<std::size_t>(std::max<std::int32_t>(t.x2, 0)) + 1u;
+        };
+        color_base = c.memory.raw_pointer(t.color_address, pixels(t.color_stride) * bpp);
+        depth_base = c.memory.raw_pointer(t.depth_address, pixels(t.depth_stride) * 2u);
+    }
+    std::uint32_t clear, alpha, depth_func, blend_mode, rgb_mask;
+    bool clear_mode, alpha_test, depth_test, blending, depth_write;
+    std::uint32_t bpp;
+    std::array<std::uint8_t, 4> fix_a, fix_b;
+    std::uint8_t *color_base{}, *depth_base{};
+};
+
+std::array<std::uint8_t, 4> blend(const Fragment &f, std::array<std::uint8_t, 4> s, std::array<std::uint8_t, 4> d) {
+    const auto mode = f.blend_mode;
+    auto factor = [&](std::uint32_t kind, bool src_side, int ch) -> int {
         const int sa = s[3], da = d[3];
-        switch (f) {
+        switch (kind) {
         case 0: return src_side ? d[ch] : s[ch];
         case 1: return 255 - (src_side ? d[ch] : s[ch]);
         case 2: return sa; case 3: return 255 - sa;
         case 4: return da; case 5: return 255 - da;
         case 6: return std::min(255, 2 * sa); case 7: return std::min(255, 2 * (255 - sa));
         case 8: return std::min(255, 2 * da); case 9: return std::min(255, 2 * (255 - da));
-        default: return src_side ? fa[ch] : fb[ch];
+        default: return src_side ? f.fix_a[ch] : f.fix_b[ch];
         }
     };
     std::array<std::uint8_t, 4> out = s;
@@ -119,46 +140,48 @@ void store_color(std::uint8_t *p, const std::array<std::uint8_t, 4> &c, std::uin
     else { const auto v = static_cast<std::uint16_t>(pack(c, format)); std::memcpy(p, &v, 2); }
 }
 
-void write_pixel(const Context &c, const Target &t, std::int32_t x, std::int32_t y, std::array<std::uint8_t, 4> color,
-                 float z, DrawStats &stats) {
+// `shaded` gives the colour; it has no side effects and is called only for a
+// pixel that passes the depth test.
+template <class Shaded>
+inline void write_pixel(const Context &c, const Fragment &f, const Target &t, std::int32_t x, std::int32_t y, float z, DrawStats &stats,
+                        Shaded &&shaded) {
     if (x < t.x1 || x > t.x2 || y < t.y1 || y > t.y2 || x < 0 || y < 0) return;
-    const auto clear = c.r(0xD3);
-    const bool clear_mode = (clear & 1u) != 0u;
     const auto zi = static_cast<std::uint16_t>(std::clamp(z, 0.0f, 65535.0f));
-    const std::uint32_t bpp = t.format == 3 ? 4u : 2u;
-    auto *cp = pixel_ptr(c, t.color_address + (static_cast<std::uint32_t>(y) * t.color_stride + static_cast<std::uint32_t>(x)) * bpp, bpp);
+    const auto color_offset = (static_cast<std::uint32_t>(y) * t.color_stride + static_cast<std::uint32_t>(x)) * f.bpp;
+    auto *cp = f.color_base != nullptr ? f.color_base + color_offset : pixel_ptr(c, t.color_address + color_offset, f.bpp);
     if (cp == nullptr) return;
-    auto *dp = pixel_ptr(c, t.depth_address + (static_cast<std::uint32_t>(y) * t.depth_stride + static_cast<std::uint32_t>(x)) * 2u, 2u);
-    const auto old = read_color(cp, t.format);
-    if (clear_mode) {
-        std::array<std::uint8_t, 4> out = old;
-        if (clear & 0x100u) { out[0] = color[0]; out[1] = color[1]; out[2] = color[2]; }
-        if (clear & 0x200u) out[3] = color[3];
-        if (clear & 0x300u) store_color(cp, out, t.format);
-        if ((clear & 0x400u) && dp != nullptr) std::memcpy(dp, &zi, 2);
+    const auto depth_offset = (static_cast<std::uint32_t>(y) * t.depth_stride + static_cast<std::uint32_t>(x)) * 2u;
+    auto *dp = f.depth_base != nullptr ? f.depth_base + depth_offset : pixel_ptr(c, t.depth_address + depth_offset, 2u);
+    if (f.clear_mode) {
+        const auto color = shaded();
+        auto out = read_color(cp, t.format);
+        if (f.clear & 0x100u) { out[0] = color[0]; out[1] = color[1]; out[2] = color[2]; }
+        if (f.clear & 0x200u) out[3] = color[3];
+        if (f.clear & 0x300u) store_color(cp, out, t.format);
+        if ((f.clear & 0x400u) && dp != nullptr) std::memcpy(dp, &zi, 2);
         ++stats.pixels;
         return;
     }
-    if (c.enabled(0x22)) { // alpha test
-        const auto at = c.r(0xDB);
-        const auto mask = (at >> 16) & 0xFF;
-        if (!compare(at, color[3] & mask, ((at >> 8) & 0xFF) & mask)) return;
-    }
-    if (c.enabled(0x23) && dp != nullptr) { // depth test
+    if (f.depth_test && dp != nullptr) {
         std::uint16_t dz; std::memcpy(&dz, dp, 2);
-        if (!compare(c.r(0xDE), zi, dz)) return;
+        if (!compare(f.depth_func, zi, dz)) return;
     }
-    auto out = c.enabled(0x21) ? blend(c, color, old) : color;
-    const auto rgb_mask = c.r(0xE8); // set bits keep the old value
-    for (int ch = 0; ch < 3; ++ch) {
-        const auto m = (rgb_mask >> (8 * ch)) & 0xFF;
+    const auto color = shaded();
+    if (f.alpha_test) {
+        const auto mask = (f.alpha >> 16) & 0xFF;
+        if (!compare(f.alpha, color[3] & mask, ((f.alpha >> 8) & 0xFF) & mask)) return;
+    }
+    const auto old = read_color(cp, t.format);
+    auto out = f.blending ? blend(f, color, old) : color;
+    for (int ch = 0; ch < 3; ++ch) { // set bits of the mask keep the old value
+        const auto m = (f.rgb_mask >> (8 * ch)) & 0xFF;
         out[ch] = static_cast<std::uint8_t>((out[ch] & ~m) | (old[ch] & m));
     }
     // [INFERRED] the alpha channel holds stencil and only changes through
     // stencil operations, which are not modelled yet.
     out[3] = old[3];
     store_color(cp, out, t.format);
-    if (c.enabled(0x23) && (c.r(0xE7) & 1u) == 0u && dp != nullptr) std::memcpy(dp, &zi, 2);
+    if (f.depth_write && dp != nullptr) std::memcpy(dp, &zi, 2);
     ++stats.pixels;
 }
 
@@ -302,6 +325,7 @@ void SoftwareRenderer::draw(psprecomp::GuestMemory &memory, const GeRegisters &r
         c.replacement = replacements_->lookup(memory, regs, layout.through, max_v);
     }
 
+    const Fragment fragment(c, target);
     auto sprite = [&](const Vertex &a, const Vertex &b) {
         ++stats_.sprites;
         const float x0 = std::min(a.x, b.x), x1 = std::max(a.x, b.x), y0 = std::min(a.y, b.y), y1 = std::max(a.y, b.y);
@@ -311,7 +335,7 @@ void SoftwareRenderer::draw(psprecomp::GuestMemory &memory, const GeRegisters &r
         for (std::int32_t y = std::max(iy0, target.y1); y < iy1 && y <= target.y2; ++y)
             for (std::int32_t x = std::max(ix0, target.x1); x < ix1 && x <= target.x2; ++x) {
                 const float u = a.u + (x + 0.5f - a.x) * du, v = a.v + (y + 0.5f - a.y) * dv;
-                write_pixel(c, target, x, y, shade(c, tex, b.color, u, v), b.z, stats_);
+                write_pixel(c, fragment, target, x, y, b.z, stats_, [&] { return shade(c, tex, b.color, u, v); });
             }
     };
     auto triangle = [&](const Vertex &a, const Vertex &b, const Vertex &d) {
@@ -337,19 +361,22 @@ void SoftwareRenderer::draw(psprecomp::GuestMemory &memory, const GeRegisters &r
                 float w1 = ((d.x - px) * (a.y - py) - (d.y - py) * (a.x - px)) / area;
                 float w2 = 1.0f - w0 - w1;
                 if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
-                std::array<std::uint8_t, 4> color = d.color;
-                if (!flat)
-                    for (int ch = 0; ch < 4; ++ch)
-                        color[ch] = static_cast<std::uint8_t>(std::clamp(w0 * a.color[ch] + w1 * b.color[ch] + w2 * d.color[ch], 0.0f, 255.0f));
-                // Perspective-correct UV in transform mode, affine in through mode.
-                float u, v;
-                if (layout.through) { u = w0 * a.u + w1 * b.u + w2 * d.u; v = w0 * a.v + w1 * b.v + w2 * d.v; }
-                else {
-                    const float iw = w0 / a.w + w1 / b.w + w2 / d.w;
-                    u = (w0 * a.u / a.w + w1 * b.u / b.w + w2 * d.u / d.w) / iw;
-                    v = (w0 * a.v / a.w + w1 * b.v / b.w + w2 * d.v / d.w) / iw;
-                }
-                write_pixel(c, target, x, y, shade(c, tex, color, u, v), w0 * a.z + w1 * b.z + w2 * d.z, stats_);
+                write_pixel(c, fragment, target, x, y, w0 * a.z + w1 * b.z + w2 * d.z, stats_, [&] {
+                    std::array<std::uint8_t, 4> color = d.color;
+                    if (!flat)
+                        for (int ch = 0; ch < 4; ++ch)
+                            color[ch] = static_cast<std::uint8_t>(std::clamp(w0 * a.color[ch] + w1 * b.color[ch] + w2 * d.color[ch], 0.0f, 255.0f));
+                    if (tex == nullptr) return color;
+                    // Perspective-correct UV in transform mode, affine in through mode.
+                    float u, v;
+                    if (layout.through) { u = w0 * a.u + w1 * b.u + w2 * d.u; v = w0 * a.v + w1 * b.v + w2 * d.v; }
+                    else {
+                        const float iw = w0 / a.w + w1 / b.w + w2 / d.w;
+                        u = (w0 * a.u / a.w + w1 * b.u / b.w + w2 * d.u / d.w) / iw;
+                        v = (w0 * a.v / a.w + w1 * b.v / b.w + w2 * d.v / d.w) / iw;
+                    }
+                    return shade(c, tex, color, u, v);
+                });
             }
     };
 
@@ -364,7 +391,7 @@ void SoftwareRenderer::draw(psprecomp::GuestMemory &memory, const GeRegisters &r
     default:
         // Points/lines: single pixels at each vertex ([INFERRED] lines not rasterized yet).
         for (const auto &v : vertices)
-            if (!v.clipped) write_pixel(c, target, static_cast<std::int32_t>(v.x), static_cast<std::int32_t>(v.y), shade(c, tex, v.color, v.u, v.v), v.z, stats_);
+            if (!v.clipped) write_pixel(c, fragment, target, static_cast<std::int32_t>(v.x), static_cast<std::int32_t>(v.y), v.z, stats_, [&] { return shade(c, tex, v.color, v.u, v.v); });
         break;
     }
 }

@@ -7,6 +7,8 @@ the first is `start` (protocol 1, this Builder's version, the mode), the last
 is `done`, `ok` matches the exit code, and human text went to stderr.
 
   build                 an ISO that does not exist: done ok=false
+  list-translations     the catalog as `translation` events; a build with half of the
+                        translation options (reason "usage")
   import-save           a missing save folder; missing --sd (reason "usage")
   export-save           a missing save folder; missing --to (reason "usage")
   install-texture-pack  tools/texpack/tests/fixtures into a folder, then again
@@ -85,6 +87,16 @@ def main():
                                       "--work", scratch / "work", "--out", scratch / "out.3dsx"], v, "build")
     check(code == 1 and events and events[-1].get("ok") is False, f"build: exit {code}")
     check("FAILED" in err, "build: human text not on stderr")
+
+    # list-translations
+    code, events, err = run(builder, ["--list-translations"], v, "list-translations")
+    listed = events[1:-1]
+    check(code == 0 and listed and all(set(e) == {"event", "id", "language", "team", "version", "page"} and
+          e["event"] == "translation" and all(e.values()) for e in listed), f"list-translations: {code} {events}")
+    check(len({e["id"] for e in listed}) == len(listed), f"list-translations: ids {listed}")
+    for half in (["--translation", listed[0]["id"]] if listed else [], ["--translation-package", scratch]):
+        code, events, err = run(builder, ["--iso", scratch / "missing.iso", *half], v, "build")
+        check(not half or code == 2 and events and events[-1].get("reason") == "usage", f"half a translation: {code} {events[-1:]}")
 
     # import-save
     code, events, err = run(builder, ["--import-save", scratch / "no-save", "--sd", scratch / "sd"], v, "import-save")

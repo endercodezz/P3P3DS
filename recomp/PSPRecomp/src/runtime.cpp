@@ -1251,6 +1251,12 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
 
 // P3P3DS: see Runtime::event in runtime.hpp.
 void Runtime::record_event(std::string_view type, EventFields fields, std::string_view detail) {
+    // P3P3DS: most events of a long run are over their limit: count them without building anything.
+    if (const auto limit = event_type_limits.find(type); limit != event_type_limits.end())
+        if (const auto count = event_type_counts.find(type); count != event_type_counts.end() && count->second >= limit->second) {
+            ++count->second;
+            return;
+        }
     std::map<std::string, std::uint64_t> map;
     for (const auto &[name, value] : fields) map.emplace(std::string(name), value);
     event_map(std::string(type), std::move(map), std::string(detail));

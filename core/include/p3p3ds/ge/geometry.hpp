@@ -27,8 +27,19 @@ struct TextureInfo {
     bool swizzled{};
 };
 
-[[nodiscard]] Rgba unpack16(std::uint32_t c, std::uint32_t format);
-[[nodiscard]] Rgba unpack32(std::uint32_t c);
+[[nodiscard]] inline Rgba unpack16(std::uint32_t c, std::uint32_t format) {
+    auto expand = [](std::uint32_t v, int bits) { return static_cast<std::uint8_t>((v << (8 - bits)) | (v >> (2 * bits - 8 > 0 ? 2 * bits - 8 : 0))); };
+    switch (format) {
+    case 0: return {expand(c & 0x1F, 5), expand((c >> 5) & 0x3F, 6), expand((c >> 11) & 0x1F, 5), 255};
+    case 1: return {expand(c & 0x1F, 5), expand((c >> 5) & 0x1F, 5), expand((c >> 10) & 0x1F, 5), static_cast<std::uint8_t>((c >> 15) ? 255 : 0)};
+    default: return {static_cast<std::uint8_t>((c & 0xF) * 17), static_cast<std::uint8_t>(((c >> 4) & 0xF) * 17),
+                     static_cast<std::uint8_t>(((c >> 8) & 0xF) * 17), static_cast<std::uint8_t>(((c >> 12) & 0xF) * 17)};
+    }
+}
+
+[[nodiscard]] inline Rgba unpack32(std::uint32_t c) {
+    return {static_cast<std::uint8_t>(c), static_cast<std::uint8_t>(c >> 8), static_cast<std::uint8_t>(c >> 16), static_cast<std::uint8_t>(c >> 24)};
+}
 
 // Texturing applies to this draw (TEXTURE_ENABLE, UVs present, not clear mode).
 [[nodiscard]] bool draw_is_textured(const GeRegisters &regs, const VertexLayout &layout);

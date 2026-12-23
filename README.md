@@ -17,7 +17,7 @@ All issues are tracked on [GitHub Issues](https://github.com/endercodezz/P3P3DS/
 | Speed in later dungeons and large battles ([#16](https://github.com/endercodezz/P3P3DS/issues/16), [#17](https://github.com/endercodezz/P3P3DS/issues/17)) | 30 fps measured in the first battle and the field; later parts not measured yet |
 | Saves are stored without the PSP's encryption ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | PSP and PPSSPP saves can be [imported](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves |
 | Old 3DS / 2DS: "Out of memory" at start ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | not supported: needs about 100 MB and the New 3DS CPU; the Old 3DS has at most 96 MB and 268 MHz without L2 cache |
-| GE finish callbacks run too early, SIGNAL handlers are never called ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) | timing differs from the PSP |
+| GE callbacks do not run at the exact PSP time; lists paused by SIGNAL are not paused ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) | no effect on P3P known |
 | FPU/VFPU edge cases (`vsin`/`vcos`, `divu` by zero, NaN signs) ([#12](https://github.com/endercodezz/P3P3DS/issues/12)) | small numeric differences |
 
 Bug reports help most with `sdmc:/p3p3ds/report.txt` attached (build, speed, where the time goes).
@@ -42,14 +42,15 @@ The launcher comes with 0.4.2 and replaces the Builder's window. Releases up to 
 
    The packages are not signed, so Windows and macOS ask before the first start.
 2. Open **Build game**, choose your ISO and, if it is in the computer, the SD card. devkitPro is found when installed in the usual place; otherwise set it in **Settings**.
-3. Press **Build 3DSX** and wait 5-15 minutes; an interrupted build continues where it stopped.
-4. Press **Install to SD**, or **Send to the console** over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) running on the console, or copy the files as shown [below](#on-the-sd-card).
+3. For a fan translation choose it under **Game language**, get its package from the page the launcher opens, unpack it and select the folder. Known now: Russian 0.8.3 by Kotone Team. Its files go to the SD card (or folder) you chose, together with the build made for it.
+4. Press **Build 3DSX** and wait 5-15 minutes; an interrupted build continues where it stopped.
+5. Press **Install to SD**, or **Send to the console** over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) running on the console, or copy the files as shown [below](#on-the-sd-card).
 
 The launcher is in English and Russian, downloads its own updates from GitHub releases (Settings turns this off) and shows what is new in each. The package contains no game data: the launcher, the console Builder that does the work, the prebuilt 3DS runtime, the code generator and the mod tools.
 
 #### The Builder in a console
 
-`P3P3DS-Builder` lies beside the launcher's executable (in `current/` of the Windows portable zip; unpack the AppImage with `--appimage-extract`) and works without it: `P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`, with `--cli` on Windows. On Linux and macOS devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`; on NixOS run it inside `p3p-3ds` from `shell.nix`. It asks GitHub for the latest release and names a newer one (nothing is downloaded or sent): `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
+`P3P3DS-Builder` lies beside the launcher's executable (in `current/` of the Windows portable zip; unpack the AppImage with `--appimage-extract`) and works without it: `P3P3DS-Builder --iso <iso> [--devkitpro <dir>] [--out <file>] [--jobs <n>]`, with `--cli` on Windows. `--list-translations` prints the known translations; `--translation <id> --translation-package <unpacked folder> --sd <SD card or folder>` builds with one. On Linux and macOS devkitPro is looked up in `$DEVKITPRO`, then `/opt/devkitpro`; on NixOS run it inside `p3p-3ds` from `shell.nix`. It asks GitHub for the latest release and names a newer one (nothing is downloaded or sent): `--check-update` prints the check alone; `--no-update-check` or `P3P3DS_NO_UPDATE_CHECK=1` turns it off. For a launcher or script that runs the Builder, `--progress-json` (any console mode, both systems) writes one JSON object per line on stdout (`start`, `progress`, `log`, `translation`, `update`, `done`; format in `platform/pc/builder/progress_json.hpp`) and the usual text on stderr.
 
 ### Move a save between a PSP or PPSSPP and P3P3DS
 
