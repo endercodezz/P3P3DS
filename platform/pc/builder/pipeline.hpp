@@ -15,10 +15,13 @@
 //
 // Runs on Windows (CreateProcessW, job object) and on POSIX hosts
 // (posix_spawn); tool names get the host executable suffix.
+#include "translation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -27,6 +30,16 @@ namespace p3p3ds::builder {
 struct Settings {
     std::filesystem::path iso, devkitpro, sdk, work, output; // output: the .3dsx file
     unsigned jobs{};                                          // 0: automatic
+    // A translation (translation.hpp): its EBOOT patch goes into the build, its game
+    // files to <sd>/p3p3ds/mods/bind once the .3dsx is ready (nothing when sd is empty).
+    std::string translation;                       // catalog id; "": the original
+    std::filesystem::path translation_package, sd, tools; // tools: p3p-cpk
+    bool replace{};                                // another mod in bind/ becomes bind.old
+};
+
+// devkitPro is missing or incomplete: the user has to install it.
+struct NoDevkitPro : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 
 struct Progress {
@@ -63,12 +76,17 @@ private:
     Log log_;
     std::atomic<bool> cancelled_{false};
     std::filesystem::path elf_, gen_, obj_;
+    std::string elf_sha_;
+    const profile::Translation *translation_{};
+    TranslationFiles translation_files_;
     void *job_{}; // Windows job object: child tools die with the builder (unused on POSIX)
 
+    void check_translation();
     void decrypt();
     void generate();
     void compile();
     void link_and_package();
+    void install_translation();
     void progress(const std::string &step, double fraction, double eta = -1, unsigned done = 0, unsigned total = 0);
     // argv[0] is the tool's full path; stdout and stderr go to log_file.
     int run_tool(const std::vector<std::filesystem::path> &argv, const std::filesystem::path &log_file);

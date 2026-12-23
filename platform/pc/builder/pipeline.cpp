@@ -3,6 +3,7 @@
 #include "aot_layout.hpp"
 
 #include "game_prep.hpp"
+#include "mod_tools.hpp"
 #include "psp_eboot.hpp"
 #include "p3p3ds/vfs.hpp"
 
@@ -308,18 +309,49 @@ int run_program(const Args &argv, const fs::path &log_file, const std::atomic<bo
 
 int Pipeline::run_tool(const Args &argv, const fs::path &log_file) { return run_program(argv, log_file, cancelled_, job_); }
 
+void Pipeline::check_translation() {
+    if (s_.translation.empty()) return;
+    translation_ = find_translation(s_.translation);
+    if (!translation_) throw std::runtime_error("Unknown translation: " + s_.translation + ".");
+    translation_files_ = locate_translation(*translation_, s_.translation_package);
+    if (s_.sd.empty()) return;
+    InstallOptions options;
+    options.replace = s_.replace;
+    options.create_folder = true;
+    options.translation = s_.translation;
+    check_mod_target(s_.sd, options); // before the long part of the build
+}
+
+void Pipeline::install_translation() {
+    if (!translation_ || s_.sd.empty()) return;
+    progress("Installing the translation's files", 0.99);
+    InstallOptions options;
+    options.replace = s_.replace;
+    options.create_folder = true;
+    options.translation = s_.translation;
+    const auto done = install_mod(s_.tools, translation_files_.mod, s_.iso, s_.sd, s_.work / "mods", options, cancelled_);
+    if (!log_) return;
+    for (const auto &n : done.notes) log_(n);
+    log_(done.summary);
+    log_("Installed in " + done.target.string());
+}
+
 void Pipeline::decrypt() {
     progress("Reading the game image", 0.0);
     if (const auto problem = check_iso(s_.iso); !problem.empty()) throw std::runtime_error(problem);
     progress("Decrypting the game executable", 0.01);
     // Same ISO -> ELF path as the developer setup (p3p_prepare_elf, game_prep.hpp).
-    const auto elf = prepare_executable(s_.iso).elf;
-    const std::string sha = kExpectedElfSha256;
+    auto elf = prepare_executable(s_.iso).elf;
+    if (translation_) {
+        progress("Applying the translation", 0.015);
+        elf = translate_elf(*translation_, translation_files_, std::move(elf), s_.tools, s_.work, cancelled_);
+    }
+    const std::string &sha = elf_sha_ = sha256_hex(elf);
     elf_ = s_.work / "eboot.elf";
     if (!fs::exists(elf_) || sha256_hex([&] { std::ifstream in(elf_, std::ios::binary); return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), {}); }()) != sha) {
         std::ofstream(elf_, std::ios::binary).write(reinterpret_cast<const char *>(elf.data()), static_cast<std::streamsize>(elf.size()));
     }
-    if (log_) log_("Executable decrypted, SHA-256 " + sha);
+    if (log_) log_(std::string(translation_ ? "Executable decrypted and translated, SHA-256 " : "Executable decrypted, SHA-256 ") + sha);
 }
 
 void Pipeline::generate() {
@@ -327,7 +359,7 @@ void Pipeline::generate() {
     const fs::path stamp = gen_ / "builder.stamp";
     const auto recomp = tool(s_.sdk / "bin", "psp_recomp");
     const auto leaves = s_.sdk / "native_leaves.txt";
-    const std::string want = std::string(kExpectedElfSha256) + " " + profile::kAotLoadBase + " " +
+    const std::string want = elf_sha_ + " " + profile::kAotLoadBase + " " +
                              profile::kAotUnitSpan + " " + input_hash(s_.sdk / "VERSION") +
                              input_hash(recomp) + profile::kModDirectoryEntry + input_hash(leaves);
     if (fs::exists(stamp) && read_text(stamp, 400) == want) {
@@ -472,7 +504,6 @@ void Pipeline::link_and_package() {
     if (run_tool({tool(dkp / "tools" / "bin", "3dsxtool"), s_.work / "p3p3ds.elf", s_.output, joined("--smdh=", smdh), joined("--romfs=", romfs)},
                  tool_log) != 0)
         throw std::runtime_error("3dsxtool failed:\n" + read_text(tool_log));
-    progress("Done", 1.0);
 }
 
 void Pipeline::run() {
@@ -487,12 +518,15 @@ void Pipeline::run() {
     }
 #endif
     fs::create_directories(s_.work);
-    if (const auto problem = check_devkitpro(s_.devkitpro); !problem.empty()) throw std::runtime_error(problem);
+    if (const auto problem = check_devkitpro(s_.devkitpro); !problem.empty()) throw NoDevkitPro(problem);
     if (!fs::exists(tool(s_.sdk / "bin", "psp_recomp"))) throw std::runtime_error("The builder's sdk folder is incomplete: reinstall the builder.");
+    check_translation();
     decrypt();
     generate();
     compile();
     link_and_package();
+    install_translation();
+    progress("Done", 1.0);
 }
 
 } // namespace p3p3ds::builder

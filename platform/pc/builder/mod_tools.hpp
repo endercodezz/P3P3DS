@@ -26,6 +26,7 @@ struct InstallOptions {
     bool replace = false;       // replace an installed pack / mod (the old one becomes .old)
     bool create_folder = false; // make <destination>/p3p3ds when it is missing
     unsigned max_size = 512;    // texture packs: largest side in texels
+    std::string translation;    // mods: catalog id written into bind/; the same one is replaced without asking
 };
 
 // The destination already has a texture pack / a mod and `replace` was not set.
@@ -41,6 +42,8 @@ struct NoP3P3DSFolder : std::runtime_error {
 
 // tools_dir / name with the host executable suffix.
 std::filesystem::path mod_tool(const std::filesystem::path &tools_dir, const char *name);
+// The same, or a user-facing std::runtime_error when the file is missing.
+std::filesystem::path require_tool(const std::filesystem::path &tools_dir, const char *name);
 
 // `destination`: the 3DS SD card, or any folder to copy to it later; the result
 // goes to <destination>/p3p3ds/, where the 3DS build looks (sdmc:/p3p3ds/).
@@ -59,5 +62,9 @@ InstalledMod install_texture_pack(const std::filesystem::path &tools_dir, const 
 InstalledMod install_mod(const std::filesystem::path &tools_dir, const std::filesystem::path &mod,
                          const std::filesystem::path &iso, const std::filesystem::path &destination,
                          const std::filesystem::path &work, const InstallOptions &options, const std::atomic<bool> &cancel);
+
+// The checks of install_mod on the destination alone, for a build that installs at
+// its end: throws what install_mod would throw. Changes nothing.
+void check_mod_target(const std::filesystem::path &destination, const InstallOptions &options);
 
 } // namespace p3p3ds::builder

@@ -49,12 +49,17 @@ bool occupied(const fs::path &target) {
     return fs::exists(target, ec) && !(fs::is_directory(target, ec) && fs::is_empty(target, ec));
 }
 
-fs::path require_tool(const fs::path &tools_dir, const char *name) {
-    const fs::path exe = mod_tool(tools_dir, name);
-    std::error_code ec;
-    if (!fs::is_regular_file(exe, ec))
-        throw std::runtime_error("The builder's tools folder has no " + exe.filename().string() + ": reinstall the builder.");
-    return exe;
+// Inside bind/, so it goes wherever the folder goes and cannot describe another mod.
+constexpr const char *kTranslationMarker = "translation.txt";
+
+// <destination>/p3p3ds/mods/bind; throws TargetOccupied when another mod is there.
+bool mod_occupied(const fs::path &target, const InstallOptions &options) {
+    const bool was_occupied = occupied(target);
+    if (!was_occupied || options.replace) return was_occupied;
+    const auto marker = read_lines(target / kTranslationMarker);
+    if (options.translation.empty() || marker.empty() || marker.front() != options.translation)
+        throw TargetOccupied("There is already a mod in " + target.string() + ".");
+    return was_occupied;
 }
 
 // Copies `from` (a folder) to <target>.new, then swaps it in; an occupied target
@@ -103,6 +108,19 @@ fs::path mod_tool(const fs::path &tools_dir, const char *name) {
 #endif
 }
 
+fs::path require_tool(const fs::path &tools_dir, const char *name) {
+    const fs::path exe = mod_tool(tools_dir, name);
+    std::error_code ec;
+    if (!fs::is_regular_file(exe, ec))
+        throw std::runtime_error("The builder's tools folder has no " + exe.filename().string() + ": reinstall the builder.");
+    return exe;
+}
+
+void check_mod_target(const fs::path &destination, const InstallOptions &options) {
+    InstalledMod unused;
+    mod_occupied(p3p3ds_folder(destination, options, unused) / "mods" / "bind", options);
+}
+
 InstalledMod install_texture_pack(const fs::path &tools_dir, const fs::path &pack, const fs::path &destination, const fs::path &work,
                                   const InstallOptions &options, const std::atomic<bool> &cancel) {
     std::error_code ec;
@@ -137,8 +155,7 @@ InstalledMod install_mod(const fs::path &tools_dir, const fs::path &mod, const f
     if (const auto problem = Pipeline::check_iso(iso); !problem.empty()) throw std::runtime_error(problem);
     InstalledMod result;
     result.target = p3p3ds_folder(destination, options, result) / "mods" / "bind";
-    const bool was_occupied = occupied(result.target);
-    if (was_occupied && !options.replace) throw TargetOccupied("There is already a mod in " + result.target.string() + ".");
+    const bool was_occupied = mod_occupied(result.target, options);
     const fs::path exe = require_tool(tools_dir, "p3p-cpk");
 
     fs::create_directories(work);
@@ -154,6 +171,7 @@ InstalledMod install_mod(const fs::path &tools_dir, const fs::path &mod, const f
     if (!lines.empty()) result.summary = lines.back();
     if (!fs::is_directory(out, ec) || fs::is_empty(out, ec))
         throw std::runtime_error("The mod changes nothing in the game's archives:\n" + tail(lines));
+    if (!options.translation.empty()) std::ofstream(out / kTranslationMarker, std::ios::binary) << options.translation << "\n";
     result.replaced = put_in_place(out, result.target, was_occupied);
     return result;
 }
