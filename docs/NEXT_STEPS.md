@@ -27,7 +27,7 @@ Updated 2026-12-19. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 
 - **#179** is the priority for later gameplay. [VERIFIED] The player reports the largest drop during exploration near floor 25 ([issue and follow-up](https://github.com/endercodezz/P3P3DS/issues/179)). Compare the same save, camera and settings at session start and after extended play. Record frame rate, GE worker time, draws, vertices, uploads and free linear memory. [UNVERIFIED] Whether time in session explains the slowdown. Recheck field and first battle after any fix.
 - **#198 / #19** Measure movie decoding on hardware against reference frames before selecting a decoder. **#178** remains research after later scenes sustain the game's target rate.
-- **Host and tools** Measure Builder compile and link separately (#47), preserve differential coverage and deliberately detect a changed RAM byte (#48), then separate event overhead from rasterization (#49). Gate the ISPC experiment (#54) on identical frames and events. Compare three runs per variant for each task.
+- **Host and tools** Measure Builder compile and link separately (#47), preserve differential coverage and deliberately detect a changed RAM byte (#48), the replay itself is 29 % faster since #49. Gate the ISPC experiment (#54) on identical frames and events; its share is smaller now. Compare three runs per variant for each task.
 
 ## 1. Battle speed (#16, closed)
 

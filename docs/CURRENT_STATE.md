@@ -1,5 +1,19 @@
 # P3P3DS current execution state
 
+## GE SIGNAL handlers (#11, 2026-12-24)
+
+- P3P registers a SIGNAL handler (0x08B63AD0, next to its FINISH handler 0x08B63B50) that the runtime never called. SIGNAL behaviours 1 (suspend) and 2 (continue) now call it with the signal's value, the cookie and the list address after END, as uOFW `src/kd/ge/ge.c` `_sceGeListInterrupt` does for SDK versions above 0x02000010. With the lists on core 2 it runs on the game's thread in list order, like the FINISH handler.
+- [VERIFIED] `test_hle_graphics` checks values, addresses and order with and without the worker. The 20M-dispatch replay is unchanged: the game sends no SIGNAL there (0 `ge_signal` events), so the effect on P3P is [UNVERIFIED].
+- Still open in #11: behaviour 3 (pause) with `sceGeContinue`; callbacks run later than on the PSP when the lists are on core 2. pspautotests `gpu/signals` cannot check this yet: `p3p_autotest` interprets the program, and GE callbacks need recompiled code.
+
+## PC replay 29 % faster (#49, 2026-12-24)
+
+- [VERIFIED] 20M-dispatch run with event dump and WAV, idle Windows host: 42.4, 42.5 and 43.6 s before; 32.5, 32.7 and 31.7 s after the renderer and event changes; 30.5 and 29.6 s with the loads as well. Events (0c5ecefe...) and WAV (ac9ddd17...) are unchanged.
+- [VERIFIED] The ntdll share the issue asked about was the heap: every event built its strings and map before the limit of its type was checked. Of 3,995,529 `hle_hit` events 20,000 are kept; the rest are now only counted. ntdll fell from 7.7 to 0.4 % of the samples.
+- Software renderer: registers decoded once per draw, one address translation per draw instead of two per pixel, the depth test before texturing. `GuestMemory::load16/load32` translate the address once instead of once per byte.
+- [VERIFIED] Frames byte-identical to the build before: 20M run (71 frames), and the 4/9 route: the rooms before the battle (609), the battle with its models (vblanks 25,500-27,500) and the Velvet Room scene after it.
+- [WRONG] A precompiled header shortens the game build (#47). It saves 0.4-1.3 s on a unit compiled alone and gives identical objects, but with 7 compilers in parallel 48 units took 44.3 and 46.4 s without it and 43.6 and 47.8 s with it.
+
 ## Game language in the launcher and Builder (#180, 2026-12-23)
 
 - The Build page has a game language: the original or a fan translation from the Builder's catalog (`profiles/p3p/config/translations.hpp`, one entry per examined package; all are equal, none is shipped or downloaded). The user picks the unpacked package. The Builder checks the patch's SHA-256, patches the decrypted EBOOT before the code is generated, checks the result's SHA-256, builds, and installs the files into `mods/bind` through `p3p-cpk bind`.

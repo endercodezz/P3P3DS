@@ -17,7 +17,7 @@ All issues are tracked on [GitHub Issues](https://github.com/endercodezz/P3P3DS/
 | Speed in later dungeons and large battles ([#16](https://github.com/endercodezz/P3P3DS/issues/16), [#17](https://github.com/endercodezz/P3P3DS/issues/17)) | 30 fps measured in the first battle and the field; later parts not measured yet |
 | Saves are stored without the PSP's encryption ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | PSP and PPSSPP saves can be [imported](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves |
 | Old 3DS / 2DS: "Out of memory" at start ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | not supported: needs about 100 MB and the New 3DS CPU; the Old 3DS has at most 96 MB and 268 MHz without L2 cache |
-| GE finish callbacks run too early, SIGNAL handlers are never called ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) | timing differs from the PSP |
+| GE callbacks do not run at the exact PSP time; lists paused by SIGNAL are not paused ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) | no effect on P3P known |
 | FPU/VFPU edge cases (`vsin`/`vcos`, `divu` by zero, NaN signs) ([#12](https://github.com/endercodezz/P3P3DS/issues/12)) | small numeric differences |
 
 Bug reports help most with `sdmc:/p3p3ds/report.txt` attached (build, speed, where the time goes).
