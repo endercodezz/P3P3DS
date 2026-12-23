@@ -87,7 +87,7 @@ struct Fragment {
         // The whole scissor area in one piece of host memory: pixels need no
         // address translation. Otherwise (nullptr) each one is looked up.
         const auto pixels = [&](std::uint32_t stride) {
-            return static_cast<std::size_t>(std::max(t.y2, 0)) * stride + static_cast<std::size_t>(std::max(t.x2, 0)) + 1u;
+            return static_cast<std::size_t>(std::max<std::int32_t>(t.y2, 0)) * stride + static_cast<std::size_t>(std::max<std::int32_t>(t.x2, 0)) + 1u;
         };
         color_base = c.memory.raw_pointer(t.color_address, pixels(t.color_stride) * bpp);
         depth_base = c.memory.raw_pointer(t.depth_address, pixels(t.depth_stride) * 2u);

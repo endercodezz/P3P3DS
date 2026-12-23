@@ -136,7 +136,7 @@ std::int32_t GeManager::sync(psprecomp::Runtime &rt, int id, int mode, bool all)
 }
 void GeManager::raise_callback(psprecomp::Runtime &rt, const GeListInfo &l, bool signal) {
     active_renderer().sync();
-    const PendingCallback due{l.id,l.pc,signal?l.signal&0xFFFFu:l.finish_token,signal};
+    const PendingCallback due{static_cast<int>(l.id),l.pc,signal?l.signal&0xFFFFu:l.finish_token,signal};
     if(on_worker_) pending_callbacks_.push_back(due); // guest code: on the game's thread, in settle()
     else deliver_callback(rt,l,due);
 }
