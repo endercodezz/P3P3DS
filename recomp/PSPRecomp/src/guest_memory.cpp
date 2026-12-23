@@ -310,10 +310,17 @@ std::uint8_t GuestMemory::load8(std::uint32_t address) const {
     return region_bytes(r.region)[r.offset];
 }
 std::uint16_t GuestMemory::load16(std::uint32_t address) const {
+    // P3P3DS: one translation instead of one per byte; the byte loads below keep
+    // the EDRAM wrap and the error for an address outside memory.
+    if (const std::uint8_t *p = raw_pointer(address, 2u))
+        return static_cast<std::uint16_t>(p[0] | (p[1] << 8u));
     return static_cast<std::uint16_t>(load8(address)) |
            static_cast<std::uint16_t>(static_cast<std::uint16_t>(load8(address + 1u)) << 8u);
 }
 std::uint32_t GuestMemory::load32(std::uint32_t address) const {
+    if (const std::uint8_t *p = raw_pointer(address, 4u))
+        return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8u) |
+               (static_cast<std::uint32_t>(p[2]) << 16u) | (static_cast<std::uint32_t>(p[3]) << 24u);
     return static_cast<std::uint32_t>(load8(address)) |
            (static_cast<std::uint32_t>(load8(address + 1u)) << 8u) |
            (static_cast<std::uint32_t>(load8(address + 2u)) << 16u) |

@@ -105,8 +105,8 @@ public:
     // P3P3DS: continuous runs cap high-frequency event types individually.
     // Every event is counted; one beyond its type limit is neither stored nor
     // observed. `event_budget` bounds the stored total (then FrontierHalt).
-    std::map<std::string, std::uint64_t> event_type_limits;
-    std::map<std::string, std::uint64_t> event_type_counts;
+    std::map<std::string, std::uint64_t, std::less<>> event_type_limits; // looked up by string_view
+    std::map<std::string, std::uint64_t, std::less<>> event_type_counts;
     std::uint64_t event_budget{50000u};
     // P3P3DS: inline guard. Fields are a stack array of (name, value) and
     // strings are views, so a call site builds no map or string (no heap
