@@ -190,10 +190,10 @@ void write_text(const fs::path &p, const std::string &text) { std::ofstream(p, s
 std::string input_hash(const fs::path &path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     const auto size = in.tellg();
-    if (size < 0) throw std::runtime_error("Missing SDK input: " + path.filename().string());
+    if (size < 0) throw std::runtime_error("Missing build input: " + path.filename().string());
     std::vector<std::uint8_t> data(static_cast<std::size_t>(size));
     if (!in.seekg(0).read(reinterpret_cast<char *>(data.data()), size))
-        throw std::runtime_error("Cannot read SDK input: " + path.filename().string());
+        throw std::runtime_error("Cannot read build input: " + path.filename().string());
     return sha256_hex(data);
 }
 
@@ -390,8 +390,9 @@ void Pipeline::compile() {
     Args common = {tool(s_.devkitpro / "devkitARM" / "bin", "arm-none-eabi-g++")};
     append_words(common, kCompileFlags);
     common.insert(common.end(), {joined("-I", gen_), joined("-I", s_.sdk / "include"), "-isystem", s_.devkitpro / "libctru" / "include"});
-    // Header-only changes invalidate objects without rerunning PSPRecomp.
-    const std::string flags_stamp = std::string(kCompileFlags) + " " + read_text(gen_ / "builder.stamp", 400) +
+    // An object depends on its source, the headers and the flags. Code generated again
+    // (another translation or Builder version) keeps the objects of unchanged units.
+    const std::string flags_stamp = std::string(kCompileFlags) + " " + input_hash(gen_ / "generated_units.hpp") +
                                     " " + header_hash(s_.sdk / "include");
 
     struct Unit { fs::path src, obj; std::uint64_t bytes; std::string stamp; };
@@ -401,7 +402,7 @@ void Pipeline::compile() {
     for (const auto &e : fs::directory_iterator(gen_)) {
         if (e.path().extension() != ".cpp") continue;
         Unit u{e.path(), obj_ / (e.path().stem().string() + ".o"), file_size_or_zero(e.path()),
-               std::string(opt_flags(e.path())) + " " + flags_stamp};
+               std::string(opt_flags(e.path())) + " " + flags_stamp + " " + input_hash(e.path())};
         total_bytes += u.bytes;
         ++total;
         const fs::path stamp = fs::path(u.obj).replace_extension(".stamp");
