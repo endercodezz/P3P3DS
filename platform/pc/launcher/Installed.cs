@@ -56,6 +56,10 @@ internal sealed record Installed(string Part, string Path, string Name, int File
         return new string([.. File.ReadAllText(label.FullName).Trim().Where(c => !char.IsControl(c))]);
     }
 
+    // The Builder leaves this file in the game files of a translation (mod_tools.cpp).
+    internal static bool HasTranslation(string sd) => System.IO.Path.IsPathFullyQualified(sd) &&
+        File.Exists(System.IO.Path.Combine(Locate(sd, "mods/bind"), "translation.txt"));
+
     // After an install: remembers what the folder was made from.
     internal static void Remember(string sd, string part, string source) =>
         File.WriteAllText(Label(Locate(sd, part)), System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(source)));

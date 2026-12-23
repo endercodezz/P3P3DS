@@ -17,11 +17,18 @@ static void Assert(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] i
 if (args.Contains("--progress-json"))
 {
     Console.WriteLine("""{"event":"start","protocol":1,"builder":"0.4.1","mode":"build"}""");
+    if (args.Contains("--list-translations"))
+    {
+        foreach (var (id, language) in new[] { ("ru-test", "Русский"), ("es-test", "Español") })
+            Console.WriteLine($$"""{"event":"translation","id":"{{id}}","language":"{{language}}","team":"Team","version":"1.0","page":"https://example.com/{{id}}"}""");
+        Console.WriteLine("""{"event":"done","ok":true,"output":""}""");
+        return 0;
+    }
     Console.WriteLine("""{"event":"progress","fraction":0.5,"step":"Test","eta_seconds":10}""");
     if (args.Contains("--import-save")) Thread.Sleep(20000);
     if (args.Contains("--install-mod"))
     {
-        Console.WriteLine("""{"event":"done","ok":false,"error":"occupied"}""");
+        Console.WriteLine("""{"event":"done","ok":false,"error":"exists","reason":"occupied"}""");
         return 1;
     }
     Console.WriteLine("""{"event":"update","version":"1.0.0"}""");
@@ -279,14 +286,54 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     Until(() => Removers().Count == 1);
     Assert(!Directory.Exists(bind) && !File.Exists(bind + ".name"));
     Assert(Directory.Exists(bind + ".old") && File.Exists(Path.Combine(game, "mods", "mod2.cpk")) && File.Exists(Path.Combine(game, "mods", "other.txt")));
+
+    // Translations (#180): the list comes from the Builder; a choice asks for the package and
+    // changes the build; back to the original, files left on the card are pointed out.
+    Avalonia.Controls.ComboBox Picker() => window.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
+    bool Shown(string key) => window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == Strings.T(key)).IsEffectivelyVisible;
+    s.Translation = "gone"; // of an older Builder
+    clock.Restart();
+    window.Navigate(Screen.Build);
+    Assert(Picker().ItemCount == 1);
+    Until(() => Picker().ItemCount == 3);
+    Assert(s.Translation == "" && Picker().SelectedIndex == 0 && !Shown("TranslationHelp") && !Shown("TranslationLeft"));
+    Picker().SelectedIndex = 2;
+    Assert(s.Translation == "es-test" && Shown("TranslationHelp"));
+    using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
+        frame.Save(Path.Combine(output, "translation.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    window.Navigate(Screen.Saves);
+    window.Navigate(Screen.Build);
+    Assert(Picker().SelectedIndex == 2 && s.Translation == "es-test");
+    try { new Request(TaskKind.Build).Arguments(s); Assert(false); } // no package yet
+    catch (ArgumentException) { }
+    s.TranslationFolder = Path.Combine(scratch, "package");
+    var line = string.Join('|', new Request(TaskKind.Build, Replace: true).Arguments(s));
+    Assert(line.Contains($"--translation|es-test|--translation-package|{s.TranslationFolder}|--sd|{scratch}|--replace"));
+    Picker().SelectedIndex = 0;
+    Directory.CreateDirectory(bind);
+    File.WriteAllText(Path.Combine(bind, "translation.txt"), "es-test");
+    window.Navigate(Screen.Saves);
+    window.Navigate(Screen.Build);
+    Assert(s.Translation == "" && Shown("TranslationLeft"));
+    Assert(!new Request(TaskKind.Build).Arguments(s).Contains("--translation"));
+    Directory.Delete(bind, true);
+    // Without the option (an older Builder) or without a Builder only the original is offered.
+    var bare = new Settings { BuilderFolder = Path.Combine(scratch, "missing"), Translation = "ru-test" };
+    var other = new LauncherWindow(true, new Updates(), bare);
+    other.Show();
+    other.Navigate(Screen.Build);
+    Until(() => bare.Translation == "");
+    other.Close();
     window.Close();
 }
+Assert(Protocol.Step("Linking") == Strings.T("StepLink") && Protocol.Step("new step") == "new step");
+Assert(Protocol.Eta(30) == Strings.T("ETA", 30) && Protocol.Eta(600) == Strings.T("ETAMinutes", 10));
 SynchronizationContext.SetSynchronizationContext(null);
 double fraction = 0;
 var result = await Builder.Run(s, new(TaskKind.Build), (_, value) => fraction = value, CancellationToken.None);
 Assert(result.Latest == "1.0.0" && result.Output == "ok.3dsx" && fraction == .5);
 try { await Builder.Run(s, new(TaskKind.Mod, scratch), (_, _) => { }, default); Assert(false); }
-catch (InvalidDataException ex) { Assert(ex.Message == "occupied"); }
+catch (InvalidDataException ex) { Assert(ex.Message == Strings.T("Occupied")); }
 using var cancel = new CancellationTokenSource(350);
 try { await Builder.Run(s, new(TaskKind.Import, scratch), (_, _) => { }, cancel.Token); Assert(false); }
 catch (OperationCanceledException) { }

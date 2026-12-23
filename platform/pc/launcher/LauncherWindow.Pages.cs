@@ -68,8 +68,8 @@ internal sealed partial class LauncherWindow
     {
         var edit = new TextBox { Text = value, PlaceholderText = hint };
         edit.TextChanged += (_, _) => change(edit.Text?.Trim() ?? "");
-        var browse = ActionButton(T("Browse"), () => _ = Choose(kind, path => edit.Text = path));
-        Control buttons = orPack ? Row(browse, ActionButton(T("PackExtension"), () => _ = Choose(Pick.Cpk, path => edit.Text = path))) : browse;
+        var browse = ActionButton(T("Browse"), () => _ = Choose(kind, path => edit.Text = path, edit.Text ?? ""));
+        Control buttons = orPack ? Row(browse, ActionButton(T("PackExtension"), () => _ = Choose(Pick.Cpk, path => edit.Text = path, edit.Text ?? ""))) : browse;
         var field = Column(Text(label, 13, Look.Muted, true), Pair(edit, buttons)); field.Spacing = 6;
         return field;
     }
@@ -87,23 +87,26 @@ internal sealed partial class LauncherWindow
         };
     }
 
-    async Task Choose(Pick kind, Action<string> set)
+    async Task Choose(Pick kind, Action<string> set, string current = "")
     {
         static FilePickerFileType Type(string extension) =>
             new(extension.TrimStart('.').ToUpperInvariant()) { Patterns = ["*" + extension, "*" + extension.ToUpperInvariant()] };
         try
         {
+            // Open where the field points now.
+            var near = Directory.Exists(current) ? current : Path.GetDirectoryName(current);
+            using var start = Directory.Exists(near) ? await StorageProvider.TryGetFolderFromPathAsync(near) : null;
             using IStorageItem? item = kind switch
             {
-                Pick.Folder => (await StorageProvider.OpenFolderPickerAsync(new())).FirstOrDefault(),
+                Pick.Folder => (await StorageProvider.OpenFolderPickerAsync(new() { SuggestedStartLocation = start })).FirstOrDefault(),
                 Pick.Homebrew => await StorageProvider.SaveFilePickerAsync(new()
                 {
-                    SuggestedFileName = Path.GetFileName(config.Target), DefaultExtension = Product.HomebrewExtension.TrimStart('.'),
+                    SuggestedStartLocation = start, SuggestedFileName = Path.GetFileName(config.Target), DefaultExtension = Product.HomebrewExtension.TrimStart('.'),
                     FileTypeChoices = [Type(Product.HomebrewExtension)]
                 }),
                 _ => (await StorageProvider.OpenFilePickerAsync(new()
                 {
-                    FileTypeFilter = [Type(kind == Pick.Iso ? Product.IsoExtension : ".cpk")]
+                    SuggestedStartLocation = start, FileTypeFilter = [Type(kind == Pick.Iso ? Product.IsoExtension : ".cpk")]
                 })).FirstOrDefault()
             };
             if (!ClosedForUpdates && item?.TryGetLocalPath() is { } path) set(path);
@@ -156,6 +159,65 @@ internal sealed partial class LauncherWindow
         swapping = true;
         Close();
         return next;
+    }
+
+    // The game's language: the original or a fan translation the Builder knows. The list comes
+    // from the Builder, so a new translation needs no launcher change.
+    Control TranslationCard()
+    {
+        var picker = new ComboBox { MinWidth = 320, MinHeight = 40 };
+        var folder = Field(T("TranslationFolder"), config.TranslationFolder, v => config.TranslationFolder = v);
+        var page = ActionButton(T("TranslationPage"), () =>
+        {
+            if (Chosen() is { } t) Shell.OpenLink(t.Page);
+        });
+        var help = Note(T("TranslationHelp"));
+        var left = Note(T("TranslationLeft"));
+        var details = Column(folder, help, page);
+        Translation? Chosen() => picker.SelectedIndex > 0 ? translations![picker.SelectedIndex - 1] : null;
+        void Show()
+        {
+            details.IsVisible = config.Translation.Length > 0;
+            left.IsVisible = config.Translation.Length == 0 && Installed.HasTranslation(config.Sd);
+        }
+        void Fill()
+        {
+            picker.Items.Clear();
+            picker.Items.Add(T("OriginalLanguage"));
+            foreach (var t in translations ?? []) picker.Items.Add(t.Title);
+            picker.SelectedIndex = 1 + (translations?.ToList().FindIndex(t => t.Id == config.Translation) ?? -1);
+        }
+        Fill();
+        Show();
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (translations == null || picker.SelectedIndex < 0) return;
+            config.Translation = Chosen()?.Id ?? "";
+            Show();
+        };
+        if (translations == null) _ = Load();
+        return Card(T("TranslationSection"), picker, details, left);
+
+        async Task Load()
+        {
+            try
+            {
+                var listed = await Builder.Run(config, new(TaskKind.Translations), (_, _) => { }, lifetime.Token);
+                if (ClosedForUpdates) return;
+                // One that this Builder no longer has cannot be built.
+                if (listed.Translations.All(t => t.Id != config.Translation)) config.Translation = "";
+                translations = listed.Translations;
+                Fill();
+                Show();
+            }
+            catch (OperationCanceledException) { }
+            // No Builder, or one from before translations: only the original can be built.
+            catch (Exception ex) when (ex is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
+            {
+                config.Translation = "";
+                Show();
+            }
+        }
     }
 
     // Lists what the card holds; a large folder is counted off the UI thread.
@@ -220,8 +282,10 @@ internal sealed partial class LauncherWindow
             case Screen.Build:
                 Add(Card(T("GameSection"), IsoField(), Field(T("Output"), config.Output, v => config.Output = v, Pick.Homebrew, config.Target)),
                     Card(T("SdSection"), SdField(), Toggle(T("AlsoCopy"), config.CopyToSd, v => config.CopyToSd = v), PermitReplace()),
-                    Row(ActionButton(T("StartBuild"), () => _ = Run(new(TaskKind.Build)), "primary"),
-                        ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true))),
+                    TranslationCard(),
+                    Row(ActionButton(T("StartBuild"), () => _ = Run(new(TaskKind.Build, Replace: replace)), "primary"),
+                        ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true)),
+                        ActionButton(T("OpenFolder"), () => Shell.OpenFolder(Path.GetDirectoryName(config.Target) ?? ""))),
                     Note(T("BuildHelp")),
                     Card(T("ConsoleSection"), ConsoleField(), Note(T("ConsoleHelp")),
                         Row(ActionButton(T("SendGame"), () => _ = SendToConsole()),

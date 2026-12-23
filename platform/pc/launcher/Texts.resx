@@ -149,4 +149,22 @@
   <data name="NoFolder" xml:space="preserve"><value>The folder does not exist or is not a full path: {0}</value></data>
   <data name="Range" xml:space="preserve"><value>{0}: from {1} to {2}.</value></data>
   <data name="BadEvent" xml:space="preserve"><value>The Builder sent a message the launcher cannot read.</value></data>
+  <data name="ETAMinutes" xml:space="preserve"><value>{0:0} min left</value></data>
+  <data name="StepRead" xml:space="preserve"><value>Reading the game image</value></data>
+  <data name="StepDecrypt" xml:space="preserve"><value>Decrypting the game</value></data>
+  <data name="StepTranslation" xml:space="preserve"><value>Applying the translation</value></data>
+  <data name="StepGenerate" xml:space="preserve"><value>Translating the game code to C++</value></data>
+  <data name="StepCompile" xml:space="preserve"><value>Compiling the game for the 3DS</value></data>
+  <data name="StepLink" xml:space="preserve"><value>Linking</value></data>
+  <data name="StepPackage" xml:space="preserve"><value>Packaging the .3dsx</value></data>
+  <data name="StepFiles" xml:space="preserve"><value>Installing the translation</value></data>
+  <data name="StepDone" xml:space="preserve"><value>Done</value></data>
+  <data name="Occupied" xml:space="preserve"><value>The destination already has one. Allow replacing for this operation; the old one is kept in a folder ending in .old.</value></data>
+  <data name="NeedDevkitPro" xml:space="preserve"><value>devkitPro with the 3DS packages is needed: Settings has the download link and the folder. {0}</value></data>
+  <data name="TranslationSection" xml:space="preserve"><value>Game language</value></data>
+  <data name="OriginalLanguage" xml:space="preserve"><value>Original (English)</value></data>
+  <data name="TranslationFolder" xml:space="preserve"><value>Unpacked translation</value></data>
+  <data name="TranslationPage" xml:space="preserve"><value>Translation's page</value></data>
+  <data name="TranslationHelp" xml:space="preserve"><value>Download the package from its page and unpack it. It is checked, built into the game and its files are put on the SD card chosen above.</value></data>
+  <data name="TranslationLeft" xml:space="preserve"><value>The SD card still has the files of a translation. Remove them on the Mods page to play in English.</value></data>
 </root>

@@ -19,6 +19,9 @@ internal sealed class Settings
     public string Work { get; set; } = "";
     public int Jobs { get; set; }
     public bool CopyToSd { get; set; }
+    // A fan translation of the Builder's catalog ("": the original) and its unpacked package.
+    public string Translation { get; set; } = "";
+    public string TranslationFolder { get; set; } = "";
     public bool AutoUpdate { get; set; } = true;
     public bool Motion { get; set; } = true;
     // Interface language: "" follows the system, otherwise a culture name such as "ru".
@@ -75,7 +78,13 @@ internal sealed class Settings
 [JsonSerializable(typeof(Settings))]
 internal sealed partial class SettingsJson : JsonSerializerContext;
 
-internal enum TaskKind { Build, Import, Export, Mod, Textures }
+internal enum TaskKind { Build, Import, Export, Mod, Textures, Translations }
+
+// One entry of the Builder's --list-translations.
+internal sealed record Translation(string Id, string Language, string Team, string Version, string Page)
+{
+    internal string Title => $"{Language} {Version} · {Team}";
+}
 
 internal sealed record Request(TaskKind Kind, string Source = "", string Destination = "",
     bool Replace = false, int Size = Product.DefaultTextureSize)
@@ -90,6 +99,7 @@ internal sealed record Request(TaskKind Kind, string Source = "", string Destina
     internal List<string> Arguments(Settings s)
     {
         List<string> args = ["--cli", "--progress-json", "--no-update-check"];
+        if (Kind == TaskKind.Translations) return [.. args, "--list-translations"];
         if (Kind is TaskKind.Build or TaskKind.Mod)
             args.AddRange(["--iso", Required(s.Iso, "ISO")]);
         if (Kind == TaskKind.Build)
@@ -100,6 +110,13 @@ internal sealed record Request(TaskKind Kind, string Source = "", string Destina
             args.AddRange(["--out", Required(s.Target, "3DSX"), "--work", Required(s.Cache, T("Cache"))]);
             if (s.Tools.Length > 0) args.AddRange(["--devkitpro", Required(s.Tools, "devkitPro")]);
             if (InRange(s.Jobs, 0, Product.MaxJobs, T("Jobs")) > 0) args.AddRange(["--jobs", s.Jobs.ToString()]);
+            if (s.Translation.Length > 0)
+            {
+                // Its game files go to the card with the build: one without the other shows mixed text.
+                args.AddRange(["--translation", s.Translation, "--translation-package", Required(s.TranslationFolder, T("TranslationFolder")),
+                    "--sd", Required(s.Sd, "SD")]);
+                if (Replace) args.Add("--replace");
+            }
             return args;
         }
         args.Add(Kind switch
@@ -127,6 +144,19 @@ internal sealed class Protocol
 {
     internal string? Version, Latest, Output, Error;
     internal bool Complete;
+    internal readonly List<Translation> Translations = [];
+
+    // The Builder speaks English; its steps and the errors a user can fix are translated here.
+    // A step of another Builder version is shown as it came.
+    static readonly Dictionary<string, string> Steps = new()
+    {
+        ["Reading the game image"] = "StepRead", ["Decrypting the game executable"] = "StepDecrypt",
+        ["Applying the translation"] = "StepTranslation", ["Translating the game code to C++"] = "StepGenerate",
+        ["Compiling the game code for the 3DS"] = "StepCompile", ["Linking"] = "StepLink",
+        ["Packaging p3p3ds.3dsx"] = "StepPackage", ["Installing the translation's files"] = "StepFiles", ["Done"] = "StepDone"
+    };
+    internal static string Step(string step) => Steps.TryGetValue(step, out var key) ? T(key) : step;
+    internal static string Eta(double seconds) => seconds < 90 ? T("ETA", seconds) : T("ETAMinutes", Math.Round(seconds / 60));
 
     internal void Read(string line, Action<string, double> report)
     {
@@ -155,14 +185,23 @@ internal sealed class Protocol
                 break;
             case "progress":
                 var eta = e.TryGetProperty("eta_seconds", out var t) && t.TryGetDouble(out double n) && n >= 0
-                    ? " · " + T("ETA", n) : "";
+                    ? " · " + Eta(n) : "";
                 var fraction = e.GetProperty("fraction").GetDouble();
-                report(Field("step") + eta, double.IsFinite(fraction) ? Math.Clamp(fraction, 0, 1) : 0);
+                report(Step(Field("step") ?? "") + eta, double.IsFinite(fraction) ? Math.Clamp(fraction, 0, 1) : 0);
+                break;
+            case "translation":
+                Translations.Add(new(Field("id") ?? throw new InvalidDataException(T("BadEvent")), Field("language") ?? "",
+                    Field("team") ?? "", Field("version") ?? "", Field("page") ?? ""));
                 break;
             case "update": Latest = Field("version"); break;
             case "done":
                 Complete = true;
-                if (!e.GetProperty("ok").GetBoolean()) Error = Field("error") ?? T("BuilderError");
+                if (!e.GetProperty("ok").GetBoolean()) Error = Field("reason") switch
+                {
+                    "occupied" => T("Occupied"),
+                    "devkitpro" => T("NeedDevkitPro", Field("error")),
+                    _ => Field("error") ?? T("BuilderError")
+                };
                 Output = Field("output") ?? Field("folder") ?? Field("slot");
                 Latest ??= Field("latest");
                 break;
@@ -197,7 +236,8 @@ internal static class Builder
             WorkingDirectory = Settings.Data
         };
         foreach (var arg in args) info.ArgumentList.Add(arg);
-        using var log = Settings.OpenLog();
+        // Listing runs beside a task, which owns the log.
+        using var log = request.Kind == TaskKind.Translations ? StreamWriter.Null : Settings.OpenLog();
         await log.WriteLineAsync($"{DateTime.Now:g} • {request.Kind}");
         using var process = Process.Start(info) ?? throw new IOException(T("LaunchError"));
         void Kill()

@@ -149,4 +149,22 @@
   <data name="NoFolder" xml:space="preserve"><value>Папка не существует или путь не полный: {0}</value></data>
   <data name="Range" xml:space="preserve"><value>{0}: от {1} до {2}.</value></data>
   <data name="BadEvent" xml:space="preserve"><value>Builder прислал сообщение, которое лаунчер не может прочитать.</value></data>
+  <data name="ETAMinutes" xml:space="preserve"><value>осталось {0:0} мин</value></data>
+  <data name="StepRead" xml:space="preserve"><value>Чтение образа игры</value></data>
+  <data name="StepDecrypt" xml:space="preserve"><value>Расшифровка игры</value></data>
+  <data name="StepTranslation" xml:space="preserve"><value>Применение перевода</value></data>
+  <data name="StepGenerate" xml:space="preserve"><value>Преобразование кода игры в C++</value></data>
+  <data name="StepCompile" xml:space="preserve"><value>Компиляция игры для 3DS</value></data>
+  <data name="StepLink" xml:space="preserve"><value>Компоновка</value></data>
+  <data name="StepPackage" xml:space="preserve"><value>Упаковка .3dsx</value></data>
+  <data name="StepFiles" xml:space="preserve"><value>Установка файлов перевода</value></data>
+  <data name="StepDone" xml:space="preserve"><value>Готово</value></data>
+  <data name="Occupied" xml:space="preserve"><value>В папке назначения это уже есть. Разрешите замену для этой операции: прежняя версия останется в папке с окончанием .old.</value></data>
+  <data name="NeedDevkitPro" xml:space="preserve"><value>Нужен devkitPro с пакетами для 3DS: ссылка и папка есть в настройках. {0}</value></data>
+  <data name="TranslationSection" xml:space="preserve"><value>Язык игры</value></data>
+  <data name="OriginalLanguage" xml:space="preserve"><value>Оригинал (английский)</value></data>
+  <data name="TranslationFolder" xml:space="preserve"><value>Распакованный перевод</value></data>
+  <data name="TranslationPage" xml:space="preserve"><value>Страница перевода</value></data>
+  <data name="TranslationHelp" xml:space="preserve"><value>Скачайте пакет на странице перевода и распакуйте. Лаунчер проверит его, встроит в игру и положит файлы на выбранную выше SD-карту.</value></data>
+  <data name="TranslationLeft" xml:space="preserve"><value>На SD-карте остались файлы перевода. Удалите их на странице «Моды», чтобы играть на английском.</value></data>
 </root>

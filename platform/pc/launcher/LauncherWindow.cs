@@ -58,6 +58,7 @@ internal sealed partial class LauncherWindow : Window
     readonly Avalonia.Threading.DispatcherTimer follow = new() { Interval = TimeSpan.FromSeconds(1) };
     TextBox? logText;
     StackPanel? installed;
+    IReadOnlyList<Translation>? translations;
     CancellationTokenSource? reading;
     readonly Updates updates;
     bool swapping;
@@ -296,6 +297,9 @@ internal sealed partial class LauncherWindow : Window
             if (request.Kind is TaskKind.Mod or TaskKind.Textures)
                 try { Installed.Remember(config.Sd, request.Kind == TaskKind.Mod ? "mods/bind" : "textures", request.Source); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // only its name is lost
+            if (request.Kind == TaskKind.Build && translations?.FirstOrDefault(t => t.Id == config.Translation) is { } translation)
+                try { Installed.Remember(config.Sd, "mods/bind", translation.Title); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             Done(T("Finished", result.Output));
         }
         if (install)
