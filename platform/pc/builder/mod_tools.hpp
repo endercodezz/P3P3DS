@@ -67,4 +67,9 @@ InstalledMod install_mod(const std::filesystem::path &tools_dir, const std::file
 // its end: throws what install_mod would throw. Changes nothing.
 void check_mod_target(const std::filesystem::path &destination, const InstallOptions &options);
 
+// The last step of install_mod: puts the prepared files `out` at `target` (bind/).
+// The mod that was there goes to bind.old and true is returned; the same translation
+// is refreshed instead, and bind.old keeps the mod that the user replaced with it.
+bool place_mod(const std::filesystem::path &out, const std::filesystem::path &target, const InstallOptions &options);
+
 } // namespace p3p3ds::builder

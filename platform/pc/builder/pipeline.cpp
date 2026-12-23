@@ -390,10 +390,10 @@ void Pipeline::compile() {
     Args common = {tool(s_.devkitpro / "devkitARM" / "bin", "arm-none-eabi-g++")};
     append_words(common, kCompileFlags);
     common.insert(common.end(), {joined("-I", gen_), joined("-I", s_.sdk / "include"), "-isystem", s_.devkitpro / "libctru" / "include"});
-    // An object depends on its source, the headers and the flags. Code generated again
+    // An object depends on its source, the headers, the flags and the compiler. Code generated again
     // (another translation or Builder version) keeps the objects of unchanged units.
     const std::string flags_stamp = std::string(kCompileFlags) + " " + input_hash(gen_ / "generated_units.hpp") +
-                                    " " + header_hash(s_.sdk / "include");
+                                    " " + header_hash(s_.sdk / "include") + " " + input_hash(common.front());
 
     struct Unit { fs::path src, obj; std::uint64_t bytes; std::string stamp; };
     std::vector<Unit> pending;

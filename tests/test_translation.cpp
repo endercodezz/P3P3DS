@@ -98,6 +98,27 @@ int main(int argc, char **argv) {
     options.replace = true;
     check(!refused(), "unless the user allows it");
 
+    // A mod that a translation replaced stays in bind.old, also when that translation is built again.
+    const fs::path out = scratch / "out";
+    const auto has = [&](const char *path) { return fs::exists(sd / "p3p3ds/mods" / path); };
+    fs::remove_all(bind);
+    write(bind / "mod.bin", "mod");
+    options.translation = t.id;
+    options.replace = false;
+    write(out / "first.bin", "1");
+    try { place_mod(out, bind, options); check(false, "a mod is not replaced without asking"); } catch (const TargetOccupied &) {}
+    check(has("bind/mod.bin") && !has("bind.old"), "a refused install changes nothing");
+    options.replace = true;
+    check(place_mod(out, bind, options) && has("bind/first.bin") && has("bind.old/mod.bin"), "the replaced mod is kept");
+    for (const bool replace : {false, true}) {
+        options.replace = replace;
+        fs::remove_all(out);
+        write(out / "second.bin", "2");
+        check(!place_mod(out, bind, options), "refreshing a translation makes no .old");
+        check(has("bind/second.bin") && has("bind/translation.txt") && !has("bind/first.bin"), "the translation is refreshed");
+        check(has("bind.old/mod.bin") && !has("bind.previous") && !has("bind.new"), "the replaced mod is still kept");
+    }
+
     fs::remove_all(scratch);
     std::printf(failures ? "%d failures\n" : "translation: ok\n", failures);
     return failures != 0;
