@@ -19,7 +19,7 @@ struct GeListInfo {
     std::int32_t callback_id{-1};
     GeStatus status{GeStatus::Queued};
     std::uint64_t commands{}, completions{};
-    std::uint32_t previous{}, finish_token{};
+    std::uint32_t previous{}, finish_token{}, signal{}; // signal: argument of the last SIGNAL
     std::vector<std::pair<std::uint32_t,std::uint32_t>> call_stack; // (return pc, offset)
     bool bbox_failed{};
 };
@@ -103,7 +103,8 @@ private:
     ge::GeRenderer *worker_inner_{};       // the worker's renderer while on_worker_
     bool on_worker_{};                     // pump() runs on the worker thread
     std::string worker_error_;             // first stop reason of a worker run
-    std::vector<std::pair<int,std::uint32_t>> pending_finish_; // (list id, end pc) with a finish callback due
+    struct PendingCallback { int list; std::uint32_t end_pc, token; bool signal; };
+    std::vector<PendingCallback> pending_callbacks_; // due on the game's thread, in list order
     std::uint64_t worker_commands_{};
     void post_lists(psprecomp::Runtime &);
     void fail(psprecomp::Runtime &, std::string reason);
@@ -122,7 +123,9 @@ private:
     std::uint64_t enqueue_end_{}; // profile clock when the last enqueue returned (0: none pending)
     std::uint32_t writer_pc_{};
     std::vector<std::uint8_t> callback_stack_buf_;
-    void deliver_finish_callback(psprecomp::Runtime &, const GeListInfo &, std::uint32_t end_pc);
+    // SIGNAL (signal) or FINISH of a list: now, or in settle() when the worker ran it.
+    void raise_callback(psprecomp::Runtime &, const GeListInfo &, bool signal);
+    void deliver_callback(psprecomp::Runtime &, const GeListInfo &, const PendingCallback &);
 };
 void register_ge_module(psprecomp::Runtime &, KernelState &);
 } // namespace p3p3ds::hle
