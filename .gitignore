@@ -102,13 +102,13 @@ references/azahar/src/android/gradle/wrapper/gradle-wrapper.jar
 # Input routes that need a maintainer save (game data): local only
 profiles/p3p/input/local/
 
-# Upstream reference sources (other projects): fetched with tools/fetch_references.py,
-# not redistributed here. See docs/REPOSITORIES.md and README "Upstream References & Credits".
+# Upstream reference sources (other projects): optional local copies, not
+# redistributed here. See docs/REPOSITORIES.md and README "Upstream References & Credits".
 /references/
 /psp/
 /3ds/
 /p3p/Persona-3-Portable-Mod-Menu/
-# Other recompilers and asset tools (research; tools/fetch_references.py).
+# Other recompilers and asset tools (optional local copies).
 # recomp/PSPRecomp and the scripts in tools/ are P3P3DS build inputs and stay.
 /recomp/*
 !/recomp/PSPRecomp/

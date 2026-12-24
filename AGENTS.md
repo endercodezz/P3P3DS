@@ -37,7 +37,7 @@ Evidence weight, strongest first: the real executable and live runs; hardware te
 - P3P3DS is under the GPL-3.0-or-later (maintainer decision, 2026-12-13, #231): the standard FSF text in `LICENSE`, no added terms, attribution `enderlit (aka endercodezz) and contributors`. Commit `90b3235` is the last revision under MIT: earlier revisions keep it, and `LICENSES/MIT.txt` keeps its notice and credits everyone who contributed under it. New code and contributions are GPL-3.0-or-later (`CONTRIBUTING.md`); `REUSE.toml` maps paths to SPDX licences and CTest `p3p_license_notices` checks it. `recomp/PSPRecomp` retains MIT for upstream and historical MIT code. New P3P3DS modifications there are GPL-3.0-or-later. Third-party code must be GPL-3.0-compatible; releases ship every notice (`LICENSE.txt`, `LICENSE-MIT.txt`, `LICENSE-PSPRecomp.txt`, `COPYING.LGPLv2.1.txt`).
 - `third_party/atrac3plus/` is the one module under the LGPL-2.1-or-later instead of the project's licence (maintainer decision, 2026-12-12, #200): a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder (#202), LGPL as a derivative work, like everything in that folder. Keep its licence text, copyright headers, README and the hashes of the upstream files it was ported from; keep its decode of the movies equal to the hashes in that README unless the pull request says why; code from it stays in that folder; releases ship `COPYING.LGPLv2.1.txt` and the module as its own library (`platform/pc/builder/make_release.py`). No other copyleft code enters the repository without a new maintainer decision.
 - `recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp` is code from PPSSPP under the GPL-2.0-or-later, which the GPL-3.0-or-later can include (maintainer decision, 2026-12-19, #257). Keep its copyright header, the note with the source commit and its entry in `REUSE.toml`. Other PPSSPP code needs its own maintainer decision and a file header that says "version 2.0 or later".
-- Research sources (`references/`, `psp/`, `3ds/`, the other recompilers in `recomp/`, the asset tools) are untracked clones from `python tools/fetch_references.py`: read, never edit. Everything else, `tools/*.py` included, is P3P3DS code.
+- The research phase is over (maintainer decision, 2026-12-24, #276): no local clone of a research source is needed to build or work here. Paths under `references/`, `psp/`, `3ds/`, the other recompilers in `recomp/` and the asset tools name files of the upstream projects in `docs/REPOSITORIES.md`: read them there when section 4 needs one. A local copy stays untracked: read, never edit. Everything else, `tools/*.py` included, is P3P3DS code.
 
 ## 6. Development workflow
 
@@ -73,7 +73,7 @@ Runtime frontier changes: Release build, full CTest, `--verify-bootstrap`, then 
 
 ## 10. 3DS target
 
-New 3DS family only. Claims about CPU clock, cores, memory modes, L2 cache, PICA200 TEV stages or NDSP buffers need libctru sources (devkitPro or `tools/fetch_references.py`) and a hardware or emulator test.
+New 3DS family only. Claims about CPU clock, cores, memory modes, L2 cache, PICA200 TEV stages or NDSP buffers need libctru sources (devkitPro or upstream) and a hardware or emulator test.
 
 ## 11. Maintainer-local file
 

@@ -156,7 +156,6 @@ tests/           CTest suites
 tools/           build and analysis scripts, p3p-cpk, p3p-bindiff, p3p-texpack
 experiments/     standalone analyses and checks
 docs/            current state, roadmap, claim registry, research notes
-references/ psp/ 3ds/   (not in git) research sources from tools/fetch_references.py
 ```
 
 ## Building from source
@@ -263,7 +262,7 @@ P3P3DS is free software: you can redistribute it and/or modify it under the term
 - P3P3DS moved from the MIT License to the GPL on 2026-12-13 (#231): commit `90b3235` is the last revision under MIT. Earlier revisions, releases v0.1.0 to v0.4.1 included, keep the MIT License; from the next commit the combined project is distributed under GPL-3.0-or-later, as MIT permits. [`LICENSES/MIT.txt`](LICENSES/MIT.txt) keeps the MIT notice and credits everyone who contributed under it.
 - [`REUSE.toml`](REUSE.toml) gives the licence of every file in SPDX terms. New contributions are accepted under GPL-3.0-or-later: see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-`recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia with new P3P3DS modifications under GPL-3.0-or-later. Upstream and earlier MIT code retain the MIT license and original copyright notice ([`recomp/PSPRecomp/LICENSE`](recomp/PSPRecomp/LICENSE)); upstream's unused GTA: Vice City Stories profile is not included. The Launcher ships dependency notices in THIRD-PARTY-NOTICES.txt. The separately licensed audio component is [`third_party/atrac3plus`](third_party/atrac3plus/README.md), a C++ port of FFmpeg's ATRAC3plus decoder for the movie sound, which is under the **GNU LGPL 2.1 or later** ([`COPYING.LGPLv2.1`](third_party/atrac3plus/COPYING.LGPLv2.1)); P3P3DS links it statically, and the release ships its licence and keeps it a separate library so it can be relinked. Research sources are not part of the repository: `python tools/fetch_references.py` clones them (the build does not need them; tests that compare against pspautotests skip without them). Game data is never part of the repository.
+`recomp/PSPRecomp` is P3P3DS's fork of [PSPRecomp](https://github.com/jessicanataliagta/PSPRecomp) by Jessica Natalia with new P3P3DS modifications under GPL-3.0-or-later. Upstream and earlier MIT code retain the MIT license and original copyright notice ([`recomp/PSPRecomp/LICENSE`](recomp/PSPRecomp/LICENSE)); upstream's unused GTA: Vice City Stories profile is not included. The Launcher ships dependency notices in THIRD-PARTY-NOTICES.txt. The separately licensed audio component is [`third_party/atrac3plus`](third_party/atrac3plus/README.md), a C++ port of FFmpeg's ATRAC3plus decoder for the movie sound, which is under the **GNU LGPL 2.1 or later** ([`COPYING.LGPLv2.1`](third_party/atrac3plus/COPYING.LGPLv2.1)); P3P3DS links it statically, and the release ships its licence and keeps it a separate library so it can be relinked. Research sources are not part of the repository: [`docs/REPOSITORIES.md`](docs/REPOSITORIES.md) lists them (the build does not need them; tests that compare against pspautotests skip without a local copy). Game data is never part of the repository.
 
 ## Legal notice
 
