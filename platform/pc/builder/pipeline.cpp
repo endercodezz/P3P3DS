@@ -290,10 +290,15 @@ unsigned Pipeline::automatic_jobs() {
 #endif
     if (avail_mib < 0) return cores;
 #endif
-    // Measured: 521 MiB peak working set per compiler with -O2, 505 MiB with
-    // -Os (devkitARM GCC 16.1); 550 MiB leaves headroom. Keep 1.5 GiB for the system.
-    const unsigned by_memory = static_cast<unsigned>(std::max<long long>(1, (avail_mib - 1536) / 550));
-    return std::max<unsigned>(1, std::min(cores, by_memory));
+    return jobs_for(avail_mib, cores);
+}
+
+unsigned Pipeline::jobs_for(long long avail_mib, unsigned cores) {
+    // Measured (#47, devkitARM GCC 16.1, the units sorted by size so that the largest compile
+    // together): one compiler takes up to 574 MiB, 12 at once 5,022 MiB, 419 each. 450 MiB for
+    // each and 150 for the largest; keep 1.5 GiB for the system.
+    const long long by_memory = std::max<long long>(1, (avail_mib - 1536 - 150) / 450);
+    return static_cast<unsigned>(std::min<long long>(std::max(1u, cores), by_memory));
 }
 
 int run_program(const Args &argv, const fs::path &log_file, const std::atomic<bool> &cancel, void *job) {

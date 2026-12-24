@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 
 namespace fs = std::filesystem;
 using namespace p3p3ds::builder;
@@ -116,6 +117,9 @@ struct PipelineTest {
 int main(int argc, char **argv) {
     if (fs::path(argv[0]).stem() == "arm-none-eabi-g++") return compiler(argc, argv);
     if (argc != 2) return 2;
+    // The memory limit of the job count: 574 MiB for one compiler and 5,022 for twelve must fit (#47).
+    for (const auto &[avail, cores, jobs] : {std::tuple{1000LL, 12u, 1u}, {2300LL, 12u, 1u}, {5120LL, 12u, 7u}, {8192LL, 12u, 12u}, {32768LL, 16u, 16u}, {8192LL, 0u, 1u}})
+        check(Pipeline::jobs_for(avail, cores) == jobs, std::to_string(avail) + " MiB and " + std::to_string(cores) + " cores give " + std::to_string(jobs) + " jobs");
     const fs::path root = argv[1];
     std::error_code ec;
     fs::remove_all(root, ec);

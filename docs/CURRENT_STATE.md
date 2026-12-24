@@ -1,5 +1,33 @@
 # P3P3DS current execution state
 
+## VFPU reciprocals, roots and arcsine as on the PSP (#264, 2026-12-25)
+
+- Both engines computed `vrcp`, `vrsq`, `vsqrt`, `vasin` and `vnrcp` with host floats. The PSP keeps 22 significand bits, treats subnormals as zero and returns 7F800001 / FF800001 for invalid operands. `psprecomp/vfpu_arith.hpp` follows rules fitted to a PSP's own results; it contains no PPSSPP code or table.
+- [VERIFIED] Bit-equal rows of the 368 in pspautotests `cpu/vfpu/exact.expected`:
+
+| | `vrcp` | `vnrcp` | `vrsq` | `vsqrt` | `vasin` |
+|---|---|---|---|---|---|
+| before | 64 | | 69 | 45 | 9 |
+| after | 361 | 361 | 335 | 366 | 283 |
+
+- [VERIFIED] The remaining rows are one step (2^-21 relative at most) off; `vasin` near 1 is up to 2.2e-4 off. CTest `p3p_vfpu_arith` keeps these floors. All rows would need PPSSPP's correction tables, which is a separate maintainer decision (AGENTS.md section 5).
+- [VERIFIED] 20M replay: events and WAV unchanged. First-battle route, 95M dispatches, two runs: identical events, WAV and 385 frames. Against the old arithmetic the WAV and the stop PC are the same and 64 of the 385 frames differ, in at most 0.12 % of a frame's colour bytes by more than 8.
+- [UNVERIFIED] The cost of the exact rounding on a New 3DS.
+
+## Builder: compile jobs by measured memory (#47, 2026-12-25)
+
+- [VERIFIED] Clean Builder runs from a release package (Windows 11, i5-12400F, 12 threads, idle, 238 units, devkitARM GCC 16.1):
+
+| jobs | total | largest compiler | all compilers together |
+|---|---|---|---|
+| 6 | 291 s | 559 MiB | 2,567 MiB |
+| 8 | 250 s | 562 MiB | 3,316 MiB |
+| 12 (automatic, with the Russian translation) | 235 s | 574 MiB | 5,022 MiB |
+
+- The `.3dsx` files of the 6 and 8 job runs are identical. The working sets are sampled every 1.5 s or more, so short peaks can be missed.
+- The Builder allowed 550 MiB for each compiler, although together they take about 420 MiB each. It now allows 450 MiB each and 150 MiB for the largest: 7 jobs instead of 6 with 5 GiB free. A PC with 8.5 GiB free or more was limited by its 12 threads before too.
+- #47 is closed with this: a changed language or launcher version takes 4 to 24 s since #270, a precompiled header does not help, and what is left of a first build is compiling the game's code once.
+
 ## Mods, translations and the launcher (#271, #272, #274, #275, #23, #180, 2026-12-25)
 
 - **Several mods at once (#274).** Each installed mod or translation keeps its own files in `mods/packages/<id>/`; `mods/bind/` is built from all of them in order, the last one on top, and `bind/packages.txt` records the order. The launcher's Mods page and `--list-mods` / `--arrange-mods <ids|none>` show, reorder and remove them.

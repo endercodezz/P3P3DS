@@ -69,6 +69,7 @@ public:
     static std::string check_devkitpro(const std::filesystem::path &root);    // "" when usable
     static std::filesystem::path find_devkitpro();                            // best guess, may be empty
     static unsigned automatic_jobs();
+    static unsigned jobs_for(long long avail_mib, unsigned cores);            // memory limit of the above
 
 private:
     friend struct PipelineTest; // tests/test_pipeline_compile.cpp
