@@ -26,8 +26,8 @@ Updated 2026-12-19. What is done and measured lives in [`CURRENT_STATE.md`](CURR
 ## Other performance work
 
 - **#179** is the priority for later gameplay. [VERIFIED] The player reports the largest drop during exploration near floor 25 ([issue and follow-up](https://github.com/endercodezz/P3P3DS/issues/179)). Compare the same save, camera and settings at session start and after extended play. Record frame rate, GE worker time, draws, vertices, uploads and free linear memory. [UNVERIFIED] Whether time in session explains the slowdown. Recheck field and first battle after any fix.
-- **#198 / #19** Measure movie decoding on hardware against reference frames before selecting a decoder. **#178** remains research after later scenes sustain the game's target rate.
-- **Host and tools** Measure Builder compile and link separately (#47), preserve differential coverage and deliberately detect a changed RAM byte (#48), the replay itself is 29 % faster since #49. Gate the ISPC experiment (#54) on identical frames and events; its share is smaller now. Compare three runs per variant for each task.
+- **#198 / #19** Measure movie decoding on hardware against reference frames before selecting a decoder. **#178** (60 fps) is closed: the load measured so far leaves no room for it.
+- **Host and tools** Preserve differential coverage and deliberately detect a changed RAM byte (#48), the replay itself is 29 % faster since #49. Gate the ISPC experiment (#54) on identical frames and events; rasterising takes 60 % of the replay (29.1 and 34.7 s with it, 11.6 and 11.9 s without). Compare three runs per variant for each task.
 
 ## 1. Battle speed (#16, closed)
 
@@ -72,9 +72,9 @@ Read through `core/`, `platform/3ds`, `platform/pc` and the Builder for resource
 - **More translations** ([#180](https://github.com/endercodezz/P3P3DS/issues/180)): the choice works with Russian 0.8.3. Spanish needs its package examined and a catalog entry; the Portuguese whole-ISO xdelta needs a step that patches the image first. Known translations: [`P3P_RESEARCH.md`](P3P_RESEARCH.md) section 6.4.
 - Builder: detection of devkitPro installs in other places ([#22](https://github.com/endercodezz/P3P3DS/issues/22)).
 
-## Planned, but not soon: Old 3DS / 2DS — [#24](https://github.com/endercodezz/P3P3DS/issues/24)
+## Not feasible with this design: Old 3DS / 2DS — [#24](https://github.com/endercodezz/P3P3DS/issues/24), closed
 
-Requested by many players; it needs a different approach, not tuning, so it comes after the New 3DS version is playable. [VERIFIED] 0.2.9 stops cleanly at start on an Old 3DS: it cannot allocate the 32 MiB PSP RAM (`CURRENT_STATE.md`, 2026-10-11). About 112 MB of application memory are needed (about 41 MB code, 32 MiB PSP RAM, 10-15 MB function tables), while the Old 3DS offers at most 96 MB and a 268 MHz CPU without L2 cache (New 3DS: 804 MHz with L2). Directions to measure first: much smaller code (compile only hot code ahead of time, interpret the rest), less host memory per PSP byte, and whether any frame rate is reachable at 268 MHz at all.
+Requested by many players; it would need a different program, not tuning. [VERIFIED] 0.2.9 stops cleanly at start on an Old 3DS: it cannot allocate the 32 MiB PSP RAM (`CURRENT_STATE.md`, 2026-10-11). About 112 MB of application memory are needed (about 41 MB code, 32 MiB PSP RAM, 10-15 MB function tables), while the Old 3DS offers at most 96 MB and a 268 MHz CPU without L2 cache (New 3DS: 804 MHz with L2). Directions to measure first: much smaller code (compile only hot code ahead of time, interpret the rest), less host memory per PSP byte, and whether any frame rate is reachable at 268 MHz at all.
 
 ---
 
