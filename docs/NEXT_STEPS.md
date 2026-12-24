@@ -45,7 +45,7 @@ Implemented in [#162](https://github.com/endercodezz/P3P3DS/pull/162): NDSP outp
 
 Reproduced in unit tests or confirmed in code, not yet seen to change P3P's behaviour; fix one per pull request, each with a regression test and an unchanged replay:
 
-- GE: callback and signal timing ([#11](https://github.com/endercodezz/P3P3DS/issues/11)). The portrait fringe ([#4](https://github.com/endercodezz/P3P3DS/issues/4)) was not seen on hardware with build beaf186 and is closed.
+- GE: callback and signal timing ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) is closed: P3P uses none of the missing cases. The portrait fringe ([#4](https://github.com/endercodezz/P3P3DS/issues/4)) was not seen on hardware with build beaf186 and is closed.
 - Recompiler: FPU/VFPU edge cases ([#12](https://github.com/endercodezz/P3P3DS/issues/12)).
 
 ## Code and memory audit (2026-12-09)
@@ -68,7 +68,7 @@ Read through `core/`, `platform/3ds`, `platform/pc` and the Builder for resource
 - **Saves**: the Builder moves saves both ways between PSP/PPSSPP and P3P3DS ([#111](https://github.com/endercodezz/P3P3DS/issues/111), [#20](https://github.com/endercodezz/P3P3DS/issues/20)); a load of an exported save in PPSSPP and on a real PSP is still to be confirmed.
 - **Opening movie**: H.264 + ATRAC3plus decoding ([#19](https://github.com/endercodezz/P3P3DS/issues/19), plan below); until then the movie is skipped.
 - **`.cia` packaging** from the Builder ([#21](https://github.com/endercodezz/P3P3DS/issues/21)).
-- **Mods**: mods from `p3p-cpk bind` run in Azahar; still open are a hardware test, `.spr` files, EBOOT patches in the Builder and texture replacement ([#23](https://github.com/endercodezz/P3P3DS/issues/23)); a 60 fps patch only as a separate mod (the game paces itself with `WaitVblankStartMultiCB(2)` and its logic is per frame [INFERRED]).
+- **Mods**: mods from `p3p-cpk bind` run in Azahar; several can be installed together, also with a translation ([#274](https://github.com/endercodezz/P3P3DS/issues/274)). Still open is a hardware test ([#23](https://github.com/endercodezz/P3P3DS/issues/23)); a 60 fps patch only as a separate mod (the game paces itself with `WaitVblankStartMultiCB(2)` and its logic is per frame [INFERRED]).
 - **More translations** ([#180](https://github.com/endercodezz/P3P3DS/issues/180)): the choice works with Russian 0.8.3. Spanish needs its package examined and a catalog entry; the Portuguese whole-ISO xdelta needs a step that patches the image first. Known translations: [`P3P_RESEARCH.md`](P3P_RESEARCH.md) section 6.4.
 - Builder: detection of devkitPro installs in other places ([#22](https://github.com/endercodezz/P3P3DS/issues/22)).
 

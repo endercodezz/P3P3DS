@@ -1,5 +1,20 @@
 # P3P3DS current execution state
 
+## Mods, translations and the launcher (#271, #272, #274, #275, #23, #180, 2026-12-25)
+
+- **Several mods at once (#274).** Each installed mod or translation keeps its own files in `mods/packages/<id>/`; `mods/bind/` is built from all of them in order, the last one on top, and `bind/packages.txt` records the order. The launcher's Mods page and `--list-mods` / `--arrange-mods <ids|none>` show, reorder and remove them.
+- [VERIFIED] Real game, Russian 0.8.3 and a test mod that changes one more file of `data/battle/battle_pack.bin`: the container holds the translation's files and the mod's, and nothing else in it differs from the translation alone. [UNVERIFIED] A published third-party mod; none was available here.
+- **Textures inside `.spr` (#23, #180).** `p3p-cpk bind` replaces a `.tmx` inside a sprite file when it has the size of the game's texture. [VERIFIED] Russian 0.8.3: 0 files unresolved, 70 before. All 70 textures in the 17 rebuilt containers equal the package's and every other byte range equals the earlier result. A texture of another size is still listed as unresolved.
+- **Send to the console (#272)** also sends `mods/bind`, `mod*.cpk` and `textures` of the chosen card folder. A folder goes under a temporary name, continues after a lost connection and is renamed at the end; one that P3P3DS did not send is replaced only after a question and kept as `.old`. [VERIFIED] Headless launcher tests with an FTP server. [UNVERIFIED] A real New 3DS with ftpd.
+- **Language card (#271).** The choice survives a Builder that does not start, the reason is shown, and a translation that left the catalog is named.
+- **Reuse of compiled objects (#275).** CTest `p3p_pipeline_compile` runs the real compile step with a stand-in compiler: what must rebuild an object does, and nothing else does. Removing any of the eight parts of the stamp makes it fail.
+
+## GE calls that P3P never makes (#11, 2026-12-25)
+
+- [VERIFIED] Disassembly of `ULUS-10512`: the libgu wrappers of `sceGeBreak`, `sceGeContinue` and the SIGNAL commands have no caller and no pointer to them. The only caller of `sceGuSendList` (0x08B14420) passes 0, the tail of the queue, so `sceGeListEnQueueHead` is not reached.
+- [VERIFIED] The FINISH handler (0x08B63B50, which calls 0x08B14300) stores a time and increments a counter; it does not depend on running at the exact PSP time.
+- `sceGeListEnQueueHead` and SIGNAL behaviour 3 (pause) used to continue with a wrong order. They now stop the run and name the call, like Break and Continue did. #11 is closed on this evidence; a mod that uses them would report it.
+
 ## Changing the game language takes 23 s instead of 380 s (#47, 2026-12-24)
 
 - The Builder stamped every object with the hash of the whole executable, the generator and the package version, so another language or launcher version compiled all 238 files again. An object now depends on its own source, the headers and the flags.
