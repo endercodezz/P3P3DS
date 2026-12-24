@@ -329,6 +329,7 @@ void Pipeline::install_translation() {
     options.replace = s_.replace;
     options.create_folder = true;
     options.translation = s_.translation;
+    options.name = translation_title(*translation_);
     const auto done = install_mod(s_.tools, translation_files_.mod, s_.iso, s_.sd, s_.work / "mods", options, cancelled_);
     if (!log_) return;
     for (const auto &n : done.notes) log_(n);

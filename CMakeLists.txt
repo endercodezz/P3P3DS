@@ -470,6 +470,11 @@ add_executable(test_translation tests/test_translation.cpp platform/pc/builder/t
 target_link_libraries(test_translation PRIVATE p3p3ds_builder_core p3p3ds_core)
 target_include_directories(test_translation PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_test(NAME p3p_translation COMMAND test_translation "${CMAKE_CURRENT_BINARY_DIR}/translation_test")
+add_executable(test_mod_packages tests/test_mod_packages.cpp platform/pc/builder/mod_tools.cpp platform/pc/builder/pipeline.cpp
+               platform/pc/builder/translation.cpp)
+target_link_libraries(test_mod_packages PRIVATE p3p3ds_builder_core p3p3ds_core)
+target_include_directories(test_mod_packages PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_test(NAME p3p_mod_packages COMMAND test_mod_packages "${CMAKE_CURRENT_BINARY_DIR}/mod_packages_test")
 add_executable(test_pipeline_compile tests/test_pipeline_compile.cpp platform/pc/builder/pipeline.cpp platform/pc/builder/mod_tools.cpp
                platform/pc/builder/translation.cpp)
 target_link_libraries(test_pipeline_compile PRIVATE p3p3ds_builder_core p3p3ds_core)

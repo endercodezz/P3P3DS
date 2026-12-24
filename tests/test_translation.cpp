@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fan translations in the Builder (#180): the catalog, finding the parts of an unpacked
-// package, and the marker that lets a build replace its own game files but no other mod's.
+// package, and the check of the card before a build.
 // Arguments: <scratch folder>. Everything is synthetic.
 #include "mod_tools.hpp"
 #include "psp_eboot.hpp"
@@ -88,36 +88,17 @@ int main(int argc, char **argv) {
     };
     check(!refused() && fs::is_empty(sd), "an empty card is accepted and stays empty");
     write(bind / "data/a.bin", "a");
-    check(refused(), "another mod is kept");
+    check(!refused(), "a translation goes together with a mod");
     write(bind / "translation.txt", "yy-test\n");
     check(refused(), "another translation is kept");
+    options.replace = true;
+    check(!refused(), "unless the user allows it");
+    options.replace = false;
     write(bind / "translation.txt", "xx-test\n");
     check(!refused(), "the same translation is replaced");
     options.translation.clear();
-    check(refused(), "a mod does not replace a translation");
-    options.replace = true;
-    check(!refused(), "unless the user allows it");
-
-    // A mod that a translation replaced stays in bind.old, also when that translation is built again.
-    const fs::path out = scratch / "out";
-    const auto has = [&](const char *path) { return fs::exists(sd / "p3p3ds/mods" / path); };
-    fs::remove_all(bind);
-    write(bind / "mod.bin", "mod");
-    options.translation = t.id;
-    options.replace = false;
-    write(out / "first.bin", "1");
-    try { place_mod(out, bind, options); check(false, "a mod is not replaced without asking"); } catch (const TargetOccupied &) {}
-    check(has("bind/mod.bin") && !has("bind.old"), "a refused install changes nothing");
-    options.replace = true;
-    check(place_mod(out, bind, options) && has("bind/first.bin") && has("bind.old/mod.bin"), "the replaced mod is kept");
-    for (const bool replace : {false, true}) {
-        options.replace = replace;
-        fs::remove_all(out);
-        write(out / "second.bin", "2");
-        check(!place_mod(out, bind, options), "refreshing a translation makes no .old");
-        check(has("bind/second.bin") && has("bind/translation.txt") && !has("bind/first.bin"), "the translation is refreshed");
-        check(has("bind.old/mod.bin") && !has("bind.previous") && !has("bind.new"), "the replaced mod is still kept");
-    }
+    options.name = "Mod";
+    check(!refused(), "a mod goes together with a translation");
 
     fs::remove_all(scratch);
     std::printf(failures ? "%d failures\n" : "translation: ok\n", failures);

@@ -8,10 +8,11 @@
 //   {"event":"log","line":"..."}
 //   {"event":"update","version":"0.4.1","page":"https://github.com/..."}
 //   {"event":"translation","id":"...","language":"...","team":"...","version":"...","page":"..."}
+//   {"event":"mod","id":"...","name":"...","translation":""}
 //   {"event":"done","ok":true,"output":"..."}  /  {"event":"done","ok":false,"error":"..."}
 //
-// Modes: build, import-save, export-save, install-texture-pack, install-mod, check-update,
-// list-translations.
+// Modes: build, import-save, export-save, install-texture-pack, install-mod, list-mods,
+// arrange-mods, check-update, list-translations.
 // Every run that gets past option parsing starts with `start` and ends with
 // `done`. No network or file code here, so it can be unit-tested.
 #include <optional>

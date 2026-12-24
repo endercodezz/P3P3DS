@@ -18,6 +18,9 @@ using profile::Translation;
 // nullptr when the catalog has no such id.
 const Translation *find_translation(std::string_view id);
 
+// "Language version (team)".
+std::string translation_title(const Translation &t);
+
 struct TranslationFiles {
     std::filesystem::path mod;         // the folder for install_mod
     std::filesystem::path eboot_patch; // empty when the translation has none
