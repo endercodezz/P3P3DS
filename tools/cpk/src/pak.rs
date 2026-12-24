@@ -135,22 +135,78 @@ fn stem(name: &[u8]) -> &[u8] {
     }
 }
 
+/// Names inside a container can start with `../`: a mod folder leaves that out.
+fn without_parents(mut name: &[u8]) -> &[u8] {
+    while let Some(rest) = name.strip_prefix(b"../") {
+        name = rest;
+    }
+    name
+}
+
+/// The texture `name` (without `.tmx`) of a sprite file: where its bytes are.
+/// SPR0: a tag at 8, the texture count at 20, the offset of a table of (type,
+/// offset) pairs at 24. A TMX0 texture has its size at 4, its tag at 8 and its
+/// name, 28 bytes, at 0x24.
+fn sprite_texture(sprite: &[u8], name: &[u8]) -> Option<std::ops::Range<usize>> {
+    const TMX_HEADER: usize = 0x40;
+    if sprite.len() < 32 || &sprite[8..12] != b"SPR0" {
+        return None;
+    }
+    let count = usize::from(u16::from_le_bytes([sprite[20], sprite[21]]));
+    let table = le_u32(sprite, 24) as usize;
+    let table = sprite.get(table..table.checked_add(count * 8)?)?;
+    for pair in table.as_chunks::<8>().0 {
+        let start = le_u32(pair, 4) as usize;
+        let header = sprite.get(start..start.checked_add(TMX_HEADER)?)?;
+        let end = start.checked_add(le_u32(header, 4) as usize)?;
+        if &header[8..12] != b"TMX0" || end < start + TMX_HEADER || end > sprite.len() {
+            return None;
+        }
+        let own = &header[0x24..TMX_HEADER];
+        let own = &own[..own.iter().position(|&b| b == 0).unwrap_or(own.len())];
+        if !own.is_empty() && own.eq_ignore_ascii_case(name) {
+            return Some(start..end);
+        }
+    }
+    None
+}
+
+/// A sprite file with one texture replaced in place. Only a texture of the same
+/// size fits: the sprites' coordinates and the file's offsets stay as they are.
+fn replace_in_sprite(sprite: &[u8], path: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    let dot = path.len().checked_sub(4)?;
+    if !path[dot..].eq_ignore_ascii_case(b".tmx") || data.get(8..12) != Some(b"TMX0") {
+        return None;
+    }
+    let place = sprite_texture(sprite, &path[..dot])?;
+    if place.len() != data.len() {
+        return None;
+    }
+    let mut out = sprite.to_vec();
+    out[place].copy_from_slice(data);
+    Some(out)
+}
+
 /// `container` with the file at `path` replaced, or None when no file answers to
 /// it. A path enters a nested container through a folder named after it, as in
-/// mod managers: `panel/a.tmx` for `a.tmx` in `panel.bin`.
+/// mod managers: `panel/a.tmx` for `a.tmx` in `panel.bin`. A sprite file (.spr) is
+/// such a container of its textures.
 pub fn replace(container: &[u8], path: &[u8], data: &[u8]) -> Result<Option<Vec<u8>>> {
+    if let Some(sprite) = replace_in_sprite(container, path, data) {
+        return Ok(Some(sprite));
+    }
     let Some(pak) = parse(container) else {
         return Ok(None);
     };
     if let Some(index) = pak
         .entries
         .iter()
-        .position(|entry| entry.name.eq_ignore_ascii_case(path))
+        .position(|entry| without_parents(entry.name).eq_ignore_ascii_case(path))
     {
         return build(&pak, index, data).map(Some);
     }
     for (index, entry) in pak.entries.iter().enumerate() {
-        let prefix = stem(entry.name);
+        let prefix = stem(without_parents(entry.name));
         if path.len() <= prefix.len() || path[prefix.len()] != b'/' {
             continue;
         }
@@ -215,6 +271,64 @@ mod tests {
         let nested = parse(parsed.entries[0].data).unwrap();
         assert_eq!(nested.entries[0].data, b"longer data");
         assert_eq!(nested.entries[1].data, b"yy");
+    }
+
+    fn texture(name: &[u8], size: usize, fill: u8) -> Vec<u8> {
+        let mut out = vec![fill; size];
+        out[..0x40].fill(0);
+        out[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+        out[8..12].copy_from_slice(b"TMX0");
+        out[0x24..0x24 + name.len()].copy_from_slice(name);
+        out
+    }
+
+    fn sprite(textures: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![0u8; 32 + textures.len() * 8];
+        out[8..12].copy_from_slice(b"SPR0");
+        out[20..22].copy_from_slice(&(textures.len() as u16).to_le_bytes());
+        out[24..28].copy_from_slice(&32u32.to_le_bytes());
+        for (index, data) in textures.iter().enumerate() {
+            let start = (out.len() as u32).to_le_bytes();
+            out[36 + index * 8..40 + index * 8].copy_from_slice(&start);
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    #[test]
+    fn a_texture_of_a_sprite_file_is_replaced_in_place() {
+        let textures = [texture(b"menu", 80, 1), texture(b"help", 96, 2)];
+        let mut outer = Vec::new();
+        long_file(&mut outer, b"../../design/title.spr", &sprite(&textures));
+        long_file(&mut outer, b"last.bin", b"last");
+
+        let new = texture(b"help", 96, 3);
+        let out = replace(&outer, b"design/title/HELP.tmx", &new)
+            .unwrap()
+            .unwrap();
+        let mut expected = Vec::new();
+        let swapped = [textures[0].clone(), new];
+        long_file(&mut expected, b"../../design/title.spr", &sprite(&swapped));
+        long_file(&mut expected, b"last.bin", b"last");
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn a_sprite_file_refuses_other_sizes_names_and_broken_offsets() {
+        let good = sprite(&[texture(b"menu", 80, 1)]);
+        let same = texture(b"menu", 80, 2);
+        assert!(replace(&good, b"menu.tmx", &same).unwrap().is_some());
+        let larger = texture(b"menu", 96, 2);
+        assert_eq!(replace(&good, b"menu.tmx", &larger), Ok(None));
+        assert_eq!(replace(&good, b"help.tmx", &same), Ok(None));
+        assert_eq!(replace(&good, b"menu.bmd", &same), Ok(None));
+        assert_eq!(replace(&good, b"menu.tmx", &[0; 80]), Ok(None));
+        for at in [24, 36, 44] {
+            let mut broken = good.clone();
+            broken[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert_eq!(replace(&broken, b"menu.tmx", &same), Ok(None));
+        }
+        assert_eq!(replace(&good[..100], b"menu.tmx", &same), Ok(None));
     }
 
     #[test]
