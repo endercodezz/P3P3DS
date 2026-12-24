@@ -815,15 +815,15 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
         case 2u: expression = "-vfpu_s[i]"; break;
         case 4u: expression = "vfpu_s[i] <= 0.0f ? 0.0f : (vfpu_s[i] > 1.0f ? 1.0f : vfpu_s[i])"; break;
         case 5u: expression = "vfpu_s[i] < -1.0f ? -1.0f : (vfpu_s[i] > 1.0f ? 1.0f : vfpu_s[i])"; break;
-        case 16u: expression = "1.0f / vfpu_s[i]"; break;
-        case 17u: expression = "1.0f / std::sqrt(vfpu_s[i])"; break;
+        case 16u: expression = "vfpu_rcp(vfpu_s[i])"; break;
+        case 17u: expression = "vfpu_rsq(vfpu_s[i])"; break;
         case 18u: expression = "vfpu_sin(vfpu_s[i])"; break;
         case 19u: expression = "vfpu_cos(vfpu_s[i])"; break;
         case 20u: expression = "std::exp2(vfpu_s[i])"; break;
         case 21u: expression = "std::log2(vfpu_s[i])"; break;
-        case 22u: expression = "std::fabs(std::sqrt(vfpu_s[i]))"; break;
-        case 23u: expression = "std::asin(vfpu_s[i]) * 0.63661977236758134308f"; break;
-        case 24u: expression = "-1.0f / vfpu_s[i]"; break;
+        case 22u: expression = "vfpu_sqrt(vfpu_s[i])"; break;
+        case 23u: expression = "vfpu_asin(vfpu_s[i])"; break;
+        case 24u: expression = "vfpu_nrcp(vfpu_s[i])"; break;
         case 26u: expression = "vfpu_nsin(vfpu_s[i])"; break;
         default: expression = "1.0f / std::exp2(vfpu_s[i])"; break;
         }

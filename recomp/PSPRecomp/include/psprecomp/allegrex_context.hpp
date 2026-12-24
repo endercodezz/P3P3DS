@@ -1,5 +1,6 @@
 #pragma once
 
+#include "psprecomp/vfpu_arith.hpp" // P3P3DS
 #include "psprecomp/vfpu_trig.hpp" // P3P3DS
 
 #include <array>
