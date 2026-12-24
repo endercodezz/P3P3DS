@@ -386,8 +386,8 @@ ListRun run_lists(bool on_worker) {
     put(0x08811000u,{0x21000001u,0x22000001u,0x04060004u,0x0B000000u});
     // C: built in two steps behind a stall address.
     put(0x08813000u,{0x1200011Cu,0x01830000u,0x04030003u,0x3C000000u,0x3D3F8000u,0x04040006u,0x0F000009u,0x0C000000u});
-    // S: SIGNAL suspend, a draw, SIGNAL continue, SIGNAL pause (no handler call), FINISH.
-    put(0x08815000u,{0x10080000u,0x1200019Cu,0x01820000u,0x0E010011u,0x0C000000u,0x04030003u,0x0E020022u,0x0C000000u,0x0E030033u,0x0C000000u,
+    // S: SIGNAL suspend, a draw, SIGNAL continue, FINISH.
+    put(0x08815000u,{0x10080000u,0x1200019Cu,0x01820000u,0x0E010011u,0x0C000000u,0x04030003u,0x0E020022u,0x0C000000u,
                      0x0F000044u,0x0C000000u});
     // D: RET with an empty call stack stops the run.
     put(0x08814000u,{0x0B000000u});
@@ -412,7 +412,7 @@ ListRun run_lists(bool on_worker) {
     CHECK(g.sync(r,0,0,true)==0);
     status(s);
     CHECK(std::vector<std::uint32_t>(g_finish_log.begin()+static_cast<std::ptrdiff_t>(before),g_finish_log.end())==
-          (std::vector<std::uint32_t>{0x51600011u,0x08815014u,0x51600022u,0x08815020u,0x44u,0x08815030u}));
+          (std::vector<std::uint32_t>{0x51600011u,0x08815014u,0x51600022u,0x08815020u,0x44u,0x08815028u}));
     g_finish_log.resize(before);
     const int d=g.enqueue_list(r,0x08814000u,0,cb,0);
     g.sync(r,0,1,true);
@@ -460,6 +460,20 @@ int main() {
         CHECK(c.gpr[2]==0 && k.threads().vblank_count()==8u);
         r.invoke_import("sceDisplay",0xDBA6C4C4,c); CHECK(std::abs(c.fpr[0]-59.94006f)<0.001f);
         r.invoke_import("sceDisplay",0x7ED59BC4,c); CHECK(c.gpr[2]==0);
+    }
+    {
+        // What the game never does stops the run instead of going on wrongly (#11).
+        for(const auto nid:{0xB448EC0Du,0x4C06E472u,0x1C0D95A6u}) {
+            psprecomp::Runtime r; p3p3ds::KernelState k; register_all_hle_modules(r,k);
+            r.invoke_import("sceGe_user",nid,r.cpu());
+            CHECK(r.stopped() && r.stop_reason().find("requires implementation")!=std::string::npos);
+        }
+        for(const auto signal:{0x0E000001u,0x0E030033u,0x0E100001u}) {
+            psprecomp::Runtime r; GeManager g; auto &m=r.memory(); const unsigned a=0x08802000;
+            unsigned at=a; for(const auto w:{signal,0x0C000000u,0x0F000000u,0x0C000000u}) { m.store32(at,w); at+=4; }
+            g.enqueue_list(r,a,0,-1,0);
+            CHECK(r.stopped() && r.stop_reason().find("GE SIGNAL behaviour unsupported")!=std::string::npos);
+        }
     }
     {
         // state_version moves only when the render state really changes (#158):

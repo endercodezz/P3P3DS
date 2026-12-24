@@ -69,7 +69,7 @@ std::int32_t GeManager::set_callback(psprecomp::GuestMemory &mem, std::uint32_t 
     return id;
 }
 std::int32_t GeManager::unset_callback(int id) { return callbacks_.erase(id)?0:invalid_id; }
-std::int32_t GeManager::enqueue_list(psprecomp::Runtime &rt, std::uint32_t start, std::uint32_t stall, int cb, std::uint32_t opt, bool head) {
+std::int32_t GeManager::enqueue_list(psprecomp::Runtime &rt, std::uint32_t start, std::uint32_t stall, int cb, std::uint32_t opt) {
     settle(rt);
     if (((start|stall)&3) || !rt.memory().contains(start,4)) return invalid_pointer;
     if (cb>=0 && !callbacks_.contains(cb)) return invalid_id;
@@ -96,12 +96,12 @@ std::int32_t GeManager::enqueue_list(psprecomp::Runtime &rt, std::uint32_t start
     GeListInfo list; list.id=id; list.list_address=start; list.pc=start&0x0FFFFFFF;
     list.stall_address=stall&0x0FFFFFFF; list.callback_id=cb; list.opt_param=opt;
     list.context_address=context; list.stack_count=stack_count; list.stack_address=stack;
-    lists_.emplace(id,list); head ? queue_.push_front(id) : queue_.push_back(id);
+    lists_.emplace(id,list); queue_.push_back(id);
     rt.event("ge_enqueue", {{"list",static_cast<unsigned>(id)}, {"start",start}, {"stall",stall}, {"callback",static_cast<std::uint32_t>(cb)}});
     if (rt.frontier_diagnostics) std::cout << "[GE ENQUEUE] id=" << id << " start=" << psprecomp::hex32(start)
               << " stall=" << psprecomp::hex32(stall) << " cb=" << cb
               << " context=" << psprecomp::hex32(context) << " stacks=" << stack_count
-              << " stack=" << psprecomp::hex32(stack) << (head?" head":"") << "\n";
+              << " stack=" << psprecomp::hex32(stack) << "\n";
     if(list_worker_) post_lists(rt); else pump(rt);
     if(host_profile().enabled && enqueue_end_==0) enqueue_end_=profile_now(host_profile());
     return id;
@@ -376,9 +376,10 @@ void GeManager::execute(psprecomp::Runtime &rt, GeListInfo &l, std::uint32_t wor
     case 0x0B:
         if(l.call_stack.empty()) { fail(rt,"GE RET with empty call stack"); return; }
         l.pc=l.call_stack.back().first; state_.offset=l.call_stack.back().second; l.call_stack.pop_back(); return;
-    case 0x0E: { // SIGNAL: behaviours 1-3 call the signal handler (pspge.h PSP_GE_SIGNAL_HANDLER_*)
+    case 0x0E: { // SIGNAL: behaviours 1-2 call the signal handler (pspge.h PSP_GE_SIGNAL_HANDLER_*)
+        // 3 pauses the list until sceGeContinue, 0x10-0x12 jump and call: the game builds none of them (#11).
         const auto behaviour=arg>>16;
-        if(behaviour<1 || behaviour>3) { fail(rt,"GE SIGNAL behaviour unsupported "+psprecomp::hex32(word)); return; }
+        if(behaviour<1 || behaviour>2) { fail(rt,"GE SIGNAL behaviour unsupported "+psprecomp::hex32(word)); return; }
         l.signal=arg;
         if(!on_worker_) rt.event("ge_signal",{{"list",static_cast<std::uint32_t>(l.id)},{"behaviour",behaviour},{"value",arg&0xFFFF}});
         break;
@@ -503,8 +504,7 @@ void GeManager::pump(psprecomp::Runtime &rt) {
                 if(l.previous==0x0E) {
                     l.previous=op;
                     // 1 (suspend) and 2 (continue) call the handler here; both resume the list by themselves.
-                    // [UNVERIFIED] 3 (pause until sceGeContinue) is not modelled: the list goes on without its handler.
-                    if((l.signal>>16)<=2u) raise_callback(rt,l,true);
+                    raise_callback(rt,l,true);
                     if(halted(rt) || queue_.empty() || queue_.front()!=id) break; // the handler ran lists
                     continue;
                 }
@@ -535,12 +535,15 @@ void register_ge_module(psprecomp::Runtime &runtime, KernelState &kernel) {
     runtime.register_hle("sceGe_user",0x1F6752ADu,[&kernel](auto &,auto &c){c.set_gpr(2,kernel.ge().edram_size());});
     runtime.register_hle("sceGe_user",0xA4FC06A4u,[&kernel](auto &r,auto &c){kernel.ge().settle(r); c.set_gpr(2,kernel.ge().set_callback(r.memory(),c.gpr[4]));});
     runtime.register_hle("sceGe_user",0x05DB22CEu,[&kernel](auto &r,auto &c){kernel.ge().settle(r); c.set_gpr(2,kernel.ge().unset_callback(c.gpr[4]));});
-    for(auto nid:{0xAB49E76Au,0x1C0D95A6u}) runtime.register_hle("sceGe_user",nid,[&kernel,nid](auto &r,auto &c){
-        c.set_gpr(2,kernel.ge().enqueue_list(r,c.gpr[4],c.gpr[5],static_cast<int>(c.gpr[6]),c.gpr[7],nid==0x1C0D95A6u));});
+    runtime.register_hle("sceGe_user",0xAB49E76Au,[&kernel](auto &r,auto &c){
+        c.set_gpr(2,kernel.ge().enqueue_list(r,c.gpr[4],c.gpr[5],static_cast<int>(c.gpr[6]),c.gpr[7]));});
     runtime.register_hle("sceGe_user",0xE0D68148u,[&kernel](auto &r,auto &c){c.set_gpr(2,kernel.ge().update_stall(r,c.gpr[4],c.gpr[5]));});
     runtime.register_hle("sceGe_user",0x03444EB4u,[&kernel](auto &r,auto &c){c.set_gpr(2,kernel.ge().sync(r,c.gpr[4],c.gpr[5]));});
     runtime.register_hle("sceGe_user",0xB287BD61u,[&kernel](auto &r,auto &c){c.set_gpr(2,kernel.ge().sync(r,0,c.gpr[4],true));});
-    for(auto nid:{0xB448EC0Du,0x4C06E472u}) runtime.register_hle("sceGe_user",nid,[](auto &r,auto &){r.stop("GE break/continue requires implementation");});
+    // sceGeBreak, sceGeContinue and sceGeListEnQueueHead, whose list waits paused for sceGeContinue
+    // (uOFW src/kd/ge/ge.c). Their libgu wrappers have no caller in the executable, and its one
+    // sceGuSendList (0x08B14420) queues at the tail (#11).
+    for(auto nid:{0xB448EC0Du,0x4C06E472u,0x1C0D95A6u}) runtime.register_hle("sceGe_user",nid,[](auto &r,auto &){r.stop("GE break/continue/enqueue at head requires implementation");});
     // sceGeGetCmd(cmd) / sceGeGetMtx(id, out): uOFW src/kd/ge/ge.c (sceGeGetCmd,
     // sceGeGetMtx); out-of-range index -> SCE_ERROR_INVALID_INDEX (0x80000102).
     // P3P reads them for the battle-transition effect (first Shadow, New 3DS).

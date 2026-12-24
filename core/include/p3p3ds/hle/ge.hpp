@@ -41,7 +41,7 @@ public:
     static constexpr std::uint32_t kEdramBase=0x04000000u, kEdramSize=0x00200000u;
     std::uint32_t edram_base() const { return kEdramBase; }
     std::uint32_t edram_size() const { return kEdramSize; }
-    std::int32_t enqueue_list(psprecomp::Runtime &, std::uint32_t, std::uint32_t, int, std::uint32_t, bool head=false);
+    std::int32_t enqueue_list(psprecomp::Runtime &, std::uint32_t, std::uint32_t, int, std::uint32_t);
     std::int32_t update_stall(psprecomp::Runtime &, int, std::uint32_t);
     std::int32_t sync(psprecomp::Runtime &, int id, int mode, bool all=false);
     void pump(psprecomp::Runtime &);
