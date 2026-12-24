@@ -64,6 +64,7 @@ internal sealed partial class LauncherWindow : Window
     // What the open page updates when the SD card field changes.
     Action? cardChanged;
     CancellationTokenSource? reading;
+    Task listing = Task.CompletedTask;
     readonly Updates updates;
     bool swapping;
     readonly bool reopened;
@@ -298,12 +299,10 @@ internal sealed partial class LauncherWindow : Window
                 progress.Value = fraction;
                 status.Text = T("Seconds", step, fraction);
             }, token);
-            if (request.Kind is TaskKind.Mod or TaskKind.Textures)
-                try { Installed.Remember(config.Sd, request.Kind == TaskKind.Mod ? "mods/bind" : "textures", request.Source); }
+            // Mods and translations are named by the Builder.
+            if (request.Kind == TaskKind.Textures)
+                try { Installed.Remember(config.Sd, "textures", request.Source); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // only its name is lost
-            if (request.Kind == TaskKind.Build && translations?.FirstOrDefault(t => t.Id == config.Translation) is { } translation)
-                try { Installed.Remember(config.Sd, "mods/bind", translation.Title); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             Done(T("Finished", result.Output));
         }
         if (install)
@@ -348,6 +347,8 @@ internal sealed partial class LauncherWindow : Window
         try
         {
             Navigate(CurrentPage);
+            reading?.Cancel();
+            await listing;
             await action(cts.Token);
             progress.Value = 1;
         }

@@ -169,4 +169,7 @@
   <data name="TranslationLeft" xml:space="preserve"><value>The SD card still has the files of a translation. Remove them on the Mods page to play in English.</value></data>
   <data name="TranslationGone" xml:space="preserve"><value>This Builder does not have the translation you chose ({0}): the original is selected now.</value></data>
   <data name="NoTranslations" xml:space="preserve"><value>The list of translations is not available: {0}</value></data>
+  <data name="Raise" xml:space="preserve"><value>Move up</value></data>
+  <data name="ModOrder" xml:space="preserve"><value>When two mods change the same file, the upper one wins.</value></data>
+  <data name="ListLater" xml:space="preserve"><value>Shown when the task ends.</value></data>
 </root>

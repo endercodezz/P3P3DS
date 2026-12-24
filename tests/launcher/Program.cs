@@ -24,6 +24,17 @@ if (args.Contains("--progress-json"))
         Console.WriteLine("""{"event":"done","ok":true,"output":""}""");
         return 0;
     }
+    // The mods of the stand-in are the lines "<id> <name>" of a file on the card.
+    var mods = args.Contains("--sd") ? Path.Combine(args[Array.IndexOf(args, "--sd") + 1], "stand-in mods.txt") : "";
+    if (args.Contains("--list-mods") || args.Contains("--arrange-mods"))
+    {
+        var known = File.Exists(mods) ? File.ReadAllLines(mods).Select(l => l.Split(' ', 2)).ToList() : [];
+        if (args.Contains("--arrange-mods"))
+            File.WriteAllLines(mods, args[Array.IndexOf(args, "--arrange-mods") + 1].Split(',').Select(id => string.Join(' ', known.Single(m => m[0] == id))));
+        else foreach (var m in known) Console.WriteLine($$"""{"event":"mod","id":"{{m[0]}}","name":"{{m[1]}}","translation":""}""");
+        Console.WriteLine("""{"event":"done","ok":true,"output":""}""");
+        return 0;
+    }
     Console.WriteLine("""{"event":"progress","fraction":0.5,"step":"Test","eta_seconds":10}""");
     if (args.Contains("--import-save")) Thread.Sleep(20000);
     if (args.Contains("--install-mod"))
@@ -250,6 +261,7 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     window.Navigate(Screen.Home);
     Assert(window.CurrentPage == Screen.Home);
 
+    static bool Says(LauncherWindow w, string text) => w.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
     // Installed mods (#242): listed with name and size, removed on the second click, nothing else touched.
     var game = Path.Combine(scratch, "p3p3ds");
     var bind = Path.Combine(game, "mods", "bind");
@@ -287,10 +299,55 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     Assert(!Directory.Exists(bind) && !File.Exists(bind + ".name"));
     Assert(Directory.Exists(bind + ".old") && File.Exists(Path.Combine(game, "mods", "mod2.cpk")) && File.Exists(Path.Combine(game, "mods", "other.txt")));
 
+    // Several mods in mods/bind (#274): one row each, the top one first; the Builder removes one
+    // and changes the order; the last one goes without it.
+    {
+        var order = Path.Combine(scratch, "stand-in mods.txt");
+        var packages = Path.Combine(game, "mods", "packages");
+        File.WriteAllLines(order, ["a1 Lower mod", "b2 Upper mod"]);
+        Directory.CreateDirectory(bind);
+        File.WriteAllText(Path.Combine(bind, "x.bin"), "x");
+        foreach (var id in new[] { "a1", "b2" })
+        {
+            Directory.CreateDirectory(Path.Combine(packages, id, "files"));
+            File.WriteAllText(Path.Combine(packages, id, "files", "x.bin"), id);
+        }
+        File.Delete(Path.Combine(game, "mods", "mod2.cpk"));
+        List<string> Names() => [.. window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text ?? "").Where(t => t.EndsWith(" mod") && t.Contains("er "))];
+        bool Idle() => !stop.IsVisible;
+        List<Avalonia.Controls.Button> Raisers() => [.. window.GetLogicalDescendants().OfType<Avalonia.Controls.Button>().Where(b => b.Content as string == Strings.T("Raise"))];
+        window.Navigate(Screen.Saves);
+        window.Navigate(Screen.Mods);
+        clock.Restart();
+        Until(() => Removers().Count == 2);
+        Assert(Names().SequenceEqual(["Upper mod", "Lower mod"]) && Raisers().Count == 1 && Says(window, Strings.T("ModOrder")));
+        using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
+            frame.Save(Path.Combine(output, "mods.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        Click(Raisers()[0]);
+        Until(() => Idle() && Names().SequenceEqual(["Lower mod", "Upper mod"]));
+        Assert(File.ReadAllLines(order).SequenceEqual(["b2 Upper mod", "a1 Lower mod"]));
+        var last = Removers()[1];
+        Click(last);
+        Assert(Names().Count == 2);
+        Click(last);
+        Until(() => Idle() && Names().SequenceEqual(["Lower mod"]) && Removers().Count == 1);
+        Assert(File.ReadAllLines(order).SequenceEqual(["a1 Lower mod"]) && Directory.Exists(bind) && Raisers().Count == 0);
+        // A folder the Builder cannot describe is one entry.
+        File.WriteAllLines(order, [" mods/bind"]);
+        window.Navigate(Screen.Saves);
+        window.Navigate(Screen.Mods);
+        Until(() => Removers().Count == 1 && Names().Count == 0);
+        var only = Removers()[0];
+        Click(only);
+        Click(only);
+        Until(() => Says(window, Strings.T("Removed")) && Removers().Count == 0);
+        Assert(!Directory.Exists(bind) && !Directory.Exists(packages) && File.Exists(Path.Combine(game, "mods", "other.txt")));
+        File.Delete(order);
+    }
+
     // Translations (#180): the list comes from the Builder; a choice asks for the package and
     // changes the build; back to the original, files left on the card are pointed out.
     Avalonia.Controls.ComboBox Picker() => window.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
-    static bool Says(LauncherWindow w, string text) => w.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
     bool Shown(string key) => window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == Strings.T(key)).IsEffectivelyVisible;
     s.Translation = "gone"; // of an older Builder
     clock.Restart();

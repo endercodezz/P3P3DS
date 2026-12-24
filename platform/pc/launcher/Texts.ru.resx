@@ -169,4 +169,7 @@
   <data name="TranslationLeft" xml:space="preserve"><value>На SD-карте остались файлы перевода. Удалите их на странице «Моды», чтобы играть на английском.</value></data>
   <data name="TranslationGone" xml:space="preserve"><value>В этом Builder нет выбранного перевода ({0}): теперь выбран оригинал.</value></data>
   <data name="NoTranslations" xml:space="preserve"><value>Список переводов недоступен: {0}</value></data>
+  <data name="Raise" xml:space="preserve"><value>Выше</value></data>
+  <data name="ModOrder" xml:space="preserve"><value>Если два мода меняют один файл, действует верхний.</value></data>
+  <data name="ListLater" xml:space="preserve"><value>Появится, когда задача закончится.</value></data>
 </root>

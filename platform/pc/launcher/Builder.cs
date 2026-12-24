@@ -78,7 +78,7 @@ internal sealed class Settings
 [JsonSerializable(typeof(Settings))]
 internal sealed partial class SettingsJson : JsonSerializerContext;
 
-internal enum TaskKind { Build, Import, Export, Mod, Textures, Translations }
+internal enum TaskKind { Build, Import, Export, Mod, Textures, Translations, Mods, Arrange }
 
 // One entry of the Builder's --list-translations.
 internal sealed record Translation(string Id, string Language, string Team, string Version, string Page)
@@ -86,9 +86,16 @@ internal sealed record Translation(string Id, string Language, string Team, stri
     internal string Title => $"{Language} {Version} · {Team}";
 }
 
+// One entry of --list-mods, the lowest first. Without an id: mods/bind was not made by this Builder.
+internal sealed record ModPackage(string Id, string Name);
+
+// Arrange: Source holds the ids of the mods to keep, the lowest first, joined by commas.
 internal sealed record Request(TaskKind Kind, string Source = "", string Destination = "",
     bool Replace = false, int Size = Product.DefaultTextureSize)
 {
+    // Lists run beside a task, which owns the log.
+    internal bool Lists => Kind is TaskKind.Translations or TaskKind.Mods;
+
     static string Required(string path, string name) =>
         Path.IsPathFullyQualified(path) ? path : throw new ArgumentException(T("PathRequired", name));
 
@@ -100,6 +107,9 @@ internal sealed record Request(TaskKind Kind, string Source = "", string Destina
     {
         List<string> args = ["--cli", "--progress-json", "--no-update-check"];
         if (Kind == TaskKind.Translations) return [.. args, "--list-translations"];
+        if (Kind == TaskKind.Mods) return [.. args, "--list-mods", "--sd", Required(s.Sd, "SD")];
+        if (Kind == TaskKind.Arrange)
+            return [.. args, "--arrange-mods", Source, "--iso", Required(s.Iso, "ISO"), "--sd", Required(s.Sd, "SD"), "--work", Required(s.Cache, T("Cache"))];
         if (Kind is TaskKind.Build or TaskKind.Mod)
             args.AddRange(["--iso", Required(s.Iso, "ISO")]);
         if (Kind == TaskKind.Build)
@@ -145,6 +155,7 @@ internal sealed class Protocol
     internal string? Version, Latest, Output, Error;
     internal bool Complete;
     internal readonly List<Translation> Translations = [];
+    internal readonly List<ModPackage> Mods = [];
 
     // The Builder speaks English; its steps and the errors a user can fix are translated here.
     // A step of another Builder version is shown as it came. The launcher tests compare this
@@ -194,6 +205,9 @@ internal sealed class Protocol
                 Translations.Add(new(Field("id") ?? throw new InvalidDataException(T("BadEvent")), Field("language") ?? "",
                     Field("team") ?? "", Field("version") ?? "", Field("page") ?? ""));
                 break;
+            case "mod":
+                Mods.Add(new(Field("id") ?? throw new InvalidDataException(T("BadEvent")), Field("name") ?? ""));
+                break;
             case "update": Latest = Field("version"); break;
             case "done":
                 Complete = true;
@@ -237,8 +251,7 @@ internal static class Builder
             WorkingDirectory = Settings.Data
         };
         foreach (var arg in args) info.ArgumentList.Add(arg);
-        // Listing runs beside a task, which owns the log.
-        using var log = request.Kind == TaskKind.Translations ? StreamWriter.Null : Settings.OpenLog();
+        using var log = request.Lists ? StreamWriter.Null : Settings.OpenLog();
         await log.WriteLineAsync($"{DateTime.Now:g} • {request.Kind}");
         using var process = Process.Start(info) ?? throw new IOException(T("LaunchError"));
         void Kill()
