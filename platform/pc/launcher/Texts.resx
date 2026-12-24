@@ -107,7 +107,7 @@
   <data name="ModSection" xml:space="preserve"><value>Mod or translation</value></data>
   <data name="ConsoleSection" xml:space="preserve"><value>Console over Wi-Fi</value></data>
   <data name="ConsoleAddress" xml:space="preserve"><value>Console address  /  ftpd shows it</value></data>
-  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi as this computer. The game image is sent once: over Wi-Fi it takes long, copying to the SD card is faster.</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi as this computer. The game image is sent once: over Wi-Fi it takes long, copying to the SD card is faster. Mods, textures and a translation's files in the folder chosen above are sent too when they changed.</value></data>
   <data name="SendGame" xml:space="preserve"><value>Send to the console</value></data>
   <data name="GetFtpd" xml:space="preserve"><value>Get ftpd</value></data>
   <data name="Sending" xml:space="preserve"><value>Sending to the console…</value></data>

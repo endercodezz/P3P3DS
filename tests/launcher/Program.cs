@@ -417,6 +417,7 @@ File.WriteAllText(s.Target, "build");
     File.WriteAllText(s.Iso, "the image");
     File.WriteAllText(s.Target, "first");
     const string game = "/3ds/p3p3ds.3dsx", disc = "/p3p3ds/test image.iso";
+    File.Delete(Path.Combine(s.Sd, "p3p3ds", "mods", "mod2.cpk")); // of the tests above
     using var console = new FakeFtpd();
     s.Console = console.Address;
     var steps = new List<double>();
@@ -441,6 +442,85 @@ File.WriteAllText(s.Target, "build");
     console.Lose = 0;
     await Ftp.SendGame(s, true, _ => { }, default);
     Assert(console.Text(disc) == "another image");
+    // Mod layers and textures go along (#272): the same files as the folder, only when they differ,
+    // and whatever breaks, the console keeps a whole folder.
+    {
+        const string bind = "/p3p3ds/mods/bind";
+        var local = Path.Combine(s.Sd, "p3p3ds", "mods", "bind");
+        var layer = Path.Combine(s.Sd, "p3p3ds", "mods", "mod2.cpk");
+        var textures = Path.Combine(s.Sd, "p3p3ds", "textures");
+        void Put(string name, string text)
+        {
+            var path = Path.Combine(local, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+        bool Holds(params string[] files) => console.Under(bind).Where(f => !f.Contains("/.sent-")).Select(f => f[(bind.Length + 1)..] + "=" + console.Text(f)).SequenceEqual(files)
+            && console.Under(bind).Count(f => f.Contains("/.sent-")) == 1;
+        bool Clean() => !console.Folders.Concat(console.Files.Keys).Any(f => f.Contains(".new-") || f.Contains(".partial") || f.Contains(".previous"));
+        Task Send(bool replace = false, CancellationToken token = default) => Ftp.SendGame(s, replace, steps.Add, token);
+        Put("data/deep/er/b.bin", "bbb");
+        Put("data/a.bin", "aa");
+        Put("empty.bin", "");
+        Put("translation.txt", "ru");
+        Directory.CreateDirectory(textures);
+        File.WriteAllText(Path.Combine(textures, "index.bin"), "index");
+        steps.Clear();
+        await Send();
+        Assert(Holds("data/a.bin=aa", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && Clean());
+        Assert(console.Text("/p3p3ds/textures/index.bin") == "index" && Math.Abs(steps[^1] - 1) < 1e-9);
+        // Unchanged: only the homebrew is sent.
+        int before = console.Stored;
+        await Send();
+        Assert(console.Stored == before + 1);
+        // The connection breaks in the middle: the old folder stays whole, the next try goes on.
+        Put("data/a.bin", "AA");
+        Put("data/c.bin", "c");
+        console.BreakAfter = 3;
+        try { await Send(); Assert(false); }
+        catch (IOException) { }
+        Assert(Holds("data/a.bin=aa", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && !Clean());
+        before = console.Stored;
+        await Send();
+        Assert(Holds("data/a.bin=AA", "data/c.bin=c", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && Clean());
+        Assert(console.Stored == before + 5); // three files, the marker, the homebrew
+        // Cancelled, then other content: what was left of the first is not mixed in.
+        Put("data/c.bin", "d");
+        using (var stop = new CancellationTokenSource())
+            try { await Ftp.SendGame(s, false, _ => stop.Cancel(), stop.Token); Assert(false); }
+            catch (OperationCanceledException) { }
+        Assert(Holds("data/a.bin=AA", "data/c.bin=c", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru"));
+        File.Delete(Path.Combine(local, "data", "a.bin"));
+        await Send();
+        Assert(Holds("data/c.bin=d", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && Clean());
+        // A folder the launcher did not send needs permission and stays as .old.
+        console.Files.Remove(console.Under(bind).Single(f => f.Contains("/.sent-")));
+        console.Files[bind + "/mine.bin"] = [1];
+        before = console.Stored;
+        try { await Send(); Assert(false); }
+        catch (IOException ex) { Assert(ex.Message == Strings.T("Conflict", bind)); }
+        Assert(console.Stored == before && console.Files.ContainsKey(bind + "/mine.bin"));
+        await Send(true);
+        Assert(Holds("data/c.bin=d", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && console.Files.ContainsKey(bind + ".old/mine.bin"));
+        // A .cpk layer: by size when it was copied by hand, by content once the launcher sent it.
+        File.WriteAllText(layer, "one");
+        console.Files["/p3p3ds/mods/mod2.cpk"] = "two"u8.ToArray();
+        await Send();
+        Assert(console.Text("/p3p3ds/mods/mod2.cpk") == "two");
+        File.WriteAllText(layer, "three");
+        try { await Send(); Assert(false); }
+        catch (IOException) { }
+        await Send(true);
+        File.WriteAllText(layer, "THREE");
+        await Send();
+        Assert(console.Text("/p3p3ds/mods/mod2.cpk") == "THREE" && console.Under("/p3p3ds/mods").Count(f => f.Contains("mod2.cpk.sent-")) == 1);
+        // Nothing on the card: the console keeps what it has.
+        Directory.Delete(local, true);
+        Directory.Delete(textures, true);
+        File.Delete(layer);
+        await Send();
+        Assert(console.Files.ContainsKey(bind + "/translation.txt") && console.Files.ContainsKey("/p3p3ds/textures/index.bin") && !console.Interrupted);
+    }
     console.Password = true;
     try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
     catch (IOException ex) { Assert(ex.Message == Strings.T("ConsolePassword")); }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -96,24 +97,88 @@ internal sealed partial class Ftp : IDisposable
     // The folder may exist already; a real problem shows at the upload.
     internal Task MakeFolder(string path, CancellationToken token) => Send("MKD " + path, token);
 
+    async Task<TcpClient> OpenData(CancellationToken token)
+    {
+        await Send("PASV", token, 227);
+        var match = Passive().Match(reply);
+        if (!match.Success) throw new IOException(T("ConsoleError", reply));
+        // The console's own address, not the one in the reply.
+        int port = (byte.Parse(match.Groups[1].Value) << 8) | byte.Parse(match.Groups[2].Value);
+        var data = new TcpClient();
+        try { await Timed(t => data.ConnectAsync(server, port, t).AsTask(), token); }
+        catch { data.Dispose(); throw; }
+        return data;
+    }
+
+    internal readonly record struct Entry(bool Folder, long Size);
+
+    // What a folder holds; null when there is no such folder. The 3DS ignores the case of names.
+    internal async Task<Dictionary<string, Entry>?> List(string path, CancellationToken token)
+    {
+        var lines = new List<string>();
+        using (var data = await OpenData(token))
+        {
+            if (await Send("MLSD " + path, token, 125, 150, 550) == 550) return null;
+            transferring = true;
+            using var listing = new StreamReader(data.GetStream(), new UTF8Encoding(false));
+            for (string? line = ""; line != null;)
+            {
+                await Timed(async t => line = await listing.ReadLineAsync(t), token);
+                if (line != null) lines.Add(line);
+                if (lines.Count > Product.FtpListLimit) throw new IOException(T("ConsoleError", "MLSD"));
+            }
+        }
+        await Expect(token);
+        transferring = false;
+        if (!reply.StartsWith('2')) throw new IOException(T("ConsoleError", reply));
+        var found = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines)
+        {
+            // "Type=file;Size=12;Modify=20261225000000; the name"
+            if (line.IndexOf(' ') is not (>= 0 and var space)) continue;
+            var facts = line[..space].Split(';', StringSplitOptions.RemoveEmptyEntries).Select(f => f.Split('=', 2))
+                .Where(f => f.Length == 2).ToLookup(f => f[0], f => f[1], StringComparer.OrdinalIgnoreCase);
+            var name = line[(space + 1)..];
+            var type = facts["Type"].FirstOrDefault()?.ToLowerInvariant();
+            // Paths are built from these names: one that leaves the folder is refused.
+            if (type is not ("file" or "dir") || name is "" or "." or ".." || name.Contains('/')) continue;
+            found[name] = new(type == "dir", long.TryParse(facts["Size"].FirstOrDefault(), out long size) ? size : -1);
+        }
+        return found;
+    }
+
+    async Task RemoveFolder(string path, CancellationToken token)
+    {
+        if (await List(path, token) is not { } inside) return;
+        foreach (var (name, entry) in inside)
+            if (entry.Folder) await RemoveFolder($"{path}/{name}", token);
+            else await Send($"DELE {path}/{name}", token, 250);
+        await Send("RMD " + path, token, 250);
+    }
+
+    async Task Rename(string from, string to, CancellationToken token)
+    {
+        await Send("RNFR " + from, token, 350);
+        await Send("RNTO " + to, token, 250);
+    }
+
     // Uploads under a temporary name, checks the size and only then takes the old file's place.
     internal async Task Upload(string source, string path, Action<long> sent, CancellationToken token)
+    {
+        await using var file = File.OpenRead(source);
+        await Upload(file, path, sent, token);
+    }
+
+    async Task Upload(Stream file, string path, Action<long> sent, CancellationToken token)
     {
         var temp = path + ".partial";
         try
         {
             long size;
-            await Send("PASV", token, 227);
-            var match = Passive().Match(reply);
-            if (!match.Success) throw new IOException(T("ConsoleError", reply));
-            using (var data = new TcpClient())
+            using (var data = await OpenData(token))
             {
-                // The console's own address, not the one in the reply.
-                int port = (byte.Parse(match.Groups[1].Value) << 8) | byte.Parse(match.Groups[2].Value);
-                await Timed(t => data.ConnectAsync(server, port, t).AsTask(), token);
                 await Send("STOR " + temp, token, 125, 150);
                 transferring = true;
-                await using var file = File.OpenRead(source);
                 size = file.Length;
                 var stream = data.GetStream();
                 var block = new byte[Product.FtpBlock];
@@ -131,8 +196,7 @@ internal sealed partial class Ftp : IDisposable
             token.ThrowIfCancellationRequested();
             // The 3DS does not rename over an existing file.
             if (await Size(path, token) != null) await Send("DELE " + path, token, 250);
-            await Send("RNFR " + temp, token, 350);
-            await Send("RNTO " + path, token, 250);
+            await Rename(temp, path, token);
         }
         catch
         {
@@ -157,21 +221,146 @@ internal sealed partial class Ftp : IDisposable
     [GeneratedRegex(@"\(\d+,\d+,\d+,\d+,(2[0-4]\d|25[0-5]|1?\d?\d),(2[0-4]\d|25[0-5]|1?\d?\d)\)")]
     private static partial Regex Passive();
 
+    // A mod layer or a texture pack of the card (#272). An FTP client cannot ask ftpd for a file's
+    // hash, so a sent part carries its content's hash in the name of an empty file.
+    sealed record Part(string Path, string Hash, List<(string From, string Name)> Files, bool Folder)
+    {
+        internal const string Mark = ".sent-";
+        internal string Parent => Path[..Path.LastIndexOf('/')];
+        internal string Name => Path[(Path.LastIndexOf('/') + 1)..];
+        internal string Marker => Folder ? $"{Path}/{Mark}{Hash}" : Path + Mark + Hash;
+        // Uploads of a folder gather here, so a broken one goes on where it stopped.
+        internal string Next => $"{Path}{NextMark}{Hash}";
+        internal const string NextMark = ".new-";
+        // The console has something under this name that the launcher did not put there.
+        internal bool Foreign { get; set; }
+        internal bool Present { get; set; }
+
+        internal static Part? Read(string sd, string part, CancellationToken token)
+        {
+            var from = System.IO.Path.Combine(sd, Product.SdGameFolder, part);
+            bool folder = !part.EndsWith(".cpk");
+            List<(string From, string Name)> files = folder
+                ? !Directory.Exists(from) ? [] : [.. Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories)
+                    .Select(f => (f, System.IO.Path.GetRelativePath(from, f).Replace('\\', '/'))).OrderBy(f => f.Item2, StringComparer.Ordinal)]
+                : File.Exists(from) ? [(from, "")] : [];
+            if (files.Count == 0) return null;
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var block = new byte[Product.CopyBlock];
+            foreach (var (path, name) in files)
+            {
+                using var file = File.OpenRead(path);
+                hash.AppendData(Encoding.UTF8.GetBytes($"{name}\n{file.Length}\n"));
+                for (int read; (read = file.Read(block)) > 0;)
+                {
+                    token.ThrowIfCancellationRequested();
+                    hash.AppendData(block, 0, read);
+                }
+            }
+            return new($"/{Product.SdGameFolder}/{part}", Convert.ToHexStringLower(hash.GetHashAndReset())[..16], files, folder);
+        }
+    }
+
+    // Whether the console needs this part. Nothing is changed.
+    async Task<bool> Needs(Part part, CancellationToken token)
+    {
+        var beside = await List(part.Parent, token) ?? [];
+        if (!beside.TryGetValue(part.Name, out var there)) return true;
+        if (there.Folder != part.Folder) throw new IOException(T("Conflict", part.Path));
+        if (part.Folder)
+        {
+            var inside = await List(part.Path, token) ?? [];
+            if (inside.ContainsKey(Part.Mark + part.Hash)) return false;
+            part.Present = inside.Count > 0;
+            part.Foreign = part.Present && !inside.Keys.Any(n => n.StartsWith(Part.Mark, StringComparison.OrdinalIgnoreCase));
+            return true;
+        }
+        bool same = there.Size == new FileInfo(part.Files[0].From).Length;
+        bool marked = beside.Keys.Any(n => n.StartsWith(part.Name + Part.Mark, StringComparison.OrdinalIgnoreCase));
+        // Copied to the card by hand: the size decides, as for the image.
+        if (same && (!marked || beside.ContainsKey(part.Name + Part.Mark + part.Hash))) return false;
+        part.Present = true;
+        part.Foreign = !marked;
+        return true;
+    }
+
+    async Task SendPart(Part part, Action<long> sent, CancellationToken token)
+    {
+        await MakeFolder(part.Parent, token);
+        var beside = await List(part.Parent, token) ?? [];
+        if (!part.Folder)
+        {
+            foreach (var name in beside.Keys.Where(n => n.StartsWith(part.Name + Part.Mark, StringComparison.OrdinalIgnoreCase)))
+                await Send($"DELE {part.Parent}/{name}", token, 250);
+            await Upload(part.Files[0].From, part.Path, sent, token);
+            await Upload(new MemoryStream(), part.Marker, _ => { }, token);
+            return;
+        }
+        // What an earlier transfer of other content left behind.
+        foreach (var (name, entry) in beside)
+            if (entry.Folder && name.StartsWith(part.Name + Part.NextMark, StringComparison.OrdinalIgnoreCase) && $"{part.Parent}/{name}" != part.Next)
+                await RemoveFolder($"{part.Parent}/{name}", token);
+        await MakeFolder(part.Next, token);
+        foreach (var group in part.Files.GroupBy(f => f.Name.LastIndexOf('/') is > 0 and var i ? f.Name[..i] : ""))
+        {
+            for (int i = 0; i >= 0 && group.Key.Length > 0;)
+            {
+                i = group.Key.IndexOf('/', i + 1);
+                await MakeFolder($"{part.Next}/{(i > 0 ? group.Key[..i] : group.Key)}", token);
+            }
+            var there = await List(group.Key.Length > 0 ? $"{part.Next}/{group.Key}" : part.Next, token) ?? [];
+            foreach (var (from, name) in group)
+            {
+                long size = new FileInfo(from).Length;
+                // Whole files only: an upload in progress has another name.
+                if (there.TryGetValue(name[(name.LastIndexOf('/') + 1)..], out var entry) && !entry.Folder && entry.Size == size) sent(size);
+                else await Upload(from, $"{part.Next}/{name}", sent, token);
+            }
+        }
+        await Upload(new MemoryStream(), $"{part.Next}/{Part.Mark}{part.Hash}", _ => { }, token);
+        token.ThrowIfCancellationRequested();
+        // From here to the end without Cancel: the console must not be left without the folder.
+        var old = part.Path + ".old";
+        var previous = part.Foreign ? old : part.Path + ".previous";
+        if (part.Present)
+        {
+            await RemoveFolder(previous, default);
+            await Rename(part.Path, previous, default);
+        }
+        try { await Rename(part.Next, part.Path, default); }
+        catch when (part.Present)
+        {
+            await Rename(previous, part.Path, default);
+            throw;
+        }
+        // The launcher's own older version goes; anything else stays as .old, like in the Builder.
+        if (part.Present && !part.Foreign) await RemoveFolder(previous, default);
+    }
+
     // The homebrew always, the image only when the console does not have it: ftpd reports a
-    // file's size but cannot set its time, so the size decides.
+    // file's size but cannot set its time, so the size decides. The mod layers and textures of the
+    // chosen card or folder go along when the console has others: a translation is half in them.
     internal static async Task SendGame(Settings s, bool replace, Action<double> report, CancellationToken token)
     {
         if (!Path.IsPathFullyQualified(s.Iso) || !File.Exists(s.Iso)) throw new IOException(T("NeedIso"));
         if (!Path.IsPathFullyQualified(s.Target) || !File.Exists(s.Target)) throw new IOException(T("NeedBuild"));
         using var ftp = await Connect(s.Console, token);
         var image = $"/{Product.SdGameFolder}/{Path.GetFileName(s.Iso)}";
-        var files = new List<(string From, string To)> { (s.Target, $"/{Product.SdHomebrewFolder}/{Product.Homebrew}") };
-        if (await ftp.Size(image, token) is not { } there) files.Insert(0, (s.Iso, image));
-        else if (there != new FileInfo(s.Iso).Length)
-            files.Insert(0, replace ? (s.Iso, image) : throw new IOException(T("Conflict", image)));
-        long total = Math.Max(1, files.Sum(f => new FileInfo(f.From).Length)), done = 0;
+        var there = await ftp.Size(image, token);
+        bool sendImage = there != new FileInfo(s.Iso).Length;
+        if (sendImage && there != null && !replace) throw new IOException(T("Conflict", image));
+        // Everything is checked before anything is sent.
+        var parts = new List<Part>();
+        if (Path.IsPathFullyQualified(s.Sd))
+            foreach (var name in Installed.Parts)
+                if (await Task.Run(() => Part.Read(s.Sd, name, token), token) is { } part && await ftp.Needs(part, token))
+                    parts.Add(part.Foreign && !replace ? throw new IOException(T("Conflict", part.Path)) : part);
+        long total = Math.Max(1, new FileInfo(s.Target).Length + (sendImage ? new FileInfo(s.Iso).Length : 0)
+            + parts.Sum(p => p.Files.Sum(f => new FileInfo(f.From).Length))), done = 0;
+        void Sent(long bytes) => report((double)(done += bytes) / total);
         foreach (var folder in new[] { Product.SdGameFolder, Product.SdHomebrewFolder }) await ftp.MakeFolder("/" + folder, token);
-        foreach (var (from, to) in files)
-            await ftp.Upload(from, to, read => report((double)(done += read) / total), token);
+        if (sendImage) await ftp.Upload(s.Iso, image, Sent, token);
+        foreach (var part in parts) await ftp.SendPart(part, Sent, token);
+        await ftp.Upload(s.Target, $"/{Product.SdHomebrewFolder}/{Product.Homebrew}", Sent, token);
     }
 }
