@@ -71,6 +71,7 @@ public:
     static unsigned automatic_jobs();
 
 private:
+    friend struct PipelineTest; // tests/test_pipeline_compile.cpp
     Settings s_;
     Report report_;
     Log log_;
@@ -79,6 +80,9 @@ private:
     std::string elf_sha_;
     const profile::Translation *translation_{};
     TranslationFiles translation_files_;
+    // Compiler flags of every unit, and those of one unit (hot units differ).
+    std::string compile_flags_;
+    std::function<std::string(const std::filesystem::path &)> opt_flags_;
     void *job_{}; // Windows job object: child tools die with the builder (unused on POSIX)
 
     void check_translation();
