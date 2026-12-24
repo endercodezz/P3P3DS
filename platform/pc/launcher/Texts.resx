@@ -167,4 +167,6 @@
   <data name="TranslationPage" xml:space="preserve"><value>Translation's page</value></data>
   <data name="TranslationHelp" xml:space="preserve"><value>Download the package from its page and unpack it. It is checked, built into the game and its files are put on the SD card chosen above.</value></data>
   <data name="TranslationLeft" xml:space="preserve"><value>The SD card still has the files of a translation. Remove them on the Mods page to play in English.</value></data>
+  <data name="TranslationGone" xml:space="preserve"><value>This Builder does not have the translation you chose ({0}): the original is selected now.</value></data>
+  <data name="NoTranslations" xml:space="preserve"><value>The list of translations is not available: {0}</value></data>
 </root>

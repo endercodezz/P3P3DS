@@ -147,8 +147,9 @@ internal sealed class Protocol
     internal readonly List<Translation> Translations = [];
 
     // The Builder speaks English; its steps and the errors a user can fix are translated here.
-    // A step of another Builder version is shown as it came.
-    static readonly Dictionary<string, string> Steps = new()
+    // A step of another Builder version is shown as it came. The launcher tests compare this
+    // list with the texts in pipeline.cpp.
+    internal static readonly Dictionary<string, string> Steps = new()
     {
         ["Reading the game image"] = "StepRead", ["Decrypting the game executable"] = "StepDecrypt",
         ["Applying the translation"] = "StepTranslation", ["Translating the game code to C++"] = "StepGenerate",

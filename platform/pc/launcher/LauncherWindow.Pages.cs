@@ -173,49 +173,70 @@ internal sealed partial class LauncherWindow
         });
         var help = Note(T("TranslationHelp"));
         var left = Note(T("TranslationLeft"));
+        var trouble = Text("", 13, Look.Muted);
+        trouble.IsVisible = false;
         var details = Column(folder, help, page);
-        Translation? Chosen() => picker.SelectedIndex > 0 ? translations![picker.SelectedIndex - 1] : null;
+        // Another Builder has its own list.
+        var builder = config.Folder;
+        if (translationsFrom != builder) translations = null;
+        // A choice the list does not have (it did not arrive yet) stays in sight under its id.
+        List<(string Id, string Title)> choices = [];
+        Translation? Chosen() => translations?.FirstOrDefault(t => t.Id == config.Translation);
         void Show()
         {
             details.IsVisible = config.Translation.Length > 0;
+            page.IsVisible = Chosen() != null;
             left.IsVisible = config.Translation.Length == 0 && Installed.HasTranslation(config.Sd);
         }
         void Fill()
         {
+            choices = [("", T("OriginalLanguage")), .. (translations ?? []).Select(t => (t.Id, t.Title))];
+            if (choices.All(c => c.Id != config.Translation)) choices.Add((config.Translation, config.Translation));
+            var chosen = choices.FindIndex(c => c.Id == config.Translation);
             picker.Items.Clear();
-            picker.Items.Add(T("OriginalLanguage"));
-            foreach (var t in translations ?? []) picker.Items.Add(t.Title);
-            picker.SelectedIndex = 1 + (translations?.ToList().FindIndex(t => t.Id == config.Translation) ?? -1);
+            foreach (var choice in choices) picker.Items.Add(choice.Title);
+            picker.SelectedIndex = chosen;
+        }
+        void Explain(string text)
+        {
+            trouble.Text = text;
+            trouble.IsVisible = true;
         }
         Fill();
         Show();
         picker.SelectionChanged += (_, _) =>
         {
-            if (translations == null || picker.SelectedIndex < 0) return;
-            config.Translation = Chosen()?.Id ?? "";
+            if (picker.SelectedIndex < 0) return;
+            config.Translation = choices[picker.SelectedIndex].Id;
             Show();
         };
+        cardChanged = Show;
         if (translations == null) _ = Load();
-        return Card(T("TranslationSection"), picker, details, left);
+        return Card(T("TranslationSection"), picker, trouble, details, left);
 
         async Task Load()
         {
             try
             {
                 var listed = await Builder.Run(config, new(TaskKind.Translations), (_, _) => { }, lifetime.Token);
-                if (ClosedForUpdates) return;
+                if (ClosedForUpdates || config.Folder != builder) return;
                 // One that this Builder no longer has cannot be built.
-                if (listed.Translations.All(t => t.Id != config.Translation)) config.Translation = "";
+                if (config.Translation.Length > 0 && listed.Translations.All(t => t.Id != config.Translation))
+                {
+                    Explain(T("TranslationGone", config.Translation));
+                    config.Translation = "";
+                }
                 translations = listed.Translations;
+                translationsFrom = builder;
                 Fill();
                 Show();
             }
             catch (OperationCanceledException) { }
-            // No Builder, or one from before translations: only the original can be built.
+            // No Builder, or one that would not start this time (#271): the choice stays, because
+            // a build without it would be in English and nobody would say so.
             catch (Exception ex) when (ex is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
             {
-                config.Translation = "";
-                Show();
+                if (!ClosedForUpdates && config.Folder == builder) Explain(T("NoTranslations", ex.Message));
             }
         }
     }
@@ -258,7 +279,7 @@ internal sealed partial class LauncherWindow
         return Pair(text, remove);
     }
 
-    Control SdField() => Field(T("TargetFolder"), config.Sd, v => config.Sd = v);
+    Control SdField() => Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; cardChanged?.Invoke(); });
     Control ConsoleField()
     {
         var edit = new TextBox { Text = config.Console, PlaceholderText = "192.168.1.5:" + Product.FtpPort };
@@ -273,6 +294,7 @@ internal sealed partial class LauncherWindow
 
     Control Page()
     {
+        cardChanged = null;
         var page = Column();
         page.Spacing = 18;
         page.Margin = new(40, 10, 36, 28);

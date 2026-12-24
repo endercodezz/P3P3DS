@@ -167,4 +167,6 @@
   <data name="TranslationPage" xml:space="preserve"><value>Страница перевода</value></data>
   <data name="TranslationHelp" xml:space="preserve"><value>Скачайте пакет на странице перевода и распакуйте. Лаунчер проверит его, встроит в игру и положит файлы на выбранную выше SD-карту.</value></data>
   <data name="TranslationLeft" xml:space="preserve"><value>На SD-карте остались файлы перевода. Удалите их на странице «Моды», чтобы играть на английском.</value></data>
+  <data name="TranslationGone" xml:space="preserve"><value>В этом Builder нет выбранного перевода ({0}): теперь выбран оригинал.</value></data>
+  <data name="NoTranslations" xml:space="preserve"><value>Список переводов недоступен: {0}</value></data>
 </root>

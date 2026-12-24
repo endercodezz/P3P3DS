@@ -290,13 +290,15 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     // Translations (#180): the list comes from the Builder; a choice asks for the package and
     // changes the build; back to the original, files left on the card are pointed out.
     Avalonia.Controls.ComboBox Picker() => window.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
+    static bool Says(LauncherWindow w, string text) => w.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
     bool Shown(string key) => window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == Strings.T(key)).IsEffectivelyVisible;
     s.Translation = "gone"; // of an older Builder
     clock.Restart();
     window.Navigate(Screen.Build);
-    Assert(Picker().ItemCount == 1);
+    Assert(Picker().ItemCount == 2 && Picker().SelectedIndex == 1); // stays until a list says otherwise
     Until(() => Picker().ItemCount == 3);
     Assert(s.Translation == "" && Picker().SelectedIndex == 0 && !Shown("TranslationHelp") && !Shown("TranslationLeft"));
+    Assert(Says(window, Strings.T("TranslationGone", "gone")));
     Picker().SelectedIndex = 2;
     Assert(s.Translation == "es-test" && Shown("TranslationHelp"));
     using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
@@ -316,17 +318,49 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     window.Navigate(Screen.Build);
     Assert(s.Translation == "" && Shown("TranslationLeft"));
     Assert(!new Request(TaskKind.Build).Arguments(s).Contains("--translation"));
+    // The note follows the card field (#271).
+    var sdField = window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBox>().Single(t => t.Text == scratch);
+    sdField.Text = Path.Combine(scratch, "fake");
+    Dispatcher.UIThread.RunJobs();
+    Assert(!Shown("TranslationLeft"));
+    sdField.Text = scratch;
+    Dispatcher.UIThread.RunJobs();
+    Assert(Shown("TranslationLeft") && s.Sd == scratch);
     Directory.Delete(bind, true);
-    // Without the option (an older Builder) or without a Builder only the original is offered.
+    // The Builder does not start (#271): the choice stays and the reason is shown; the original can
+    // still be chosen; another Builder folder brings its own list.
     var bare = new Settings { BuilderFolder = Path.Combine(scratch, "missing"), Translation = "ru-test" };
     var other = new LauncherWindow(true, new Updates(), bare);
+    Avalonia.Controls.ComboBox Choice() => other.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
     other.Show();
+    clock.Restart();
     other.Navigate(Screen.Build);
-    Until(() => bare.Translation == "");
+    Until(() => Says(other, Strings.T("NoTranslations", Strings.T("NeedBuilder"))));
+    Assert(bare.Translation == "ru-test" && Choice().SelectedIndex == 1 && Choice().ItemCount == 2);
+    bare.BuilderFolder = fake;
+    other.Navigate(Screen.Saves);
+    other.Navigate(Screen.Build);
+    Until(() => Choice().ItemCount == 3);
+    Assert(bare.Translation == "ru-test" && Choice().SelectedIndex == 1);
+    bare.BuilderFolder = Path.Combine(scratch, "missing");
+    other.Navigate(Screen.Saves);
+    other.Navigate(Screen.Build);
+    Assert(bare.Translation == "ru-test" && Choice().ItemCount == 2);
+    Choice().SelectedIndex = 0;
+    Assert(bare.Translation == "");
     other.Close();
     window.Close();
 }
 Assert(Protocol.Step("Linking") == Strings.T("StepLink") && Protocol.Step("new step") == "new step");
+// The steps repeat the Builder's texts: a reworded one would appear in English (#271).
+{
+    var folder = new DirectoryInfo(AppContext.BaseDirectory);
+    while (folder != null && !File.Exists(Path.Combine(folder.FullName, "platform", "pc", "builder", "pipeline.cpp"))) folder = folder.Parent;
+    var pipeline = File.ReadAllText(Path.Combine((folder ?? throw new Exception("Repository not found")).FullName, "platform", "pc", "builder", "pipeline.cpp"));
+    var steps = System.Text.RegularExpressions.Regex.Matches(pipeline, "\\bprogress\\(\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToHashSet();
+    Assert(steps.SetEquals(Protocol.Steps.Keys));
+    foreach (var key in Protocol.Steps.Values) Strings.T(key);
+}
 Assert(Protocol.Eta(30) == Strings.T("ETA", 30) && Protocol.Eta(600) == Strings.T("ETAMinutes", 10));
 SynchronizationContext.SetSynchronizationContext(null);
 double fraction = 0;

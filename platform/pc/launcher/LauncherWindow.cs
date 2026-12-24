@@ -58,7 +58,11 @@ internal sealed partial class LauncherWindow : Window
     readonly Avalonia.Threading.DispatcherTimer follow = new() { Interval = TimeSpan.FromSeconds(1) };
     TextBox? logText;
     StackPanel? installed;
+    // The Builder's translations and the folder of the Builder that listed them.
     IReadOnlyList<Translation>? translations;
+    string translationsFrom = "";
+    // What the open page updates when the SD card field changes.
+    Action? cardChanged;
     CancellationTokenSource? reading;
     readonly Updates updates;
     bool swapping;
