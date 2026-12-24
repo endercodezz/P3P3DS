@@ -105,6 +105,9 @@ constexpr Row kRows[] = {
 } // namespace
 
 int main(int argc, char **argv) {
+    // vector.expected: -0.1 gives -10.
+    check("rcp", 0xBDCCCCCDu, 0xC1200000u);
+    if (std::bit_cast<std::uint32_t>(psprecomp::vfpu_rcp(0.1f)) != 0x41200000u) { std::cerr << "vrcp(0.1) is not 10\n"; ++failures; }
     for (const Row &row : kRows) {
         check("rcp", row.input, row.rcp);
         check("rsq", row.input, row.rsq);

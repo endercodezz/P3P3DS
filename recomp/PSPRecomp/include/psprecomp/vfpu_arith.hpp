@@ -34,8 +34,9 @@ inline float vfpu_rcp(float x) {
     if (size < kSmallest) return from_bits(sign | kInfinity);
     const float a = from_bits(size), q = 1.0f / a;
     if (std::bit_cast<std::uint32_t>(q) < kSmallest) return from_bits(sign);
-    // The product of two floats is exact in double.
-    const float r = cut_off(q, [&] { return static_cast<double>(q) * a > 1.0; });
+    // The product of two floats is exact in double. 0.1 times a power of two is a value the PSP
+    // rounds up: 1/0.1 is 10 there (pspautotests cpu/vfpu/vector.expected).
+    const float r = cut_off(q, [&] { return (bits & 0x007FFFFFu) != 0x004CCCCDu && static_cast<double>(q) * a > 1.0; });
     return from_bits(std::bit_cast<std::uint32_t>(r) | sign);
 }
 

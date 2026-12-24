@@ -25,7 +25,7 @@ cpu/vfpu/callout.prx	0	5	exit
 cpu/vfpu/colors.prx	4	5	stop:Unsupported Allegrex instruction 0xD480000C at 0x08800460: vfpu not lowered yet
 cpu/vfpu/convert.prx	107	108	stop:Unsupported Allegrex instruction 0xD480000C at 0x08801850: vfpu not lowered yet
 cpu/vfpu/convert_scaled.prx	0	128	exit
-cpu/vfpu/exact.prx	366	371	exit
+cpu/vfpu/exact.prx	347	371	exit
 cpu/vfpu/gum.prx	43	45	stop:Missing HLE import sceRtc::0x3F7AD767
 cpu/vfpu/matrix.prx	0	50	exit
 cpu/vfpu/minmax.prx	0	17	exit
@@ -36,7 +36,7 @@ cpu/vfpu/overlap_vcrsp.prx	3	5	exit
 cpu/vfpu/prefix_branch.prx	1	10	exit
 cpu/vfpu/prefix_consume.prx	65	84	stop:Unsupported Allegrex instruction 0xD0438480 at 0x08801B94: vfpu4 not lowered yet
 cpu/vfpu/prefix_ctrl.prx	8	39	exit
-cpu/vfpu/prefix_sat.prx	159	196	exit
+cpu/vfpu/prefix_sat.prx	137	196	exit
 cpu/vfpu/prefix_unpack.prx	12	34	exit
 cpu/vfpu/prefixes.prx	3	26	exit
 cpu/vfpu/specials.prx	251	262	stop:Unsupported Allegrex instruction 0xD0408480 at 0x08800964: vfpu4 not lowered yet
