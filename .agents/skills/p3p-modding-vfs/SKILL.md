@@ -32,7 +32,7 @@ Path mapping lives in `profiles/p3p/config/mod_paths.hpp` and the VFS; never har
 
 - `tools/cpk` (`p3p-cpk`, [README](../../../tools/cpk/README.md)): list and extract CPKs from the ISO or a `mod.cpk`, `diff` a mod against the game, `bind` an Aemulus package into a `bind/` folder, `patch` an EBOOT xdelta, `check-trace` an `--io-trace`.
 - `tools/texpack` (`p3p-texpack`, [README](../../../tools/texpack/README.md)): PPSSPP texture packs to the 3DS pack format.
-- Research clones (`tools/fetch_references.py`): `tools/CriFsV2Lib`, `tools/CriPakTools` (CPK), `tools/AtlusFileSystemLibrary` (PAC, BIN, GIM, TMX), `tools/Atlus-Script-Tools` (`.flow`/`.msg` to `.bf`/`.bmd`), `tools/Amicitia` (asset viewer).
+- Other projects' tools (links in `docs/REPOSITORIES.md`): `tools/CriFsV2Lib`, `tools/CriPakTools` (CPK), `tools/AtlusFileSystemLibrary` (PAC, BIN, GIM, TMX), `tools/Atlus-Script-Tools` (`.flow`/`.msg` to `.bf`/`.bmd`), `tools/Amicitia` (asset viewer).
 
 ## 4. Fan translation checklist
 

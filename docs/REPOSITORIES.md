@@ -1,12 +1,12 @@
 # P3P3DS — Repository Registry & Classification
 
-This document contains a structured inventory of all repositories currently integrated into the **P3P3DS** research/development workspace, as well as an evaluation of evaluated and rejected candidate projects.
+This document contains a structured inventory of the repositories used in the research phase of **P3P3DS**, as well as an evaluation of evaluated and rejected candidate projects.
 
-Since 2026-10-03 the research sources are not tracked in git (`.gitignore`): `references/`, `psp/`, `3ds/`, `p3p/Persona-3-Portable-Mod-Menu`, every recompiler in `recomp/` except PSPRecomp, and the asset tools in `tools/<project>/`. `python tools/fetch_references.py` clones them (shallow, default branch) into the paths below. Tracked: `recomp/PSPRecomp`, P3P3DS's fork of PSPRecomp by Jessica Natalia (developed here since 2026-12-10, original MIT license and copyright kept, #153) and `third_party/atrac3plus`, a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder by Maxim Poliakovski, under the LGPL-2.1-or-later (#200, #202; origin and the hashes of the upstream files in its README). `recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp` is the VFPU sine and cosine of PPSSPP f92340c, GPL-2.0-or-later (#257; origin in its header).
+Since 2026-10-03 the research sources are not tracked in git (`.gitignore`): `references/`, `psp/`, `3ds/`, `p3p/Persona-3-Portable-Mod-Menu`, every recompiler in `recomp/` except PSPRecomp, and the asset tools in `tools/<project>/`. The research phase is over and `tools/fetch_references.py`, which cloned them, was removed on 2026-12-24 (#276). Nothing below is needed to build; the local paths are where code comments and docs place a file of the upstream project. Only pspautotests is still read by tests (`p3p_sascore`, `p3p_mpeg`, `p3p_autotest_baseline`, the whole VFPU sine/cosine transcript, the movie reference), which skip or shrink without it: `git clone --depth 1 https://github.com/hrydgard/pspautotests references/pspautotests`, then configure again. Tracked: `recomp/PSPRecomp`, P3P3DS's fork of PSPRecomp by Jessica Natalia (developed here since 2026-12-10, original MIT license and copyright kept, #153) and `third_party/atrac3plus`, a C++ port of FFmpeg n5.1.6's ATRAC3plus decoder by Maxim Poliakovski, under the LGPL-2.1-or-later (#200, #202; origin and the hashes of the upstream files in its README). `recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp` is the VFPU sine and cosine of PPSSPP f92340c, GPL-2.0-or-later (#257; origin in its header).
 
 ---
 
-## 1. Active Repositories in Workspace
+## 1. Repositories Used
 
 | Repository | Local Path | Roles | Priority | License | Why Useful | Important Directories / Files | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |

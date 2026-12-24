@@ -66,8 +66,8 @@ def main():
     args = ap.parse_args()
     prxs = sorted({p for pat in args.patterns for p in glob.glob(os.path.join(TESTS, pat))})
     if not prxs:
-        # references/ is not in the repository: tools/fetch_references.py pspautotests
-        print("SKIP: no test programs found under references/pspautotests (tools/fetch_references.py)")
+        # references/ is not in the repository: docs/REPOSITORIES.md
+        print("SKIP: no test programs found under references/pspautotests (optional, docs/REPOSITORIES.md)")
         return 77
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         results = dict(pool.map(lambda p: run(args.exe, p), prxs))
