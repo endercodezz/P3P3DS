@@ -58,6 +58,7 @@ struct Env {
 };
 
 std::uint32_t e(std::int32_t code) { return static_cast<std::uint32_t>(code); }
+std::int32_t s32(std::uint32_t uid) { return static_cast<std::int32_t>(uid); }
 
 void start_thread_with_null_args() {
     constexpr std::uint32_t entry = 0x08810000u;
@@ -654,6 +655,59 @@ void return_from_callback(Env &env) {
 
 // The awaited thread ends while the waiter runs a callback: the wait is over
 // when the callback returns.
+// #279: the callback that made a CB waiter ready is deleted before the waiter runs. The wait goes
+// on: it must not return early, nor stay queued on its object after it returned.
+void callback_deleted_before_its_thread_runs() {
+    constexpr std::uint32_t handler = 0x08820000u;
+    for (const bool event_flag : {false, true}) {
+        Env env;
+        auto &tm = env.k.threads();
+        const auto object = event_flag ? env.tm(0x55C20A00u, {kName, 0u, 0u, 0u}) : env.tm(0xD6DA4BA1u, {kName, 0u, 0u, 1u, 0u});
+        env.b = env.spawn(40);
+        const auto cb = env.tm(0xE81CAF8Fu, {kName, handler, 0u});
+        if (event_flag) env.tm(0x328C546Au, {object, 1u, 0u, 0u, 0u}); // WaitEventFlagCB
+        else env.tm(0x6D212BACu, {object, 1u, 0u});                    // WaitSemaCB
+        CHECK(env.current() == env.b);
+        env.tm(0x71BC9871u, {e(env.b), 20u}); // B above A, so that A only becomes ready
+        env.tm(0xC11BA8C4u, {cb, 7u});
+        CHECK(tm.get_thread(env.a)->status == InternalThreadState::Ready);
+        CHECK(env.tm(0xEDBA5844u, {cb}) == 0u);
+        CHECK(tm.get_thread(env.a)->status == InternalThreadState::Waiting);
+        CHECK(env.tm(0xEDBA5844u, {cb}) == e(SCE_KERNEL_ERROR_UNKNOWN_CBID));
+        env.tm(0xCEADEB47u, {1000u}); // B sleeps: A must still wait
+        CHECK(env.current() == env.b);
+        const auto waiters = [&] { return event_flag ? tm.get_event_flag(s32(object))->waiters.size() : tm.get_sema(s32(object))->waiters.size(); };
+        CHECK(waiters() == 1u);
+        if (event_flag) env.tm(0x1FB15A32u, {object, 1u});
+        else env.tm(0x3F53E640u, {object, 1u});
+        CHECK(waiters() == 0u);
+        env.tm(0xCEADEB47u, {1000u});
+        CHECK(env.current() == env.a && env.rt.cpu().pc == kRet && env.rt.cpu().gpr[2] == 0u);
+    }
+    {   // DelayThreadCB keeps its deadline, and another pending callback still runs.
+        Env env;
+        env.b = env.spawn(40);
+        const auto cb = env.tm(0xE81CAF8Fu, {kName, handler, 0u});
+        const auto other = env.tm(0xE81CAF8Fu, {kName, handler + 0x100u, 0u});
+        const auto start = env.k.threads().now();
+        env.tm(0x68DA9E36u, {5000u});
+        env.tm(0x71BC9871u, {e(env.b), 20u});
+        env.tm(0xC11BA8C4u, {cb, 7u});
+        env.tm(0xEDBA5844u, {cb});
+        env.tm(0xCEADEB47u, {50000u});
+        CHECK(env.current() == env.a && env.rt.cpu().pc == kRet);
+        CHECK(env.k.threads().now() >= start + 5000u && env.k.threads().now() < start + 50000u);
+        const auto again = env.tm(0xE81CAF8Fu, {kName, handler, 0u});
+        env.tm(0x68DA9E36u, {500000u});
+        CHECK(env.current() == env.b);
+        env.tm(0xC11BA8C4u, {again, 1u});
+        env.tm(0xC11BA8C4u, {other, 2u});
+        env.tm(0xEDBA5844u, {again});
+        env.tm(0xCEADEB47u, {1000u});
+        CHECK(env.current() == env.a && env.rt.cpu().pc == handler + 0x100u);
+    }
+}
+
 void thread_end_during_callback() {
     Env env;
     env.b = env.spawn(40);
@@ -764,6 +818,7 @@ int main() {
     lw_mutex_rejects_bad_count_when_contended();
     event_flag_attributes();
     callbacks_deleted_with_their_thread();
+    callback_deleted_before_its_thread_runs();
     thread_end_during_callback();
     wakeup_during_callback();
     vblank_during_callback();

@@ -352,6 +352,50 @@ void signal_handler(psprecomp::Runtime &, psprecomp::AllegrexContext &c) {
     CHECK(c.gpr[5]==0x4321u);
     g_finish_log.push_back(0x51600000u|c.gpr[4]); g_finish_log.push_back(c.gpr[6]); c.pc=c.gpr[31];
 }
+// #283: a handler that writes its stack and enqueues a second list, whose handler runs inside it.
+GeManager *g_nested_ge; int g_nested_depth, g_nested_runs;
+void nesting_handler(psprecomp::Runtime &r, psprecomp::AllegrexContext &c) {
+    ++g_nested_runs;
+    const std::uint32_t value=0xB0000000u+static_cast<std::uint32_t>(g_nested_depth);
+    r.memory().store32(0x09FFEF00u,value);
+    if(g_nested_depth==0) {
+        ++g_nested_depth;
+        g_nested_ge->enqueue_list(r,0x08811000u,0,0,0);
+        CHECK(g_nested_ge->sync(r,0,0,true)==0);
+        CHECK(r.memory().load32(0x09FFEF00u)==value); // the inner handler gave the outer one its stack back
+    }
+    c.pc=c.gpr[31];
+}
+void ge_callback_lifetime(bool on_worker) {
+    std::thread worker;
+    psprecomp::Runtime r; GeManager g; auto &m=r.memory();
+    if(on_worker) {
+        p3p3ds::ge::WorkerHooks hooks;
+        hooks.start=[&worker](void (*entry)(void *),void *arg){ worker=std::thread(entry,arg); return true; };
+        hooks.join=[&worker]{ if(worker.joinable()) worker.join(); };
+        hooks.pause=[]{ std::this_thread::yield(); };
+        auto async=std::make_unique<p3p3ds::ge::AsyncRenderer>(std::make_unique<VersionRecorder>(),0,std::move(hooks));
+        CHECK(async->threaded());
+        g.run_lists_on(async.get());
+        g.set_renderer(std::move(async));
+    }
+    g_nested_ge=&g; g_nested_depth=0; g_nested_runs=0;
+    r.register_function(0x08900000u,&nesting_handler,"nesting_handler");
+    m.store32(0x08880008u,0x08900000u);
+    const int cb=g.set_callback(m,0x08880000u); CHECK(cb==0);
+    for(const auto at:{0x08810000u,0x08811000u}) { m.store32(at,0x0F000001u); m.store32(at+4,0x0C000000u); }
+    m.store32(0x09FFEF00u,0xAAAAAAAAu); // guest data under the handlers' stack
+    g.enqueue_list(r,0x08810000u,0,cb,0);
+    CHECK(g.sync(r,0,0,true)==0);
+    CHECK(g_nested_runs==2); CHECK(!r.stopped());
+    CHECK(m.load32(0x09FFEF00u)==0xAAAAAAAAu);
+    // The callback goes away while its list is stalled: the list still completes, without a call.
+    const int id=g.enqueue_list(r,0x08810000u,0x08810000u,cb,0);
+    CHECK(g.unset_callback(cb)==0);
+    CHECK(g.update_stall(r,id,0)==0);
+    CHECK(g.sync(r,0,0,true)==0);
+    CHECK(g.find(id)->status==GeStatus::Completed); CHECK(g_nested_runs==2); CHECK(!r.stopped());
+}
 struct ListRun { std::vector<std::uint64_t> draws; std::vector<std::uint32_t> finishes, outcome; std::string stop; };
 ListRun run_lists(bool on_worker) {
     std::thread worker; // outlives g, whose AsyncRenderer joins it
@@ -533,6 +577,8 @@ int main() {
         CHECK(m.vram_writes().minimum==0x04000000); CHECK(m.vram_writes().maximum==0x04000006);
     }
     {
+        ge_callback_lifetime(false);
+        ge_callback_lifetime(true);
         const auto direct=run_lists(false), worker=run_lists(true);
         CHECK(direct.draws.size()>=8); CHECK(direct.finishes.size()==6); CHECK(direct.stop.find("RET")!=std::string::npos);
         // Renderer syncs ("done with guest memory for now") also come from GE

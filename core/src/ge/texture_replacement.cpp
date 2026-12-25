@@ -135,12 +135,12 @@ std::optional<ReplacementKey> find_replacement(const std::function<bool(const Re
 }
 
 std::uint16_t TextureKeys::update_max_seen_v(std::uint64_t cachekey, std::uint32_t clut_hash, bool through, std::uint16_t draw_max_v) {
-    auto &entry = max_seen_v_[cachekey];
-    const std::uint64_t first = cachekey & ~0xFFFFFFFFull, last = first + (1ull << 32);
-    // A new CLUT variant of a texture takes the height already seen at that address.
+    auto &seen = max_seen_v_[static_cast<std::uint32_t>(cachekey >> 32)];
+    auto &entry = clut_hash != 0 ? seen.clut : seen.direct[static_cast<std::uint32_t>(cachekey)];
+    // A CLUT texture takes the height already seen at that address.
     if (clut_hash != 0 && entry == 0) {
-        for (auto it = max_seen_v_.lower_bound(first); it != max_seen_v_.end() && it->first < last; ++it)
-            if (it->second != 0) { entry = it->second; break; }
+        for (const auto &[dimensions, value] : seen.direct)
+            if (value != 0) { entry = value; break; }
     }
     if (through) {
         if (entry == 0 && draw_max_v > 0) entry = std::max<std::uint16_t>(272, draw_max_v);
@@ -148,10 +148,9 @@ std::uint16_t TextureKeys::update_max_seen_v(std::uint64_t cachekey, std::uint32
     } else {
         entry = 512;
     }
-    const std::uint16_t value = entry;
     if (clut_hash != 0)
-        for (auto it = max_seen_v_.lower_bound(first); it != max_seen_v_.end() && it->first < last; ++it) it->second = value;
-    return value;
+        for (auto &[dimensions, value] : seen.direct) value = entry;
+    return entry;
 }
 
 ReplacementKey TextureKeys::key(const psprecomp::GuestMemory &memory, const GeRegisters &regs, const PpssppClut &clut, bool through,

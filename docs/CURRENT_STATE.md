@@ -1,5 +1,19 @@
 # P3P3DS current execution state
 
+## Defects found in a code review (#279-#287, 2026-12-25)
+
+- **ThreadMan (#279).** Deleting a callback before its owner ran left the owner ready without a callback: a CB wait returned early, the thread stayed queued on the semaphore or event flag, and the next signal could loop forever. The owner now goes back into its wait.
+- **IoFileMgr (#280).** `sceIoCloseAsync` returns ASYNC_BUSY while another thread's `sceIoRead` is on the host worker, as `sceIoClose` did. Seeks stay allowed: uOFW `do_lseek` reports ASYNC_BUSY only for an async operation, and the running read keeps the position it was issued with.
+- **sceMpeg (#281, #282).** The data of an unregistered stream is dropped with the ring buffer packets that carried it; registered later, the stream starts at its next access unit. `sceMpegRegistStream` takes the first free handle and changes only the channel of its own stream type.
+- **GE callbacks (#283).** Each nested handler saves the guest stack window for itself, and a list whose callback was unregistered completes without a call.
+- **Saves (#284).** A delete that the host refuses returns 0x80110345, a load into an invalid buffer 0x80110308, and Sizes counts only regular files.
+- **ISO reader (#285).** Directories outside the image are an error, names outside their record end the directory, and a directory is read once, so a cycle ends.
+- **New 3DS renderer (#286).** Texture lifetime counts submitted GPU frames instead of presents, which also count when they submit nothing. The framebuffer texture for CPU pictures follows the same rule. [UNVERIFIED] The wrong picture was never seen; the change is checked by a host test of the rule and by the devkitARM build, not on a New 3DS.
+- **Texture packs (#287).** All palettes of a texture address share one maxSeenV entry, so the table no longer grows and slows down with each new palette.
+- [VERIFIED] CTest 62/62 (5 skipped: files not present). The new tests of #279, #280, #283, #284 and #285 fail against the old core library.
+- [VERIFIED] 20M replay, two runs: events `0c5ecefef9e5c46c...` and WAV `ac9ddd172ca7a9f3...`, both equal to the build before the changes. `--verify-bootstrap` passes.
+- [VERIFIED] `test_mpeg` equals all 2,905 lines of pspautotests `basic.expected` at dd206dc24a. Upstream recorded that file again on 2026-10-10 (d66aeaeec6): 180 lines differ from it, before and after this change. Each is the output pointer of a `sceMpegGetAtracAu` without data (0x00040800 there, 0 here).
+
 ## VFPU reciprocals, roots and arcsine as on the PSP (#264, 2026-12-25)
 
 - Both engines computed `vrcp`, `vrsq`, `vsqrt`, `vasin` and `vnrcp` with host floats. The PSP keeps 22 significand bits, treats subnormals as zero and returns 7F800001 / FF800001 for invalid operands. `psprecomp/vfpu_arith.hpp` follows rules fitted to a PSP's own results; it contains no PPSSPP code or table.

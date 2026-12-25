@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -46,6 +47,7 @@ struct IsoCache;
 
 class IsoFileSystem final : public FileSystem {
 public:
+    // Throws std::runtime_error when the image cannot be read or its directories are damaged.
     explicit IsoFileSystem(std::filesystem::path image);
     [[nodiscard]] std::shared_ptr<const Source> open(std::string_view path) const override;
     [[nodiscard]] std::optional<Entry> stat(std::string_view path) const override;
@@ -66,6 +68,8 @@ private:
     std::shared_ptr<IsoCache> cache_;
     std::map<std::string, Node> nodes_; // upper-case path -> node ("" = root)
     std::size_t files_{};
+    std::uint64_t image_size_{};
+    std::set<std::uint32_t> loaded_directories_; // by LBA: a damaged image can link back to one
 };
 
 // A directory on the host (loose-file overrides, extracted data, ms0:).

@@ -187,6 +187,32 @@ int main() {
     const auto k2 = keys.key(memory, tex, clut, true, 300);
     check(k2.hash == replacement_data_hash(memory, tex, 512), "a taller draw switches to all 512 rows");
 
+    // #287: the palettes of a texture share one height, however many there are.
+    {
+        GeRegisters indexed = tex;
+        set_reg(indexed, 0xC3, 5);        // CLUT8, 512 x 512
+        set_reg(indexed, 0xC5, 0x00FF03u);
+        const auto hash = [&](std::uint16_t rows) { return replacement_data_hash(memory, indexed, rows); };
+        check(hash(272) != hash(512), "the two heights hash differently");
+        TextureKeys palettes;
+        PpssppClut animated = clut;
+        std::uint64_t previous = 0;
+        for (std::uint32_t i = 0; i < 4096; ++i) {
+            std::memcpy(animated.raw.data(), &i, sizeof i);
+            const auto k = palettes.key(memory, indexed, animated, true, i < 2048 ? 100 : 300);
+            check(k.cachekey != previous, "each palette has its own key");
+            check(k.hash == hash(i < 2048 ? 272 : 512), "a new palette takes the height seen at the address");
+            previous = k.cachekey;
+        }
+        check(palettes.tracked_addresses() == 1, "one entry for all palettes");
+        // Direct colour at the same address: its height reaches a first CLUT texture, and CLUT updates reach it.
+        TextureKeys mixed;
+        check(mixed.key(memory, tex, clut, true, 300).hash == replacement_data_hash(memory, tex, 300), "direct colour first use");
+        check(mixed.key(memory, indexed, clut, true, 100).hash == hash(300), "CLUT texture takes the direct colour height");
+        (void)mixed.key(memory, indexed, clut, true, 400);
+        check(mixed.key(memory, tex, clut, true, 100).hash == replacement_data_hash(memory, tex, 512), "a CLUT update reaches direct colour");
+    }
+
     // New 3DS pack (tools/texpack/src/build.rs format): lookup, read, decode.
     {
         const std::filesystem::path dir = "texture_pack_test";

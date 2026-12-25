@@ -464,6 +464,7 @@ void GpuRenderer::begin_frame() {
     arena_flushed_ = 0;
     index_flushed_ = 0;
     in_frame_ = true;
+    ++gpu_frame_;
     arena_used_ = 0;
     last_alloc_ = 0;
     index_used_ = 0;
@@ -679,6 +680,8 @@ void GpuRenderer::flush_frame() {
     end_frame();
     ++gpu_stats_.frame_flushes;
     begin_frame();
+    // The draw being built bound its texture before a full buffer brought it here: the new frame reads it.
+    if (last_tex_valid_) last_tex_entry_->last_frame = gpu_frame_;
     if (keep) bind_target(*keep);
 }
 
@@ -813,9 +816,9 @@ void GpuRenderer::upload_guest_framebuffer(psprecomp::GuestMemory &memory, std::
                                            std::uint32_t format) {
     // The GPU reads fallback_ only when the frame is submitted: a second upload
     // in the same frame must submit the first use before overwriting it.
-    if (in_frame_ && fallback_frame_ == frame_) flush_frame();
-    if (pipe_ && fallback_frame_ + 1u == frame_) pipe_wait(slot_ ^ 1); // the frame the GPU may still be drawing
-    fallback_frame_ = frame_;
+    if (in_frame_ && fallback_frame_ == gpu_frame_) flush_frame();
+    if (pipe_ && fallback_frame_ + 1u == gpu_frame_) pipe_wait(slot_ ^ 1); // the frame the GPU may still be drawing
+    fallback_frame_ = gpu_frame_;
     const std::uint32_t bpp = format == 3 ? 4u : 2u;
     auto *dst = static_cast<std::uint32_t *>(fallback_.data);
     const std::uint8_t *src = memory.raw_pointer(address, stride * 272u * bpp);
@@ -839,6 +842,7 @@ void GpuRenderer::blit(C3D_Tex &source, float src_w, float src_h, bool to_screen
     std::uint32_t first = 0;
     Vertex *v = alloc_vertices(6, first);
     if (v == nullptr) return;
+    if (&source == &fallback_) fallback_frame_ = gpu_frame_; // also when no upload came before
     flush_batch();
     state_valid_ = false; // the state below is not the GE's
     if (!to_screen) { // the whole target, as C3D_FrameDrawOn set it
@@ -882,8 +886,7 @@ void GpuRenderer::evict_textures(std::uint32_t needed) {
         }
         C3D_TexDelete(&entry.tex);
     };
-    // With overlap the GPU may still be drawing the previous frame.
-    ge::evict_textures(textures_, gpu_stats_.cache, kTextureBudget, needed, frame_ - (pipe_ ? 1u : 0u), release);
+    ge::evict_textures(textures_, gpu_stats_.cache, kTextureBudget, needed, ge::first_gpu_frame_in_use(gpu_frame_, pipe_), release);
 }
 
 const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const ge::GeRegisters &regs, float &scale_u, float &scale_v,
@@ -912,7 +915,7 @@ const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const g
     }
     if (last_tex_valid_ && last_tex_key_ == key && last_tex_entry_->checked_frame == frame_) {
         ++gpu_stats_.texture_hits;
-        last_tex_entry_->last_frame = frame_;
+        last_tex_entry_->last_frame = gpu_frame_;
         gpu_stats_.textures = static_cast<std::uint32_t>(textures_.size());
         scale_u = 1.0f / static_cast<float>(last_tex_entry_->width);
         scale_v = 1.0f / static_cast<float>(last_tex_entry_->height);
@@ -950,9 +953,9 @@ const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const g
                     last_tex_valid_ = false;
                     last_tex_entry_ = nullptr;
                 }
-                if (pipe_ && it->second.last_frame + 1u >= frame_) slots_[slot_].deferred.add(it->second.tex, it->second.bytes, gpu_stats_.cache);
-                else if (it->second.last_frame == frame_) deferred_free_.add(it->second.tex, it->second.bytes, gpu_stats_.cache);
-                else C3D_TexDelete(&it->second.tex);
+                if (it->second.last_frame < ge::first_gpu_frame_in_use(gpu_frame_, pipe_)) C3D_TexDelete(&it->second.tex);
+                else if (pipe_) slots_[slot_].deferred.add(it->second.tex, it->second.bytes, gpu_stats_.cache);
+                else deferred_free_.add(it->second.tex, it->second.bytes, gpu_stats_.cache);
                 textures_.erase(it);
             }
             const std::uint32_t tw = std::max<std::uint32_t>(info.width, 8u), th = std::max<std::uint32_t>(info.height, 8u);
@@ -1087,7 +1090,7 @@ const C3D_Tex *GpuRenderer::bind_texture(psprecomp::GuestMemory &memory, const g
             it = textures_.emplace(key, entry).first;
         }
     }
-    it->second.last_frame = frame_;
+    it->second.last_frame = gpu_frame_;
     last_tex_key_ = key;
     last_tex_entry_ = &it->second;
     last_tex_valid_ = true;

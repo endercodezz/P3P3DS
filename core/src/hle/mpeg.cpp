@@ -29,12 +29,23 @@ MpegAccessUnit PsDemuxer::Es::take(std::uint64_t size) {
     au.data.assign(bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.begin() + static_cast<std::ptrdiff_t>(at + size));
     if (auto it = timestamps.find(consumed); it != timestamps.end()) { au.pts = it->second.first; au.dts = it->second.second; }
     consumed += size;
+    drop_consumed();
+    return au;
+}
+
+void PsDemuxer::Es::skip_to(std::uint64_t offset) {
+    if (offset <= consumed) return;
+    consumed = offset;
+    resync = true;
+    drop_consumed();
+}
+
+void PsDemuxer::Es::drop_consumed() {
     timestamps.erase(timestamps.begin(), timestamps.lower_bound(consumed));
     if (consumed - base > (1u << 20)) { // keep the buffer bounded
         bytes.erase(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(consumed - base));
         base = consumed;
     }
-    return au;
 }
 
 void PsDemuxer::push_packet(std::span<const std::uint8_t> p) {
@@ -78,6 +89,13 @@ void PsDemuxer::push_packet(std::span<const std::uint8_t> p) {
 std::optional<MpegAccessUnit> PsDemuxer::next_video_au(bool end_of_stream) {
     static constexpr std::uint8_t kAud[] = {0, 0, 0, 1, 9};
     if (video_.end() <= video_.consumed) return std::nullopt;
+    if (video_.resync) {
+        const auto start = video_.bytes.begin() + static_cast<std::ptrdiff_t>(video_.consumed - video_.base);
+        const auto first = std::search(start, video_.bytes.end(), std::begin(kAud), std::end(kAud));
+        if (first == video_.bytes.end()) return std::nullopt;
+        video_.consumed += static_cast<std::uint64_t>(first - start);
+        video_.resync = false;
+    }
     const auto from = video_.bytes.begin() + static_cast<std::ptrdiff_t>(video_.consumed - video_.base + 1u);
     const auto hit = std::search(from, video_.bytes.end(), std::begin(kAud), std::end(kAud));
     std::uint64_t size;
@@ -88,12 +106,30 @@ std::optional<MpegAccessUnit> PsDemuxer::next_video_au(bool end_of_stream) {
 }
 
 std::optional<MpegAccessUnit> PsDemuxer::next_audio_au(bool end_of_stream) {
+    const auto au_size = [](const std::uint8_t *h) { return ((((h[2] & 3u) << 8) | h[3]) * 8u + 8u) + 8u; };
+    const auto is_header = [](const std::uint8_t *h) { return h[0] == 0x0Fu && h[1] == 0xD0u; };
+    // A frame's data can hold 0F D0 too: a unit starts where the next one follows it.
+    while (audio_.resync) {
+        const auto left = audio_.end() - audio_.consumed;
+        if (left < 8u) return std::nullopt;
+        const auto *h = audio_.bytes.data() + static_cast<std::size_t>(audio_.consumed - audio_.base);
+        if (is_header(h)) {
+            const std::uint64_t size = au_size(h);
+            if (left < size + 2u && !(end_of_stream && left == size)) {
+                if (!end_of_stream) return std::nullopt;
+            } else if (left == size || is_header(h + size)) {
+                audio_.resync = false;
+                break;
+            }
+        }
+        ++audio_.consumed;
+    }
     const auto at = static_cast<std::size_t>(audio_.consumed - audio_.base);
     const auto available = audio_.end() - audio_.consumed;
     if (available < 8u) return std::nullopt;
     const auto *h = audio_.bytes.data() + at;
     std::uint64_t size = available; // malformed header: hand out the rest at stream end
-    if (h[0] == 0x0Fu && h[1] == 0xD0u) size = ((((h[2] & 3u) << 8) | h[3]) * 8u + 8u) + 8u;
+    if (is_header(h)) size = au_size(h);
     else if (!end_of_stream) return std::nullopt;
     if (size > available) return std::nullopt;
     return audio_.take(size);
@@ -105,6 +141,9 @@ std::uint32_t PsDemuxer::release_packets(bool track_video, bool track_audio) {
         const auto [v, a] = packet_ends_.front();
         if ((track_video && v > video_.consumed) || (track_audio && a > audio_.consumed)) break;
         packet_ends_.pop_front();
+        // Nobody reads an untracked stream: without this its bytes would pile up until reset().
+        if (!track_video) video_.skip_to(v);
+        if (!track_audio) audio_.skip_to(a);
         ++released;
     }
     return released;
@@ -408,11 +447,11 @@ void register_mpeg_module(psprecomp::Runtime &runtime, KernelState &kernel) {
         auto *inst = instance(rt, ctx.gpr[4]);
         if (inst == nullptr) { ctx.set_gpr(2, 0u); return; }
         const auto type = ctx.gpr[5], channel = ctx.gpr[6];
-        const auto handle = inst->data + kStreamBaseOffset + kStreamStride * static_cast<std::uint32_t>(inst->streams.size());
+        auto handle = inst->data + kStreamBaseOffset;
+        while (inst->streams.contains(handle)) handle += kStreamStride; // the first free one: others may have been unregistered
         inst->streams[handle] = type;
-        std::uint32_t video = 0, audio = 0;
-        if (type == 0u) video = channel; else if (type == 1u) audio = channel;
-        inst->demux.configure(video, audio);
+        if (type == 0u) inst->demux.set_video_channel(channel);
+        else if (type == 1u) inst->demux.set_audio_channel(channel);
         rt.event("mpeg_regist_stream", {{"type", type}, {"channel", channel}, {"stream", handle}});
         ctx.set_gpr(2, handle);
     });

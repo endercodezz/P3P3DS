@@ -58,24 +58,33 @@ struct MpegAccessUnit {
 // pspautotests test.pmf match basic.expected under this rule).
 class PsDemuxer {
 public:
-    void configure(std::uint32_t video_channel, std::uint32_t audio_channel) { video_id_ = 0xE0u + video_channel; audio_id_ = audio_channel; }
+    void configure(std::uint32_t video_channel, std::uint32_t audio_channel) { set_video_channel(video_channel); set_audio_channel(audio_channel); }
+    void set_video_channel(std::uint32_t channel) { video_id_ = 0xE0u + channel; }
+    void set_audio_channel(std::uint32_t channel) { audio_id_ = channel; }
     void push_packet(std::span<const std::uint8_t> packet);
     std::optional<MpegAccessUnit> next_video_au(bool end_of_stream);
     std::optional<MpegAccessUnit> next_audio_au(bool end_of_stream);
     // Drops leading packets whose bytes of every tracked stream are consumed
-    // (basic.expected: all 180 sceMpegRingbufferAvailableSize values).
+    // (basic.expected: all 180 sceMpegRingbufferAvailableSize values). What they
+    // held of an untracked stream goes with them; if that stream is read later,
+    // it starts at the next access unit.
     std::uint32_t release_packets(bool track_video, bool track_audio);
     [[nodiscard]] std::uint64_t packets_received() const noexcept { return packets_received_; }
+    // Elementary stream bytes held in memory.
+    [[nodiscard]] std::size_t buffered_bytes() const noexcept { return video_.bytes.size() + audio_.bytes.size(); }
     void reset();
 
 private:
     struct Es {
         std::vector<std::uint8_t> bytes;
         std::uint64_t base{}, consumed{};
+        bool resync{}; // skip_to() may have stopped inside an access unit
         std::map<std::uint64_t, std::pair<std::int64_t, std::int64_t>> timestamps; // ES offset of PES payload -> pts,dts
         [[nodiscard]] std::uint64_t end() const noexcept { return base + bytes.size(); }
         void append(std::span<const std::uint8_t> data, std::int64_t pts, std::int64_t dts);
         MpegAccessUnit take(std::uint64_t size);
+        void skip_to(std::uint64_t offset);
+        void drop_consumed();
     };
     Es video_, audio_;
     std::deque<std::pair<std::uint64_t, std::uint64_t>> packet_ends_; // cumulative video/audio ES end per packet

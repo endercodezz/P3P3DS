@@ -12,6 +12,14 @@ struct TextureCacheStats {
     std::uint64_t visits{}, evictions{};
 };
 
+// First GPU frame whose textures the GPU may still read while `current` is being
+// built; with overlap (two frames in flight) that includes the one before it.
+// Both must count submitted GPU frames, not displayed ones: a present that
+// submits nothing does not bring the GPU any further.
+constexpr std::uint64_t first_gpu_frame_in_use(std::uint64_t current, bool overlap) {
+    return current - (overlap && current != 0u ? 1u : 0u);
+}
+
 template<class Texture>
 class DeferredTextures {
 public:

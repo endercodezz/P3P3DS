@@ -122,7 +122,7 @@ private:
     bool writer_observed_{};
     std::uint64_t enqueue_end_{}; // profile clock when the last enqueue returned (0: none pending)
     std::uint32_t writer_pc_{};
-    std::vector<std::uint8_t> callback_stack_buf_;
+    std::vector<std::uint8_t> callback_stack_buf_; // spare buffer; deliver_callback() takes it while a handler runs
     // SIGNAL (signal) or FINISH of a list: now, or in settle() when the worker ran it.
     void raise_callback(psprecomp::Runtime &, const GeListInfo &, bool signal);
     void deliver_callback(psprecomp::Runtime &, const GeListInfo &, const PendingCallback &);

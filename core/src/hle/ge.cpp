@@ -144,18 +144,32 @@ void GeManager::raise_callback(psprecomp::Runtime &rt, const GeListInfo &l, bool
 // address after END (uOFW src/kd/ge/ge.c, _sceGeListInterrupt / _sceGeFinishInterrupt,
 // SDK versions above 0x02000010).
 void GeManager::deliver_callback(psprecomp::Runtime &rt, const GeListInfo &l, const PendingCallback &due) {
-    if (l.callback_id<0) return;
-    const auto &registered=callbacks_.at(l.callback_id);
+    // Copies: a handler that enqueues lists can drop this one (kKeptLists).
+    const auto list_id=l.id;
+    const int callback_id=l.callback_id;
+    // Unregistered since the list was enqueued: nothing is called (uOFW
+    // sceGeUnsetCallback releases the handlers of both interrupts).
+    const auto found=callbacks_.find(callback_id);
+    if (found==callbacks_.end()) return;
+    const auto registered=found->second;
     const auto handler=due.signal?registered.signal:registered.finish, cookie=due.signal?registered.signal_arg:registered.finish_arg;
     const auto end_pc=due.end_pc;
     if (!handler) return;
-    rt.event(due.signal?"ge_signal_callback":"ge_callback", {{"list",l.id}, {"target",handler}, {"end_pc",end_pc}});
+    rt.event(due.signal?"ge_signal_callback":"ge_callback", {{"list",list_id}, {"target",handler}, {"end_pc",end_pc}});
     // DIRTY_FIRST_FRAME: model the kernel interrupt stack with a private guest
     // scratch window. Reusing the interrupted user SP corrupts live frames.
     constexpr std::uint32_t callback_stack_base=0x09FFE000u;
     constexpr std::uint32_t callback_stack_size=0x1000u;
-    callback_stack_buf_.resize(callback_stack_size);
-    rt.memory().copy_out(callback_stack_base,callback_stack_buf_);
+    // Each nesting level keeps its own copy: a handler that enqueues a list
+    // can run another handler before it returns.
+    auto saved_stack=std::move(callback_stack_buf_);
+    callback_stack_buf_.clear();
+    saved_stack.resize(callback_stack_size);
+    rt.memory().copy_out(callback_stack_base,saved_stack);
+    const auto restore_stack=[&]{
+        rt.memory().copy_in(callback_stack_base,saved_stack);
+        callback_stack_buf_=std::move(saved_stack);
+    };
     psprecomp::AllegrexContext callback_ctx=rt.cpu();
     callback_ctx.gpr[29]=callback_stack_base+callback_stack_size;
     callback_ctx.gpr[30]=callback_ctx.gpr[29];
@@ -171,17 +185,17 @@ void GeManager::deliver_callback(psprecomp::Runtime &rt, const GeListInfo &l, co
     while (callback_ctx.pc!=0x20 && !rt.stopped() && budget--) {
         const auto pc=callback_ctx.pc;
         if (!rt.invoke_isolated_aot(pc,callback_ctx)) {
-            std::cout << "[GE CALLBACK MISSING] id=" << l.callback_id << " pc=" << psprecomp::hex32(pc) << "\n";
+            std::cout << "[GE CALLBACK MISSING] id=" << callback_id << " pc=" << psprecomp::hex32(pc) << "\n";
             rt.stop("GE callback target is not recompiled: pc=" + psprecomp::hex32(pc)
-                    + " entry=" + psprecomp::hex32(handler) + " list=" + std::to_string(l.id));
-            rt.memory().copy_in(callback_stack_base,callback_stack_buf_);
+                    + " entry=" + psprecomp::hex32(handler) + " list=" + std::to_string(list_id));
+            restore_stack();
             return;
         }
     }
-    rt.memory().copy_in(callback_stack_base,callback_stack_buf_);
+    restore_stack();
     if (!rt.stopped() && callback_ctx.pc!=0x20) rt.stop("GE callback dispatch budget exceeded");
-    if (!rt.stopped()) rt.event(due.signal?"ge_signal_callback_complete":"ge_callback_complete", {{"list",l.id}, {"target",handler}});
-    if (!rt.stopped() && rt.frontier_diagnostics) std::cout << "[GE CALLBACK COMPLETE] id=" << l.callback_id
+    if (!rt.stopped()) rt.event(due.signal?"ge_signal_callback_complete":"ge_callback_complete", {{"list",list_id}, {"target",handler}});
+    if (!rt.stopped() && rt.frontier_diagnostics) std::cout << "[GE CALLBACK COMPLETE] id=" << callback_id
                                  << " token=" << due.token << " end=" << psprecomp::hex32(end_pc) << "\n";
 }
 // Debug draw log: vertex type, texture, fragment state and the screen bounds

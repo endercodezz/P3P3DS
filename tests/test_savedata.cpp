@@ -297,6 +297,54 @@ int main() {
     put_string(m, kNeed + 16, "DATA01", 20);
     CHECK(run_params(env, 0) == 0x801103C8u);
 
+    // #284: a load that cannot store its data reports LOAD_BAD_PARAMS and no size.
+    make_param(m, 0);
+    put_string(m, kParam + 0x4C, "DATA01", 20);
+    m.store32(kParam + 0x74, 0x0BFFFFF0u);
+    m.store32(kParam + 0x7C, 0u);
+    CHECK(run_params(env, 0) == 0x80110308u);
+    CHECK(m.load32(kParam + 0x7C) == 0u);
+
+    // A subdirectory in the save does not count in Sizes (its file_size() fails with a huge value).
+    const auto used_clusters = [&] {
+        make_param(m, 8);
+        m.store32(kParam + 0x5D4, kNeed);
+        m.store32(kNeed + 36, 0u);
+        put_string(m, kNeed, "ULUS10512", 13);
+        put_string(m, kNeed + 16, "DATA01", 20);
+        CHECK(run_params(env, 0) == 0u);
+        return m.load32(kNeed + 36);
+    };
+    const auto clusters = used_clusters();
+    CHECK(clusters > 0u);
+    std::filesystem::create_directories(root / "ULUS10512DATA01" / "subdirectory");
+    CHECK(used_clusters() == clusters);
+    std::filesystem::remove(root / "ULUS10512DATA01" / "subdirectory");
+
+    // A delete the host refuses reports DELETE_ACCESS_ERROR, not success.
+    {
+        const auto kept = root / "ULUS10512DATA01" / "P3PSAVE.BIN";
+#ifdef _WIN32
+        std::ifstream open_file(kept, std::ios::binary); // an open file cannot be deleted
+        const bool refused = open_file.is_open();
+#else
+        namespace fs = std::filesystem;
+        fs::permissions(root / "ULUS10512DATA01", fs::perms::owner_write, fs::perm_options::remove);
+        const bool refused = !std::ofstream(root / "ULUS10512DATA01" / "probe"); // root ignores permissions
+        if (!refused) fs::remove(root / "ULUS10512DATA01" / "probe");
+#endif
+        for (const std::uint32_t mode : {9u, 10u}) {
+            if (!refused) break;
+            make_param(m, mode);
+            put_string(m, kParam + 0x4C, "DATA01", 20);
+            CHECK(run_params(env, 0) == 0x80110345u);
+            CHECK(std::filesystem::exists(kept));
+        }
+#ifndef _WIN32
+        fs::permissions(root / "ULUS10512DATA01", fs::perms::owner_write, fs::perm_options::add);
+#endif
+    }
+
     make_param(m, 10);
     put_string(m, kParam + 0x4C, "DATA01", 20);
     CHECK(run_params(env, 0) == 0u);
