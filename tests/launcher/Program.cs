@@ -546,6 +546,15 @@ File.WriteAllText(s.Target, "build");
         catch (IOException) { }
         Assert(await Builder.NeedsImage(s, true, _ => { }, default));
     }
+    // A finished build chosen by hand is what is copied (#291); one that is gone is refused.
+    s.Ready = Path.Combine(scratch, "older.3dsx");
+    try { await Builder.Install(s, false, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("NeedBuild")); }
+    File.WriteAllText(s.Ready, "chosen");
+    await Builder.Install(s, false, _ => { }, default);
+    Assert(File.ReadAllText(homebrew) == "chosen" && File.ReadAllText(s.Target) == "rebuild");
+    Assert(!string.Join('|', new Request(TaskKind.Build).Arguments(s)).Contains("older.3dsx")); // never the output of a build
+    s.Ready = "";
     using var stop = new CancellationTokenSource();
     try { await Builder.Install(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
     catch (OperationCanceledException) { }
@@ -572,10 +581,14 @@ File.WriteAllText(s.Target, "build");
     File.WriteAllText(s.Target, "second");
     await Ftp.SendGame(s, false, _ => { }, default);
     Assert(console.Text(game) == "second" && console.Uploads(disc) == 1); // the image stays
+    s.Ready = Path.Combine(scratch, "older.3dsx");
+    await Ftp.SendGame(s, false, _ => { }, default);
+    Assert(console.Text(game) == "chosen" && File.ReadAllText(s.Target) == "second");
+    s.Ready = "";
     File.WriteAllText(s.Iso, "another image");
     try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
     catch (IOException) { }
-    Assert(console.Text(disc) == "the image" && console.Uploads(game) == 2); // refused before anything is sent
+    Assert(console.Text(disc) == "the image" && console.Uploads(game) == 3); // refused before anything is sent
     using (var stop = new CancellationTokenSource())
         try { await Ftp.SendGame(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
         catch (OperationCanceledException) { }

@@ -9,7 +9,7 @@ namespace P3P3DS.Launcher;
 internal enum Screen { Home, Build, Mods, Saves, Versions, Log, Settings }
 
 // What a Browse button asks for: a folder, a file to open by extension, or where to save the build.
-internal enum Pick { Folder, Iso, Cpk, Homebrew }
+internal enum Pick { Folder, Iso, Cpk, Built, Homebrew }
 
 // The launcher window: its state, navigation and the Builder jobs. Home, Pages and Updates
 // hold the rest of the class.
@@ -335,6 +335,8 @@ internal sealed partial class LauncherWindow : Window
                 progress.Value = fraction;
                 status.Text = T("Seconds", step, fraction);
             }, token);
+            // The new build is the one to copy or send, not a file chosen before.
+            if (request.Kind == TaskKind.Build) config.Ready = "";
             // Mods and translations are named by the Builder.
             if (request.Kind == TaskKind.Textures)
                 try { Installed.Remember(config.Sd, "textures", request.Source); }

@@ -343,7 +343,7 @@ internal sealed partial class Ftp : IDisposable
     internal static async Task SendGame(Settings s, bool replace, Action<double> report, CancellationToken token)
     {
         if (!Path.IsPathFullyQualified(s.Iso) || !File.Exists(s.Iso)) throw new IOException(T("NeedIso"));
-        if (!Path.IsPathFullyQualified(s.Target) || !File.Exists(s.Target)) throw new IOException(T("NeedBuild"));
+        if (!s.HasGame) throw new IOException(T("NeedBuild"));
         using var ftp = await Connect(s.Console, token);
         var image = $"/{Product.SdGameFolder}/{Path.GetFileName(s.Iso)}";
         var there = await ftp.Size(image, token);
@@ -355,12 +355,12 @@ internal sealed partial class Ftp : IDisposable
             foreach (var name in Installed.Parts)
                 if (await Task.Run(() => Part.Read(s.Sd, name, token), token) is { } part && await ftp.Needs(part, token))
                     parts.Add(part.Foreign && !replace ? throw new IOException(T("Conflict", part.Path)) : part);
-        long total = Math.Max(1, new FileInfo(s.Target).Length + (sendImage ? new FileInfo(s.Iso).Length : 0)
+        long total = Math.Max(1, new FileInfo(s.Game).Length + (sendImage ? new FileInfo(s.Iso).Length : 0)
             + parts.Sum(p => p.Files.Sum(f => new FileInfo(f.From).Length))), done = 0;
         void Sent(long bytes) => report((double)(done += bytes) / total);
         foreach (var folder in new[] { Product.SdGameFolder, Product.SdHomebrewFolder }) await ftp.MakeFolder("/" + folder, token);
         if (sendImage) await ftp.Upload(s.Iso, image, Sent, token);
         foreach (var part in parts) await ftp.SendPart(part, Sent, token);
-        await ftp.Upload(s.Target, $"/{Product.SdHomebrewFolder}/{Product.Homebrew}", Sent, token);
+        await ftp.Upload(s.Game, $"/{Product.SdHomebrewFolder}/{Product.Homebrew}", Sent, token);
     }
 }

@@ -64,7 +64,7 @@
   <data name="LaunchError" xml:space="preserve"><value>Could not start Builder.</value></data>
   <data name="NeedCard" xml:space="preserve"><value>Select a connected SD card.</value></data>
   <data name="NeedIso" xml:space="preserve"><value>Select the original ISO.</value></data>
-  <data name="NeedBuild" xml:space="preserve"><value>Build a .3dsx first.</value></data>
+  <data name="NeedBuild" xml:space="preserve"><value>Build the game or choose a finished .3dsx.</value></data>
   <data name="Conflict" xml:space="preserve"><value>{0} is already there. Turn on “Replace what is already there” to overwrite it.</value></data>
   <data name="Title" xml:space="preserve"><value>P3P3DS Launcher Beta</value></data>
   <data name="Home" xml:space="preserve"><value>Main menu</value></data>
@@ -170,9 +170,11 @@
   <data name="ConsoleTab" xml:space="preserve"><value>Send over Wi-Fi</value></data>
   <data name="InstalledTab" xml:space="preserve"><value>Installed</value></data>
   <data name="MoreBelow" xml:space="preserve"><value>More below</value></data>
-  <data name="Built" xml:space="preserve"><value>Ready to copy: {0}, built {1:g}</value></data>
-  <data name="NotBuilt" xml:space="preserve"><value>The game is not built yet. Start with the first tab.</value></data>
+  <data name="Built" xml:space="preserve"><value>This build is from {0:g}.</value></data>
+  <data name="NotBuilt" xml:space="preserve"><value>Build the game on the first tab or choose a finished .3dsx.</value></data>
   <data name="SdHelp" xml:space="preserve"><value>Copies the built game and its ISO. An identical ISO that is already on the card is not copied again.</value></data>
   <data name="ConsoleFolder" xml:space="preserve"><value>SD card or folder with mods, textures and the translation</value></data>
   <data name="ConsoleFolderHelp" xml:space="preserve"><value>Optional. What changed there is sent together with the game.</value></data>
+  <data name="NoSuchBuild" xml:space="preserve"><value>There is no .3dsx file at this path.</value></data>
+  <data name="ReadyBuild" xml:space="preserve"><value>Finished build  /  .3dsx</value></data>
 </root>

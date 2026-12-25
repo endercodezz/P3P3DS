@@ -16,6 +16,8 @@ internal sealed class Settings
     public string Tools { get; set; } = "";
     public string BuilderFolder { get; set; } = "";
     public string Output { get; set; } = "";
+    // A finished .3dsx to copy or send instead of the last build made here ("").
+    public string Ready { get; set; } = "";
     public string Work { get; set; } = "";
     public int Jobs { get; set; }
     public bool CopyToSd { get; set; }
@@ -36,6 +38,10 @@ internal sealed class Settings
     internal string Folder => BuilderFolder.Length > 0 ? BuilderFolder : Product.BuilderFolder;
     internal string Exe => Path.Combine(Folder, Product.BuilderExe);
     internal string Target => Output.Length > 0 ? Output : Path.Combine(Data, Product.Homebrew);
+    // What goes to the card or the console. A chosen file is only read: builds write to Target.
+    internal string Game => Ready.Length > 0 ? Ready : Target;
+    internal bool HasGame => Path.IsPathFullyQualified(Game) && File.Exists(Game) &&
+        Game.EndsWith(Product.HomebrewExtension, StringComparison.OrdinalIgnoreCase);
     internal string Cache => Work.Length > 0 ? Work : Path.Combine(Data, Product.WorkFolder);
 
     internal static Settings Load() => File.Exists(Config)
@@ -337,10 +343,8 @@ internal static class Builder
     // moves both, so a cancelled or failed copy never leaves a half-written file under the real name.
     internal static async Task Install(Settings s, bool image, Action<double> report, CancellationToken token)
     {
-        if (!Path.IsPathFullyQualified(s.Target) || !File.Exists(s.Target) ||
-            !s.Target.EndsWith(Product.HomebrewExtension, StringComparison.OrdinalIgnoreCase))
-            throw new IOException(T("NeedBuild"));
-        var files = new List<(string From, string To)> { (s.Target, Path.Combine(s.Sd, Product.SdHomebrewFolder, Product.Homebrew)) };
+        if (!s.HasGame) throw new IOException(T("NeedBuild"));
+        var files = new List<(string From, string To)> { (s.Game, Path.Combine(s.Sd, Product.SdHomebrewFolder, Product.Homebrew)) };
         if (image) files.Insert(0, (s.Iso, CardImage(s)));
         files.RemoveAll(f => Path.GetFullPath(f.From) == Path.GetFullPath(f.To));
         long total = Math.Max(1, files.Sum(f => new FileInfo(f.From).Length)), done = 0;

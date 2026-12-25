@@ -1,5 +1,10 @@
 # P3P3DS current execution state
 
+## Launcher: choose a finished build (#291, 2026-12-25)
+
+- *Copy to SD card* and *Send over Wi-Fi* take a finished `.3dsx` and the ISO on their own tabs. Empty means the last build made here, and a new build goes back to that. A chosen file is only read, never the output of a build.
+- [VERIFIED] `tests/launcher`: the chosen file reaches the card and the FTP stand-in, the build output stays as it was, a missing file is refused, both tabs fit 900x590 in both languages. [UNVERIFIED] ftpd on a real console.
+
 ## Launcher redesign and icon (#289, 2026-12-25)
 
 - The Build page was taller than its window: at 1200x720 none of its action buttons was in sight. Build, Mods, Saves and Settings are now split into tabs, and the actions of a page sit in a dock below the scrolled area. While a task runs the dock shows its progress and Cancel instead.
