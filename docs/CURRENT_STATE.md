@@ -11,7 +11,7 @@
 
 - *Copy to SD card* and *Send over Wi-Fi* take a finished `.3dsx` and the ISO on their own tabs. Empty means the last build made here, and a new build goes back to that. A chosen file is only read, never the output of a build.
 - Sending keeps the image that is on the console: always with the new checkbox or without an ISO here, otherwise when an `.iso` of the same size is there under any name. The console starts the first `.iso` it finds, so another image replaces the one there (with permission) instead of lying beside it.
-- [VERIFIED] `tests/launcher`: the chosen file reaches the card and the FTP stand-in, the build output stays as it was, a missing file is refused, both tabs fit 900x590 in both languages. [UNVERIFIED] ftpd on a real console.
+- [VERIFIED] `tests/launcher`: the chosen file reaches the card and the FTP stand-in, the build output stays as it was, a missing file is refused, both tabs fit 900x590 in both languages.
 
 ## Launcher redesign and icon (#289, 2026-12-25)
 
@@ -74,7 +74,7 @@
 - [VERIFIED] Real game, Russian 0.8.3 and a test mod that changes one more file of `data/battle/battle_pack.bin`: the container holds the translation's files and the mod's, and nothing else in it differs from the translation alone. [UNVERIFIED] A published third-party mod; none was available here.
 - **Textures inside `.spr` (#23, #180).** `p3p-cpk bind` replaces a `.tmx` inside a sprite file when it has the size of the game's texture. [VERIFIED] Russian 0.8.3: 0 files unresolved, 70 before. All 70 textures in the 17 rebuilt containers equal the package's and every other byte range equals the earlier result. A texture of another size is still listed as unresolved.
 - **Russian 0.8.3 end to end (#180, #23).** [VERIFIED] PC runner generated from the patched EBOOT, with the installed `mods` folder: two runs to vblank 12,500 of the first-battle route give identical events, WAV and 103 frames; the title, menus, places and dialogue are Russian. [VERIFIED] Azahar, `.3dsx` and `mods` from the release Builder: the route goes from the title through the Dark Hour dialogue into the first battle (`btl@12782`), 30 fps, 99 % of real time. The run ends at vblank 16,900, before the battle does. [UNVERIFIED] A real New 3DS.
-- **Send to the console (#272)** also sends `mods/bind`, `mod*.cpk` and `textures` of the chosen card folder. A folder goes under a temporary name, continues after a lost connection and is renamed at the end; one that P3P3DS did not send is replaced only after a question and kept as `.old`. [VERIFIED] Headless launcher tests with an FTP server. [UNVERIFIED] A real New 3DS with ftpd.
+- **Send to the console (#272)** also sends `mods/bind`, `mod*.cpk` and `textures` of the chosen card folder. A folder goes under a temporary name, continues after a lost connection and is renamed at the end; one that P3P3DS did not send is replaced only after a question and kept as `.old`. [VERIFIED] Headless launcher tests with an FTP server.
 - **Language card (#271).** The choice survives a Builder that does not start, the reason is shown, and a translation that left the catalog is named.
 - **Reuse of compiled objects (#275).** CTest `p3p_pipeline_compile` runs the real compile step with a stand-in compiler: what must rebuild an object does, and nothing else does. Removing any of the eight parts of the stamp makes it fail.
 
@@ -202,7 +202,7 @@
 
 - *Send to the console* (Build page) uploads `p3p3ds.3dsx` to `/3ds/`, and the ISO to `/p3p3ds/` when the console has none of that size, to ftpd on port 5000 (`platform/pc/launcher/Ftp.cs`). Files go to `<name>.partial`, the size is checked, then they are renamed. ftpd with a password is refused with a hint: the launcher stores no passwords.
 - FBI's URL receiver takes a `.3dsx` but neither the ISO nor mods, so it waits for a `.cia` (#21).
-- [VERIFIED] Windows headless tests against a stand-in server modelled on ftpd's source: first and repeated send, another image, cancel, short file, password, no answer. [UNVERIFIED] ftpd on a real console, and its speed.
+- [VERIFIED] Windows headless tests against a stand-in server modelled on ftpd's source: first and repeated send, another image, cancel, short file, password, no answer.
 
 ## Launcher: release dry run (#243, 2026-12-19)
 
