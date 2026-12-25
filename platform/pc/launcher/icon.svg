@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>P3P3DS Launcher: a full moon on the upper screen of an open 3DS</title>
+  <rect x="4" y="4" width="248" height="248" rx="54" fill="#3563E9"/>
+  <!-- hinge, lid, base -->
+  <rect x="46" y="112" width="164" height="32" fill="#A9B7DC"/>
+  <rect x="28" y="22" width="200" height="102" rx="14" fill="#F6F8FF"/>
+  <rect x="28" y="132" width="200" height="102" rx="14" fill="#F6F8FF"/>
+  <!-- upper screen, 5:3, with the moon -->
+  <rect x="64" y="32" width="128" height="80" rx="5" fill="#0B1440"/>
+  <circle cx="128" cy="72" r="29" fill="#FFD98F"/>
+  <!-- touch screen, 4:3, and HOME -->
+  <rect x="86" y="142" width="84" height="66" rx="5" fill="#0B1440"/>
+  <rect x="116" y="215" width="24" height="8" rx="4" fill="#A9B7DC"/>
+  <!-- circle pad above the d-pad -->
+  <circle cx="57" cy="162" r="16" fill="#0B1440"/>
+  <circle cx="57" cy="162" r="9" fill="#5C74B8"/>
+  <rect x="51" y="188" width="12" height="34" rx="3" fill="#0B1440"/>
+  <rect x="40" y="199" width="34" height="12" rx="3" fill="#0B1440"/>
+  <!-- X, B, Y, A -->
+  <circle cx="199" cy="154" r="7.5" fill="#FF5C8C"/>
+  <circle cx="199" cy="184" r="7.5" fill="#FF5C8C"/>
+  <circle cx="184" cy="169" r="7.5" fill="#FF5C8C"/>
+  <circle cx="214" cy="169" r="7.5" fill="#FF5C8C"/>
+</svg>

@@ -13,6 +13,7 @@ internal sealed class App : Application
     public static void Main(string[] args)
     {
         VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
+        Shell.HideUpdater(AppContext.BaseDirectory);
         // The language must be set before the first window; a missing or broken settings file
         // means the system language here, and the window reports the error itself.
         try { Strings.Use(Settings.Load().Language); }

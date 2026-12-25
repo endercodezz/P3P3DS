@@ -33,7 +33,7 @@ internal sealed class Settings
         ? data : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Product.DataFolder);
     internal static string Config => Path.Combine(Data, Product.SettingsFile);
     internal static string Log => Path.Combine(Data, Product.LogFile);
-    internal string Folder => BuilderFolder.Length > 0 ? BuilderFolder : AppContext.BaseDirectory;
+    internal string Folder => BuilderFolder.Length > 0 ? BuilderFolder : Product.BuilderFolder;
     internal string Exe => Path.Combine(Folder, Product.BuilderExe);
     internal string Target => Output.Length > 0 ? Output : Path.Combine(Data, Product.Homebrew);
     internal string Cache => Work.Length > 0 ? Work : Path.Combine(Data, Product.WorkFolder);

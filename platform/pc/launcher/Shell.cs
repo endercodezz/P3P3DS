@@ -27,6 +27,23 @@ internal static class Shell
 
     internal static void OpenFolder(string path) => Launch(ExistingFolder(path));
 
+    // The portable folder shows one program to start: the updater beside it and its downloads are
+    // Velopack's own and get the hidden attribute, also when the archive was unpacked without attributes (#289).
+    internal static void HideUpdater(string current, bool hide = true)
+    {
+        var root = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(current));
+        if (!OperatingSystem.IsWindows() || root == null || !File.Exists(Path.Combine(root, ".portable"))) return;
+        foreach (var name in new[] { "Update.exe", ".portable", "packages" })
+            try
+            {
+                var path = Path.Combine(root, name);
+                if (!Path.Exists(path)) continue;
+                var attributes = File.GetAttributes(path);
+                File.SetAttributes(path, hide ? attributes | FileAttributes.Hidden : attributes & ~FileAttributes.Hidden);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // only looks
+    }
+
     // The target is one argument of a fixed program, never a command line or a shell verb.
     static void Launch(string target)
     {

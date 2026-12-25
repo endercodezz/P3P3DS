@@ -7,7 +7,7 @@ already there; the launcher starts with P3P3DS_UPDATE_FEED, downloads <new> in t
 gets WM_CLOSE like a closed window, and must come back as <new> that records itself as updated.
 Opens the launcher window twice; touches nothing outside <folder> except Velopack's own log.
 """
-import json, os, subprocess, sys, time, zipfile
+import ctypes, json, os, subprocess, sys, time, zipfile
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()          # .tmp/aotupd
@@ -31,6 +31,11 @@ def close(p):
 if not exe.exists():
     with zipfile.ZipFile(root / f"feed-{old}" / "P3P3DS.Launcher-win-x64-Portable.zip") as z: z.extractall(app)
 print("installed:", version().split("<version>")[-1].split("<")[0], "| files in current:", len(list((app / "current").iterdir())))
+updater = app / "Update.exe"
+def hidden(path): return bool(ctypes.windll.kernel32.GetFileAttributesW(str(path)) & 2)
+ctypes.windll.kernel32.SetFileAttributesW(str(updater), 0x80)
+with updater.open("ab") as f: f.write(b"old")                       # an update must replace it although it is hidden
+marked = updater.stat().st_size
 first = subprocess.Popen([exe], env=env)
 packages = app / "packages"
 wait(f"{new} downloaded in the background", lambda: any(f"-{new}-" in f.name and f.name.endswith("-full.nupkg") for f in packages.glob("*.nupkg")) if packages.exists() else False, 90)
@@ -51,4 +56,7 @@ time.sleep(2)
 alive = second.poll() is None
 close(second)
 print("second run alive after start:", alive, "| exit code:", second.returncode)
+if updater.stat().st_size == marked: sys.exit("FAIL: the update left the old Update.exe")
+if not all(hidden(app / n) for n in ("Update.exe", ".portable", "packages")): sys.exit("FAIL: Velopack's files are not hidden")
+print("ok: Update.exe replaced and hidden; in sight:", sorted(f.name for f in app.iterdir() if not hidden(f)))
 print("final:", version().split("<version>")[-1].split("<")[0])

@@ -7,12 +7,11 @@
   <data name="Browse" xml:space="preserve"><value>Browse</value></data>
   <data name="TargetFolder" xml:space="preserve"><value>SD card or destination folder</value></data>
   <data name="Image" xml:space="preserve"><value>Game image  /  ULUS-10512</value></data>
-  <data name="Replace" xml:space="preserve"><value>Allow replacement for this operation</value></data>
+  <data name="Replace" xml:space="preserve"><value>Replace what is already there</value></data>
   <data name="Output" xml:space="preserve"><value>Output file</value></data>
   <data name="AlsoCopy" xml:space="preserve"><value>Copy the game and ISO to the SD card after building</value></data>
   <data name="StartBuild" xml:space="preserve"><value>Build 3DSX</value></data>
   <data name="Install" xml:space="preserve"><value>Install to SD</value></data>
-  <data name="BuildHelp" xml:space="preserve"><value>Choose the compiler and cache folder in Settings.</value></data>
   <data name="ModSource" xml:space="preserve"><value>Mod or translation  /  folder or CPK file</value></data>
   <data name="AddMod" xml:space="preserve"><value>Install mod</value></data>
   <data name="PackFolder" xml:space="preserve"><value>PPSSPP texture pack  /  folder containing textures.ini</value></data>
@@ -66,7 +65,7 @@
   <data name="NeedCard" xml:space="preserve"><value>Select a connected SD card.</value></data>
   <data name="NeedIso" xml:space="preserve"><value>Select the original ISO.</value></data>
   <data name="NeedBuild" xml:space="preserve"><value>Build a .3dsx first.</value></data>
-  <data name="Conflict" xml:space="preserve"><value>Enable replacement to overwrite {0}.</value></data>
+  <data name="Conflict" xml:space="preserve"><value>{0} is already there. Turn on “Replace what is already there” to overwrite it.</value></data>
   <data name="Title" xml:space="preserve"><value>P3P3DS Launcher Beta</value></data>
   <data name="Home" xml:space="preserve"><value>Main menu</value></data>
   <data name="Build" xml:space="preserve"><value>Build game</value></data>
@@ -102,12 +101,9 @@
   <data name="BuildNow" xml:space="preserve"><value>Build</value></data>
   <data name="ChooseIso" xml:space="preserve"><value>Choose image</value></data>
   <data name="ChooseSd" xml:space="preserve"><value>Choose SD card</value></data>
-  <data name="GameSection" xml:space="preserve"><value>Game</value></data>
-  <data name="SdSection" xml:space="preserve"><value>SD card</value></data>
   <data name="ModSection" xml:space="preserve"><value>Mod or translation</value></data>
-  <data name="ConsoleSection" xml:space="preserve"><value>Console over Wi-Fi</value></data>
   <data name="ConsoleAddress" xml:space="preserve"><value>Console address  /  ftpd shows it</value></data>
-  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi as this computer. The game image is sent once: over Wi-Fi it takes long, copying to the SD card is faster. Mods, textures and a translation's files in the folder chosen above are sent too when they changed.</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi network as this computer. The game image is sent once: this takes long over Wi-Fi, copying it to the SD card is faster.</value></data>
   <data name="SendGame" xml:space="preserve"><value>Send to the console</value></data>
   <data name="GetFtpd" xml:space="preserve"><value>Get ftpd</value></data>
   <data name="Sending" xml:space="preserve"><value>Sending to the console…</value></data>
@@ -118,7 +114,6 @@
   <data name="ConsolePassword" xml:space="preserve"><value>ftpd asks for a password. Clear the user and password in its settings.</value></data>
   <data name="ConsoleError" xml:space="preserve"><value>The console refused: {0}</value></data>
   <data name="SizeDiffers" xml:space="preserve"><value>the size of the sent file differs</value></data>
-  <data name="InstalledSection" xml:space="preserve"><value>Installed on the SD card</value></data>
   <data name="NothingInstalled" xml:space="preserve"><value>No mods or texture packs in this folder.</value></data>
   <data name="InstalledInfo" xml:space="preserve"><value>{0}  ·  files: {1}  ·  {2:0.0} MB</value></data>
   <data name="Remove" xml:space="preserve"><value>Remove</value></data>
@@ -128,11 +123,9 @@
   <data name="TextureSection" xml:space="preserve"><value>Texture pack</value></data>
   <data name="ImportSection" xml:space="preserve"><value>Import from PSP or PPSSPP</value></data>
   <data name="ExportSection" xml:space="preserve"><value>Export from P3P3DS</value></data>
-  <data name="LogFile" xml:space="preserve"><value>Log file</value></data>
   <data name="BuilderSection" xml:space="preserve"><value>Builder and compiler</value></data>
   <data name="Interface" xml:space="preserve"><value>Interface</value></data>
   <data name="MotionSetting" xml:space="preserve"><value>Animations and background motion</value></data>
-  <data name="UpdateSection" xml:space="preserve"><value>P3P3DS</value></data>
   <data name="CheckUpdates" xml:space="preserve"><value>Check for updates</value></data>
   <data name="RestartUpdate" xml:space="preserve"><value>Update and restart</value></data>
   <data name="UpdateTo" xml:space="preserve"><value>Update to v{0}</value></data>
@@ -159,17 +152,27 @@
   <data name="StepPackage" xml:space="preserve"><value>Packaging the .3dsx</value></data>
   <data name="StepFiles" xml:space="preserve"><value>Installing the translation</value></data>
   <data name="StepDone" xml:space="preserve"><value>Done</value></data>
-  <data name="Occupied" xml:space="preserve"><value>The destination already has one. Allow replacing for this operation; the old one is kept in a folder ending in .old.</value></data>
+  <data name="Occupied" xml:space="preserve"><value>The destination already has one. Turn on “Replace what is already there”; the old one is kept in a folder ending in .old.</value></data>
   <data name="NeedDevkitPro" xml:space="preserve"><value>devkitPro with the 3DS packages is needed: Settings has the download link and the folder. {0}</value></data>
   <data name="TranslationSection" xml:space="preserve"><value>Game language</value></data>
   <data name="OriginalLanguage" xml:space="preserve"><value>Original (English)</value></data>
   <data name="TranslationFolder" xml:space="preserve"><value>Unpacked translation</value></data>
   <data name="TranslationPage" xml:space="preserve"><value>Translation's page</value></data>
-  <data name="TranslationHelp" xml:space="preserve"><value>Download the package from its page and unpack it. It is checked, built into the game and its files are put on the SD card chosen above.</value></data>
+  <data name="TranslationHelp" xml:space="preserve"><value>Download the package from the translation page and unpack it. Its files go to the folder on the SD card tab.</value></data>
   <data name="TranslationLeft" xml:space="preserve"><value>The SD card still has the files of a translation. Remove them on the Mods page to play in English.</value></data>
   <data name="TranslationGone" xml:space="preserve"><value>This Builder does not have the translation you chose ({0}): the original is selected now.</value></data>
   <data name="NoTranslations" xml:space="preserve"><value>The list of translations is not available: {0}</value></data>
   <data name="Raise" xml:space="preserve"><value>Move up</value></data>
   <data name="ModOrder" xml:space="preserve"><value>When two mods change the same file, the upper one wins.</value></data>
   <data name="ListLater" xml:space="preserve"><value>Shown when the task ends.</value></data>
+  <data name="BuildTab" xml:space="preserve"><value>Build the game</value></data>
+  <data name="SdTab" xml:space="preserve"><value>Copy to SD card</value></data>
+  <data name="ConsoleTab" xml:space="preserve"><value>Send over Wi-Fi</value></data>
+  <data name="InstalledTab" xml:space="preserve"><value>Installed</value></data>
+  <data name="MoreBelow" xml:space="preserve"><value>More below</value></data>
+  <data name="Built" xml:space="preserve"><value>Ready to copy: {0}, built {1:g}</value></data>
+  <data name="NotBuilt" xml:space="preserve"><value>The game is not built yet. Start with the first tab.</value></data>
+  <data name="SdHelp" xml:space="preserve"><value>Copies the built game and its ISO. An identical ISO that is already on the card is not copied again.</value></data>
+  <data name="ConsoleFolder" xml:space="preserve"><value>SD card or folder with mods, textures and the translation</value></data>
+  <data name="ConsoleFolderHelp" xml:space="preserve"><value>Optional. What changed there is sent together with the game.</value></data>
 </root>
