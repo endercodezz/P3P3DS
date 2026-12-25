@@ -254,6 +254,32 @@ Console.WriteLine($"Scene layers built in {Classroom.LastBuild.TotalMilliseconds
 // Motion on: entrances and the wipe must settle on the resting state, and repeated
 // navigation must not keep pages, animations or scene bitmaps alive.
 Motion.Enabled = true;
+// The bar of the title menu slides from row to row and always ends at the same right edge (#289).
+{
+    var window = new LauncherWindow(true) { Width = 1200, Height = 720 };
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+    var plate = window.GetLogicalDescendants().OfType<Avalonia.Controls.Border>().Single(b => b.Name == "selection");
+    double Edge() => plate.TranslatePoint(new Point(plate.Bounds.Width, 0), window)!.Value.X;
+    void Tick(int milliseconds)
+    {
+        for (var time = System.Diagnostics.Stopwatch.StartNew(); time.ElapsedMilliseconds < milliseconds; Thread.Sleep(5))
+        {
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            if (Math.Abs(Edge() - 1200 - 34) > 3) throw new Exception($"The menu's bar is off by {Edge() - 1234:0} px at {time.ElapsedMilliseconds} ms");
+        }
+    }
+    Tick(250);
+    foreach (var (key, wait) in new[] { (PhysicalKey.ArrowUp, 60), (PhysicalKey.ArrowDown, 40), (PhysicalKey.ArrowUp, 250), (PhysicalKey.ArrowUp, 90), (PhysicalKey.ArrowUp, 250) })
+    {
+        window.KeyPressQwerty(key, RawInputModifiers.None);
+        Tick(wait);
+    }
+    using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
+    frame.Save(Path.Combine(output, "menu.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    window.Close();
+}
 {
     var window = new LauncherWindow(true);
     Motion.Enabled = true;

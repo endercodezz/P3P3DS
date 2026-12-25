@@ -5,6 +5,7 @@
 - The Build page was taller than its window: at 1200x720 none of its action buttons was in sight. Build, Mods, Saves and Settings are now split into tabs, and the actions of a page sit in a dock below the scrolled area. While a task runs the dock shows its progress and Cancel instead.
 - A page that is still longer (installed mods, release notes) has a permanent scroll bar and a "More below" button that leaves at the end.
 - The language can be changed from a button on the title screen and under the navigation, not only in Settings; the open page and tab stay.
+- The selection bar of the title menu stood aside by its distance from the top (49 px on the first row, 116 px on the last): one animated transform held both the slide and the lean. They are two elements now, and the test follows the bar through its animation.
 - New palette in `Look.cs` and in the title scene. `platform/pc/launcher/icon.svg` is an original drawing; `make_icon.py` makes the `.ico`, `.png` and `.icns` that the window, the executable and `package.py` use.
 - [VERIFIED] `tests/launcher`: in both languages at 1200x720, 900x590 and 1600x900 every visible button of every tab lies inside the window and no form needs scrolling; the "More below" button reaches the end of long release notes.
 - [UNVERIFIED] The icon in the Linux and macOS packages: only the Windows package was built.

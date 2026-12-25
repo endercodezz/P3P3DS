@@ -36,8 +36,14 @@ internal sealed partial class LauncherWindow : Window
     readonly TextBlock hint = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Look.Ink, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly List<Border> choices = [];
     readonly List<TextBlock> labels = [];
-    readonly Border bar = new() { Height = RowHeight, Background = Look.Accent, RenderTransformOrigin = RelativePoint.TopLeft };
-    readonly Border barEcho = new() { Height = RowHeight, Background = Look.Moon, RenderTransformOrigin = RelativePoint.TopLeft };
+    // The holder slides and the plate inside it leans. In one transform an animation may lean first,
+    // which throws the plate aside by its distance from the top (#289).
+    readonly Border bar = Leaning(Look.Accent, "selection"), barEcho = Leaning(Look.Moon, "echo");
+    static Border Leaning(IBrush color, string name) => new()
+    {
+        Height = RowHeight, RenderTransformOrigin = RelativePoint.TopLeft,
+        Child = new Border { Name = name, Background = color, RenderTransformOrigin = RelativePoint.TopLeft, RenderTransform = Look.Skew(0, 1, -14) }
+    };
     readonly List<Button> nav = [];
     readonly TextBlock section = Look.Heading("", 38), subtitle = Text("", 14.5, Look.Muted);
     readonly StackPanel rail = new() { Spacing = 4 };

@@ -35,18 +35,19 @@ internal sealed partial class LauncherWindow
         var brand = new Border { Child = stamp };
         At(brand, 150, 20);
 
-        bar.RenderTransform = Look.Skew(0, 1, -14);
-        barEcho.RenderTransform = Look.Skew(0, 1, -14);
         foreach (var b in new[] { bar, barEcho })
+        {
+            b.RenderTransform = TransformOperations.Parse("translate(0px, 0px)");
             b.Transitions =
             [
                 new TransformOperationsTransition { Property = RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(170), Easing = new CubicEaseOut() },
                 new DoubleTransition { Property = WidthProperty, Duration = TimeSpan.FromMilliseconds(170), Easing = new CubicEaseOut() }
             ];
+        }
         barEcho.Opacity = .9;
         At(barEcho, 0, 0);
         At(bar, 0, 0);
-        bar.Child = new Avalonia.Controls.Shapes.Path
+        ((Border)bar.Child!).Child = new Avalonia.Controls.Shapes.Path
         {
             Data = Geometry.Parse("M0 0 L16 9 L0 18 Z"), Fill = Look.Night,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(26, 0, 0, 0)
@@ -188,8 +189,8 @@ internal sealed partial class LauncherWindow
         bar.Width = span;
         barEcho.Width = span;
         // The bar ends past the right edge; its echo sits a little lower and further left.
-        bar.RenderTransform = TransformOperations.Parse(FormattableString.Invariant($"translate({MenuWidth - span + 34}px, {y}px) skewX(-14deg)"));
-        barEcho.RenderTransform = TransformOperations.Parse(FormattableString.Invariant($"translate({MenuWidth - span + 26}px, {y + 6}px) skewX(-14deg)"));
+        bar.RenderTransform = TransformOperations.Parse(FormattableString.Invariant($"translate({MenuWidth - span + 34}px, {y}px)"));
+        barEcho.RenderTransform = TransformOperations.Parse(FormattableString.Invariant($"translate({MenuWidth - span + 26}px, {y + 6}px)"));
         hint.Text = T(Pages[index] + "Hint");
     }
 
