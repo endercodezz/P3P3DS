@@ -14,7 +14,8 @@ internal static class Product
     internal static string Releases => Repository + "/releases";
     internal static readonly string UserAgent = $"P3P3DS-Launcher/{Version}";
 
-    // The console Builder next to the launcher, and the folders inside its package.
+    // The console Builder in its folder beside the launcher, and the folders inside its package.
+    internal static readonly string BuilderFolder = Path.Combine(AppContext.BaseDirectory, "builder");
     internal static readonly string BuilderExe = OperatingSystem.IsWindows() ? "P3P3DS-Builder.exe" : "P3P3DS-Builder";
     internal const string ToolsFolder = "tools";
 

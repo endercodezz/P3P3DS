@@ -494,7 +494,7 @@ internal sealed partial class LauncherWindow
                 Offer(false, SaveSettings());
                 break;
             case (Screen.Settings, _):
-                Form(Field(T("BuilderPath"), config.BuilderFolder, v => config.BuilderFolder = v, hint: AppContext.BaseDirectory),
+                Form(Field(T("BuilderPath"), config.BuilderFolder, v => config.BuilderFolder = v, hint: Product.BuilderFolder),
                     Field(T("ToolsName"), config.Tools, v => config.Tools = v, hint: T("Automatic")),
                     Field(T("Work"), config.Work, v => config.Work = v, hint: config.Cache),
                     Pair(Text(T("Jobs"), 13, Look.Muted, true), Number(config.Jobs, 0, Product.MaxJobs, v => config.Jobs = v)));

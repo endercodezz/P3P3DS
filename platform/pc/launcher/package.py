@@ -2,7 +2,8 @@
 
 The launcher is the product people download: Setup/Portable for the user, plus the update feed
 (releases.<rid>.json and the .nupkg) that installed launchers read from the GitHub release. The
-console Builder, sdk/ and tools/ ride inside the package, so one update replaces them all.
+console Builder with its sdk/ and tools/ rides inside the package in builder/, so one update
+replaces them all; every licence text is in licenses/.
 The channel is the runtime identifier, which keeps the three platforms' files apart in one release.
 The launcher is published with Native AOT (#228); on Windows its linker needs vswhere.exe on PATH.
 --previous adds a delta package against the last release, so installed launchers download only
@@ -16,6 +17,7 @@ import sysconfig
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -23,6 +25,8 @@ PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT.parents[2]
 sys.path.insert(0, str(ROOT / "platform/pc/builder"))
 from make_release import NOTICES  # noqa: E402  the licence files the Builder folder holds
+
+HIDDEN = ["Update.exe", ".portable"]
 
 
 def main():
@@ -57,10 +61,13 @@ def main():
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
-    for name in ["P3P3DS-Builder" + ext, *NOTICES, "README.txt"]:
-        shutil.copy2(package / name, stage)
+    # Only what the Builder needs: it leaves work/ and output/ beside itself when run by hand.
+    for folder, names in {"builder": ["P3P3DS-Builder" + ext, *NOTICES, "README.txt"], "licenses": NOTICES}.items():
+        (stage / folder).mkdir()
+        for name in names:
+            shutil.copy2(package / name, stage / folder)
     for name in ["sdk", "tools"]:
-        shutil.copytree(package / name, stage / name)
+        shutil.copytree(package / name, stage / "builder" / name)
     if not args.offline:
         subprocess.run(["dotnet", "tool", "install", "vpk", "--version", tool_version,
                         "--tool-path", tools, "--configfile", PROJECT / "NuGet.Config"], check=True)
@@ -68,7 +75,7 @@ def main():
                     "--self-contained", "true", "-p:DebugType=None", "-p:DebugSymbols=false",
                     f"-p:Version={version}", "--artifacts-path", ROOT / "build/launcher", "-o", stage],
                    check=True, env=env)  # restore stays on: AOT adds the ILCompiler packages
-    write_notices(ROOT / "build/launcher/obj/P3P3DS.Launcher/project.assets.json", rid, stage)
+    write_notices(ROOT / "build/launcher/obj/P3P3DS.Launcher/project.assets.json", rid, stage / "licenses")
     # Some native packages ship their .pdb files as publish assets: 105 MB that nobody runs.
     for pdb in stage.rglob("*.pdb"):
         pdb.unlink()
@@ -96,6 +103,27 @@ def main():
     for item in output.iterdir():
         if item.suffix == ".nupkg" and f"-{version}-" not in item.name:
             item.unlink()
+    if channel == "win":
+        tidy_portable(output / f"{app}-{rid}-Portable.zip", stage / "licenses")
+
+
+def tidy_portable(archive, licenses):
+    """What somebody sees after unpacking: one program to start, licenses/, and current/ with the rest.
+
+    Velopack needs Update.exe and .portable where they are; they get the hidden attribute, which
+    Explorer keeps when it unpacks (the launcher sets it too, Program.cs)."""
+    fresh = archive.with_suffix(".tmp")
+    with zipfile.ZipFile(archive) as old, zipfile.ZipFile(fresh, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as new:
+        for item in old.infolist():
+            if item.filename in HIDDEN:
+                item.external_attr |= 0x02  # FILE_ATTRIBUTE_HIDDEN
+            new.writestr(item, old.read(item), zipfile.ZIP_DEFLATED, 9)
+        names = set(new.namelist())
+        if not names.issuperset(HIDDEN):
+            sys.exit(f"{archive.name}: the package layout changed, {HIDDEN} expected")
+        for text in sorted(licenses.iterdir()):
+            new.write(text, f"licenses/{text.name}")
+    fresh.replace(archive)
 
 
 if __name__ == "__main__":

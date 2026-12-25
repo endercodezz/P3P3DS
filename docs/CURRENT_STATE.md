@@ -8,6 +8,8 @@
 - The selection bar of the title menu stood aside by its distance from the top (49 px on the first row, 116 px on the last): one animated transform held both the slide and the lean. They are two elements now, and the test follows the bar through its animation.
 - New palette in `Look.cs` and in the title scene. `platform/pc/launcher/icon.svg` is an original drawing; `make_icon.py` makes the `.ico`, `.png` and `.icns` that the window, the executable and `package.py` use.
 - [VERIFIED] `tests/launcher`: in both languages at 1200x720, 900x590 and 1600x900 every visible button of every tab lies inside the window and no form needs scrolling; the "More below" button reaches the end of long release notes.
+- The unpacked Windows portable zip shows `P3P3DS.Launcher.exe`, `licenses/` and `current/`. Velopack's `Update.exe`, `.portable` and `packages/` are hidden; the Builder with `sdk/` and `tools/` is in `current/builder/`.
+- [VERIFIED] Unpacked by Explorer the two files stay hidden. A hidden `Update.exe` is silently not replaced by an update, so the launcher shows it for the time of the download: `tests/launcher/update_e2e.py` updates 0.4.2 to 0.4.3 and checks that it was replaced and is hidden again.
 - [UNVERIFIED] The icon in the Linux and macOS packages: only the Windows package was built.
 
 ## Defects found in a code review (#279-#287, 2026-12-25)

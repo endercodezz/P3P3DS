@@ -78,6 +78,8 @@ internal sealed class Updates
             if (next == null) { Now = State.UpToDate; return; }
             (Latest, Percent, Now) = (next.TargetFullRelease.Version.ToString(), 0, State.Downloading);
             Refresh();
+            // The download also replaces Update.exe, and Windows refuses that while it is hidden.
+            Shell.HideUpdater(AppContext.BaseDirectory, false);
             await manager.DownloadUpdatesAsync(next, p => Dispatcher.UIThread.Post(() =>
             {
                 if (Now != State.Downloading || p == Percent) return;
@@ -88,7 +90,7 @@ internal sealed class Updates
         }
         catch (OperationCanceledException) { Now = State.Cancelled; }
         catch (Exception ex) { (error, Now) = (ex.Message, State.Failed); }
-        finally { Refresh(); }
+        finally { Shell.HideUpdater(AppContext.BaseDirectory); Refresh(); }
     }
 
     // Replaces the running launcher with the downloaded release and starts the new one.

@@ -687,6 +687,21 @@ Assert(Shell.SafeLink("https://github.com/endercodezz").Scheme == "https");
 foreach (var folder in new[] { Product.ToolsFolder, Path.Combine(scratch, "missing"), s.Iso })
     Throws<DirectoryNotFoundException>(() => Shell.ExistingFolder(folder));
 Assert(Shell.ExistingFolder(scratch) == Path.GetFullPath(scratch));
+// The updater is hidden in a portable folder only (#289).
+{
+    var root = Directory.CreateDirectory(Path.Combine(scratch, "portable")).FullName;
+    var updater = Path.Combine(root, "Update.exe");
+    var current = Path.Combine(root, "current") + Path.DirectorySeparatorChar;
+    File.WriteAllText(updater, "");
+    Shell.HideUpdater(current);
+    if (OperatingSystem.IsWindows()) Assert(!File.GetAttributes(updater).HasFlag(FileAttributes.Hidden));
+    File.WriteAllText(Path.Combine(root, ".portable"), "");
+    Shell.HideUpdater(current);
+    if (OperatingSystem.IsWindows()) Assert(File.GetAttributes(updater).HasFlag(FileAttributes.Hidden));
+    Shell.HideUpdater(current, false); // while an update replaces it
+    Assert(!File.GetAttributes(updater).HasFlag(FileAttributes.Hidden));
+}
+Assert(new Settings().Exe == Path.Combine(AppContext.BaseDirectory, "builder", Product.BuilderExe));
 foreach (var line in new[] { "not json", "[1,2]", "{\"event\":\"start\",\"protocol\":\"one\"}",
              "{\"event\":\"start\",\"protocol\":1}", new string('x', Product.ProtocolLineLimit + 1) })
     Throws<InvalidDataException>(() => new Protocol().Read(line, (_, _) => { }));
