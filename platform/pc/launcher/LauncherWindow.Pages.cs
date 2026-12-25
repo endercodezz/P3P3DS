@@ -173,49 +173,70 @@ internal sealed partial class LauncherWindow
         });
         var help = Note(T("TranslationHelp"));
         var left = Note(T("TranslationLeft"));
+        var trouble = Text("", 13, Look.Muted);
+        trouble.IsVisible = false;
         var details = Column(folder, help, page);
-        Translation? Chosen() => picker.SelectedIndex > 0 ? translations![picker.SelectedIndex - 1] : null;
+        // Another Builder has its own list.
+        var builder = config.Folder;
+        if (translationsFrom != builder) translations = null;
+        // A choice the list does not have (it did not arrive yet) stays in sight under its id.
+        List<(string Id, string Title)> choices = [];
+        Translation? Chosen() => translations?.FirstOrDefault(t => t.Id == config.Translation);
         void Show()
         {
             details.IsVisible = config.Translation.Length > 0;
+            page.IsVisible = Chosen() != null;
             left.IsVisible = config.Translation.Length == 0 && Installed.HasTranslation(config.Sd);
         }
         void Fill()
         {
+            choices = [("", T("OriginalLanguage")), .. (translations ?? []).Select(t => (t.Id, t.Title))];
+            if (choices.All(c => c.Id != config.Translation)) choices.Add((config.Translation, config.Translation));
+            var chosen = choices.FindIndex(c => c.Id == config.Translation);
             picker.Items.Clear();
-            picker.Items.Add(T("OriginalLanguage"));
-            foreach (var t in translations ?? []) picker.Items.Add(t.Title);
-            picker.SelectedIndex = 1 + (translations?.ToList().FindIndex(t => t.Id == config.Translation) ?? -1);
+            foreach (var choice in choices) picker.Items.Add(choice.Title);
+            picker.SelectedIndex = chosen;
+        }
+        void Explain(string text)
+        {
+            trouble.Text = text;
+            trouble.IsVisible = true;
         }
         Fill();
         Show();
         picker.SelectionChanged += (_, _) =>
         {
-            if (translations == null || picker.SelectedIndex < 0) return;
-            config.Translation = Chosen()?.Id ?? "";
+            if (picker.SelectedIndex < 0) return;
+            config.Translation = choices[picker.SelectedIndex].Id;
             Show();
         };
+        cardChanged = Show;
         if (translations == null) _ = Load();
-        return Card(T("TranslationSection"), picker, details, left);
+        return Card(T("TranslationSection"), picker, trouble, details, left);
 
         async Task Load()
         {
             try
             {
                 var listed = await Builder.Run(config, new(TaskKind.Translations), (_, _) => { }, lifetime.Token);
-                if (ClosedForUpdates) return;
+                if (ClosedForUpdates || config.Folder != builder) return;
                 // One that this Builder no longer has cannot be built.
-                if (listed.Translations.All(t => t.Id != config.Translation)) config.Translation = "";
+                if (config.Translation.Length > 0 && listed.Translations.All(t => t.Id != config.Translation))
+                {
+                    Explain(T("TranslationGone", config.Translation));
+                    config.Translation = "";
+                }
                 translations = listed.Translations;
+                translationsFrom = builder;
                 Fill();
                 Show();
             }
             catch (OperationCanceledException) { }
-            // No Builder, or one from before translations: only the original can be built.
+            // No Builder, or one that would not start this time (#271): the choice stays, because
+            // a build without it would be in English and nobody would say so.
             catch (Exception ex) when (ex is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
             {
-                config.Translation = "";
-                Show();
+                if (!ClosedForUpdates && config.Folder == builder) Explain(T("NoTranslations", ex.Message));
             }
         }
     }
@@ -224,23 +245,50 @@ internal sealed partial class LauncherWindow
     async Task ShowInstalled(StackPanel list)
     {
         reading?.Cancel();
+        // A task may be replacing these folders, and Windows does not rename a folder that is being read.
+        if (job != null)
+        {
+            list.Children.Add(Note(T("ListLater")));
+            return;
+        }
         using var mine = reading = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var sd = config.Sd;
         Control[] rows;
         try
         {
             var found = await Task.Run(() => Installed.Read(sd, mine.Token), mine.Token);
-            rows = found.Count > 0 ? [.. found.Select(InstalledRow)] : [Note(T("NothingInstalled"))];
+            var packages = found.Any(i => i.Part == "mods/bind") ? await ReadPackages(mine.Token) : [];
+            var sizes = await Task.Run(() => packages.Select(p => Installed.Package(sd, p, mine.Token)).ToList(), mine.Token);
+            // The upper row wins, so the list is shown from the top.
+            var shown = Enumerable.Range(0, packages.Count).Reverse().Select(i => InstalledRow(sizes[i], packages, i)).ToList();
+            if (packages.Count > 1) shown.Insert(0, Note(T("ModOrder")));
+            shown.AddRange(found.Where(i => packages.Count == 0 || i.Part != "mods/bind").Select(i => InstalledRow(i)));
+            rows = shown.Count > 0 ? [.. shown] : [Note(T("NothingInstalled"))];
         }
         catch (OperationCanceledException) { return; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { rows = [Note(ex.Message)]; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { rows = [Note(ex.Message)]; }
         finally { if (reading == mine) reading = null; }
         if (ClosedForUpdates || mine.IsCancellationRequested) return;
         list.Children.Clear();
         list.Children.AddRange(rows);
     }
 
-    Control InstalledRow(Installed item)
+    // The mods that mods/bind is made of; empty when the Builder cannot tell them apart, then the
+    // folder is one entry.
+    async Task<List<ModPackage>> ReadPackages(CancellationToken token)
+    {
+        try
+        {
+            var mods = (await Builder.Run(config, new(TaskKind.Mods), (_, _) => { }, token)).Mods;
+            return mods.All(m => m.Id.Length > 0) ? mods : [];
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or System.ComponentModel.Win32Exception) { return []; }
+    }
+
+    Task Arrange(IEnumerable<ModPackage> mods) => Run(new(TaskKind.Arrange, string.Join(',', mods.Select(m => m.Id))));
+
+    // `packages` and `index`: the row is one of several mods in mods/bind.
+    Control InstalledRow(Installed item, List<ModPackage>? packages = null, int index = 0)
     {
         var name = item.Name.Length > 0 ? item.Name : T(item.Part == "textures" ? "TextureSection" : "ModSection");
         var text = Column(Text(name, 15, null, true), Note(T("InstalledInfo", item.Part, item.Files, item.Bytes / 1048576.0)));
@@ -250,15 +298,27 @@ internal sealed partial class LauncherWindow
         Button? remove = null;
         remove = ActionButton(T("Remove"), () =>
         {
-            if (asked) { _ = Remove(item.Part); return; }
+            if (asked)
+            {
+                // The Builder makes the folder again from the mods that stay.
+                _ = packages is { Count: > 1 } ? Arrange(packages.Where((_, i) => i != index)) : Remove(item.Part);
+                return;
+            }
             asked = true;
             remove!.Content = T("RemoveSure");
             remove.Classes.Add("danger");
         });
-        return Pair(text, remove);
+        if (packages == null || index + 1 >= packages.Count) return Pair(text, remove);
+        var raise = ActionButton(T("Raise"), () =>
+        {
+            List<ModPackage> order = [.. packages];
+            (order[index], order[index + 1]) = (order[index + 1], order[index]);
+            _ = Arrange(order);
+        });
+        return Pair(text, Row(raise, remove));
     }
 
-    Control SdField() => Field(T("TargetFolder"), config.Sd, v => config.Sd = v);
+    Control SdField() => Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; cardChanged?.Invoke(); });
     Control ConsoleField()
     {
         var edit = new TextBox { Text = config.Console, PlaceholderText = "192.168.1.5:" + Product.FtpPort };
@@ -273,6 +333,7 @@ internal sealed partial class LauncherWindow
 
     Control Page()
     {
+        cardChanged = null;
         var page = Column();
         page.Spacing = 18;
         page.Margin = new(40, 10, 36, 28);
@@ -293,8 +354,8 @@ internal sealed partial class LauncherWindow
                 break;
             case Screen.Mods:
                 installed = new StackPanel { Spacing = 12 };
-                _ = ShowInstalled(installed);
-                var card = Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; _ = ShowInstalled(installed!); });
+                listing = ShowInstalled(installed);
+                var card = Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; listing = ShowInstalled(installed!); });
                 Add(Card(T("ModSection"), card, IsoField(), Field(T("ModSource"), mod, v => mod = v, orPack: true),
                         ActionButton(T("AddMod"), () => _ = Run(new(TaskKind.Mod, mod, Replace: replace)), "primary")),
                     Card(T("TextureSection"), Field(T("PackFolder"), pack, v => pack = v),

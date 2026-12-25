@@ -10,7 +10,10 @@
 // (#20). The window's Saves tab does both.
 // `--install-texture-pack <pack> --sd <SD card or folder>` and `--install-mod
 // <mod> --iso <iso> --sd <SD card or folder>` run the mod tools in tools/ (Mods
-// tab, mod_tools.hpp); the result goes to <SD card or folder>/p3p3ds/.
+// tab, mod_tools.hpp); the result goes to <SD card or folder>/p3p3ds/. Several mods
+// go together: `--list-mods --sd <SD card or folder>` prints them, the lowest first,
+// and `--arrange-mods <id,id,...|none> --iso <iso> --sd <SD card or folder>` keeps
+// exactly the named ones in that order (#274).
 // `--translation <id> --translation-package <unpacked folder> [--sd <SD card or
 // folder>]` builds with a fan translation (translation.hpp); `--list-translations`
 // prints the known ones.
@@ -249,6 +252,39 @@ Outcome run_mod_install(const fs::path &exe_dir, const ModRequest &r) {
     } catch (const TargetOccupied &e) {
         return failed(1, std::string(e.what()) + " Add --replace to replace it; the old one is kept in a folder ending in .old.",
                       "occupied");
+    } catch (const std::exception &e) {
+        return failed(1, e.what());
+    }
+}
+
+// --list-mods and --arrange-mods <id,id,...|none> (#274).
+Outcome run_mod_list(const fs::path &sd) {
+    if (sd.empty()) return failed(2, "usage: --list-mods --sd <SD card or folder>", "usage");
+    try {
+        for (const auto &m : installed_mods(sd)) {
+            con.event(json_event("mod").add("id", m.id).add("name", m.name).add("translation", m.translation));
+            std::fprintf(con.text(), "%s  %s\n", m.id.empty() ? "-" : m.id.c_str(), m.name.c_str());
+        }
+        return {};
+    } catch (const std::exception &e) {
+        return failed(1, e.what());
+    }
+}
+
+Outcome run_mod_arrange(const fs::path &exe_dir, const std::string &order, const ModRequest &r) {
+    if (r.sd.empty() || order.empty() || (order != "none" && r.iso.empty()))
+        return failed(2, "usage: --arrange-mods <id,id,...|none> --iso <ULUS-10512.iso> --sd <SD card or folder>", "usage");
+    std::vector<std::string> ids;
+    if (order != "none")
+        for (std::size_t from = 0, to; from <= order.size(); from = to + 1) {
+            to = std::min(order.find(',', from), order.size());
+            ids.push_back(order.substr(from, to - from));
+        }
+    const std::atomic<bool> never{false};
+    try {
+        const auto done = arrange_mods(exe_dir / "tools", ids, r.iso, r.sd, (r.work.empty() ? exe_dir / "work" : r.work) / "mods", never);
+        std::fprintf(con.text(), "%s\n", done.summary.c_str());
+        return {0, {}, {}, {{"output", utf8(done.target)}, {"summary", done.summary}}};
     } catch (const std::exception &e) {
         return failed(1, e.what());
     }
@@ -1028,8 +1064,16 @@ int run_cli(int argc, wchar_t **argv) {
     fs::path save, sd, exported, to;
     bool import = false, replace = false, mods = false, export_ = false;
     ModRequest mod;
+    std::string arrange;
+    bool arranging = false, listing = false;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
+        if (a == L"--list-mods") listing = true;
+        if (a == L"--arrange-mods") {
+            arranging = true;
+            if (i + 1 < argc) arrange = utf8(fs::path(argv[++i]));
+            continue;
+        }
         if (a == L"--progress-json") con.set_json(true);
         if (a == L"--import-save") import = true;
         if (a == L"--export-save") export_ = true;
@@ -1053,8 +1097,10 @@ int run_cli(int argc, wchar_t **argv) {
         }
     for (int i = 1; i < argc; ++i)
         if (std::wstring(argv[i]) == L"--list-translations") return run_mode("list-translations", run_list_translations);
+    mod.sd = sd;
+    if (listing) return run_mode("list-mods", [&] { return run_mod_list(sd); });
+    if (arranging) return run_mode("arrange-mods", [&] { return run_mod_arrange(app.exe_dir, arrange, mod); });
     if (mods) {
-        mod.sd = sd;
         mod.replace = replace;
         return run_mode(mod.mod.empty() ? "install-texture-pack" : "install-mod", [&] { return run_mod_install(app.exe_dir, mod); });
     }
@@ -1087,7 +1133,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i)
         for (const wchar_t *console : {L"--cli", L"--import-save", L"--export-save", L"--install-texture-pack", L"--install-mod",
-                                       L"--check-update", L"--list-translations", L"--progress-json"})
+                                       L"--list-mods", L"--arrange-mods", L"--check-update", L"--list-translations", L"--progress-json"})
             if (std::wstring(argv[i]) == console) return run_cli(argc, argv);
     for (int i = 1; i < argc; ++i)
         if (std::wstring(argv[i]) == L"--version") {
@@ -1231,6 +1277,8 @@ int main(int argc, char **argv) {
     fs::path save, sd, exported, to;
     bool import = false, replace = false, export_ = false;
     ModRequest mod;
+    std::string arrange;
+    bool listing = false;
     bool check_updates = !update_check_disabled_by(std::getenv(kNoUpdateCheckEnv));
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--progress-json") con.set_json(true);
@@ -1252,6 +1300,7 @@ int main(int argc, char **argv) {
         }
         if (a == "--list-translations") return run_mode("list-translations", run_list_translations);
         if (a == "--replace") { replace = true; continue; }
+        if (a == "--list-mods") { listing = true; continue; }
         if (a == "--version") {
             std::printf("P3P3DS Builder %s\n", version_string(builder_version()).c_str());
             return 0;
@@ -1264,16 +1313,21 @@ int main(int argc, char **argv) {
                         "       %s --export-save <P3P3DS save folder> --to <memory stick or SAVEDATA folder> [--replace]\n"
                         "       %s --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]\n"
                         "       %s --install-mod <mod folder|mod.cpk> --iso <ULUS-10512.iso> --sd <SD card or folder> [--replace]\n"
+                        "       %s --list-mods --sd <SD card or folder>\n"
+                        "       %s --arrange-mods <id,id,...|none> --iso <ULUS-10512.iso> --sd <SD card or folder>\n"
                         "       %s --check-update\n"
                         "--progress-json: JSON Lines events on stdout for a launcher, human text on stderr.\n"
                         "Mods go to <SD card or folder>/p3p3ds/; the tools themselves are in tools/ (p3p-texpack, p3p-cpk).\n"
+                        "--list-mods prints the installed mods, the lowest first; of two that change one file the higher wins.\n"
+                        "--arrange-mods keeps exactly the named ones in that order.\n"
                         "A newer Builder release is reported at the end of a run (needs curl); --no-update-check\n"
                         "or P3P3DS_NO_UPDATE_CHECK=1 turns that off.\n",
-                        argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+                        argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
             return 0;
         }
         if (!has_value || (a != "--iso" && a != "--devkitpro" && a != "--out" && a != "--jobs" && a != "--work" &&
                            a != "--import-save" && a != "--export-save" && a != "--to" && a != "--sd" && a != "--install-texture-pack" && a != "--install-mod" &&
+                           a != "--arrange-mods" &&
                            a != "--max-size" && a != "--translation" && a != "--translation-package")) {
             return usage_error("unknown or incomplete option: " + a + " (see --help)");
         }
@@ -1290,19 +1344,23 @@ int main(int argc, char **argv) {
         else if (a == "--sd") sd = v;
         else if (a == "--install-texture-pack") mod.texture_pack = v;
         else if (a == "--install-mod") mod.mod = v;
+        else if (a == "--arrange-mods") arrange = v;
         else if (a == "--max-size") mod.max_size = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
         else s.jobs = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
     }
-    if (!mod.any() && !import && !export_ && s.iso.empty()) {
+    if (!mod.any() && !import && !export_ && !listing && arrange.empty() && s.iso.empty()) {
         return usage_error("--iso is required (see --help)");
     }
     UpdateNotice notice;
     if (check_updates) notice.start();
     const auto print_notice = [&] { if (check_updates) notice.print_if_ready(); };
+    if (listing) return run_mode("list-mods", [&] { return run_mod_list(sd); }, print_notice);
+    mod.iso = s.iso;
+    mod.work = s.work;
+    mod.sd = sd;
+    if (!arrange.empty())
+        return run_mode("arrange-mods", [&] { return run_mod_arrange(self.parent_path(), arrange, mod); }, print_notice);
     if (mod.any()) {
-        mod.iso = s.iso;
-        mod.work = s.work;
-        mod.sd = sd;
         mod.replace = replace;
         return run_mode(mod.mod.empty() ? "install-texture-pack" : "install-mod",
                         [&] { return run_mod_install(self.parent_path(), mod); }, print_notice);

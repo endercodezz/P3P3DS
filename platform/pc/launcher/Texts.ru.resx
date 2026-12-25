@@ -107,7 +107,7 @@
   <data name="ModSection" xml:space="preserve"><value>Мод или перевод</value></data>
   <data name="ConsoleSection" xml:space="preserve"><value>Консоль по Wi-Fi</value></data>
   <data name="ConsoleAddress" xml:space="preserve"><value>Адрес консоли  /  его показывает ftpd</value></data>
-  <data name="ConsoleHelp" xml:space="preserve"><value>Запустите ftpd на консоли в той же сети Wi-Fi, что и компьютер. Образ игры отправляется один раз: по Wi-Fi это долго, на SD-карту скопировать быстрее.</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Запустите ftpd на консоли в той же сети Wi-Fi, что и компьютер. Образ игры отправляется один раз: по Wi-Fi это долго, на SD-карту скопировать быстрее. Моды, текстуры и файлы перевода из выбранной выше папки тоже отправляются, если изменились.</value></data>
   <data name="SendGame" xml:space="preserve"><value>Отправить на консоль</value></data>
   <data name="GetFtpd" xml:space="preserve"><value>Скачать ftpd</value></data>
   <data name="Sending" xml:space="preserve"><value>Отправка на консоль…</value></data>
@@ -167,4 +167,9 @@
   <data name="TranslationPage" xml:space="preserve"><value>Страница перевода</value></data>
   <data name="TranslationHelp" xml:space="preserve"><value>Скачайте пакет на странице перевода и распакуйте. Лаунчер проверит его, встроит в игру и положит файлы на выбранную выше SD-карту.</value></data>
   <data name="TranslationLeft" xml:space="preserve"><value>На SD-карте остались файлы перевода. Удалите их на странице «Моды», чтобы играть на английском.</value></data>
+  <data name="TranslationGone" xml:space="preserve"><value>В этом Builder нет выбранного перевода ({0}): теперь выбран оригинал.</value></data>
+  <data name="NoTranslations" xml:space="preserve"><value>Список переводов недоступен: {0}</value></data>
+  <data name="Raise" xml:space="preserve"><value>Выше</value></data>
+  <data name="ModOrder" xml:space="preserve"><value>Если два мода меняют один файл, действует верхний.</value></data>
+  <data name="ListLater" xml:space="preserve"><value>Появится, когда задача закончится.</value></data>
 </root>

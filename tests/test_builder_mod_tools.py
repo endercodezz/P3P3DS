@@ -169,6 +169,55 @@ def test_mod(builder, scratch):
     check(not leftover.exists() and not (target / "half.bin").exists(), "a killed install leaves nothing behind")
 
 
+def pak(entries):
+    """The simple container of tools/cpk/src/pak.rs: a 252-byte name, the size, the data."""
+    out = b""
+    for name, data in entries:
+        out += name.encode().ljust(252, b"\0") + struct.pack("<I", len(data)) + data + bytes(-len(data) % 64)
+    return out + bytes(256)
+
+
+def test_two_mods(builder, scratch):
+    """#274: two mods that change files of one container, a shared file, and one file each."""
+    base = pak([("a.bin", b"a0"), ("b.bin", b"b0"), ("c.bin", b"c0")])
+    archive = cpk_cli.cpk([("data", "init.bin", base, len(base)), ("data", "one.bin", b"one0", 4), ("data", "two.bin", b"two0", 4)])
+    image = scratch / "two.iso"
+    image.write_bytes(iso({
+        "PSP_GAME/PARAM.SFO": sfo({"DISC_ID": "ULUS10512"}), "PSP_GAME/SYSDIR/EBOOT.BIN": b"x",
+        "PSP_GAME/USRDIR/UMD0.CPK": archive, "PSP_GAME/USRDIR/UMD1.CPK": cpk_cli.cpk([("data", "z.bin", b"z", 1)])}))
+    for name, files in {"First": {"init/a.bin": b"a1", "init/c.bin": b"c1", "one.bin": b"one1"},
+                        "Second": {"init/b.bin": b"b2", "init/c.bin": b"c2", "two.bin": b"two2"}}.items():
+        for path, data in files.items():
+            (scratch / name / "data" / path).parent.mkdir(parents=True, exist_ok=True)
+            (scratch / name / "data" / path).write_bytes(data)
+    sd = scratch / "sd_two"
+    sd.mkdir()
+    data = sd / "p3p3ds/mods/bind/data"
+
+    def listed():
+        lines = run(builder, "--list-mods", "--sd", sd).stdout.splitlines()
+        return [tuple(line.split("  ", 1)) for line in lines]
+
+    def holds(a, b, c, one, two, what):
+        check((data / "init.bin").read_bytes() == pak([("a.bin", a), ("b.bin", b), ("c.bin", c)]), what + ": the container")
+        for name, want in (("one.bin", one), ("two.bin", two)):
+            check(((data / name).read_bytes() if (data / name).exists() else None) == want, f"{what}: {name}")
+
+    for name in ("First", "Second"):
+        check(run(builder, "--install-mod", scratch / name, "--iso", image, "--sd", sd).returncode == 0, f"{name} installs")
+    mods = listed()
+    check([name for _, name in mods] == ["First", "Second"], "both mods are listed, the lowest first")
+    holds(b"a1", b"b2", b"c2", b"one1", b"two2", "the second mod on top")
+    first, second = (i for i, _ in mods)
+    check(run(builder, "--arrange-mods", f"{second},{first}", "--iso", image, "--sd", sd).returncode == 0, "the order changes")
+    holds(b"a1", b"b2", b"c1", b"one1", b"two2", "the first mod on top")
+    check(run(builder, "--arrange-mods", second, "--iso", image, "--sd", sd).returncode == 0, "the first mod is removed")
+    holds(b"a0", b"b2", b"c2", None, b"two2", "the second mod alone")
+    check(run(builder, "--arrange-mods", first, "--iso", image, "--sd", sd).returncode == 1, "a removed mod is unknown")
+    check(run(builder, "--arrange-mods", second, "--sd", sd).returncode == 2, "the image is needed")
+    check(run(builder, "--arrange-mods", "none", "--sd", sd).returncode == 0 and not data.parent.exists() and not listed(), "no mods")
+
+
 def exe(name):
     return name + (".exe" if os.name == "nt" else "")
 
@@ -210,6 +259,7 @@ def main():
         print("SKIP: texture pack part (p3p-texpack not built)")
     if "p3p-cpk" in present:
         test_mod(builder, args.scratch)
+        test_two_mods(builder, args.scratch)
     else:
         print("SKIP: mod part (p3p-cpk not built: python tools/cpk/check.py)")
     print("FAILED" if failures else "OK", f"({failures} failures)")

@@ -107,7 +107,7 @@
   <data name="ModSection" xml:space="preserve"><value>Mod or translation</value></data>
   <data name="ConsoleSection" xml:space="preserve"><value>Console over Wi-Fi</value></data>
   <data name="ConsoleAddress" xml:space="preserve"><value>Console address  /  ftpd shows it</value></data>
-  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi as this computer. The game image is sent once: over Wi-Fi it takes long, copying to the SD card is faster.</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi as this computer. The game image is sent once: over Wi-Fi it takes long, copying to the SD card is faster. Mods, textures and a translation's files in the folder chosen above are sent too when they changed.</value></data>
   <data name="SendGame" xml:space="preserve"><value>Send to the console</value></data>
   <data name="GetFtpd" xml:space="preserve"><value>Get ftpd</value></data>
   <data name="Sending" xml:space="preserve"><value>Sending to the console…</value></data>
@@ -167,4 +167,9 @@
   <data name="TranslationPage" xml:space="preserve"><value>Translation's page</value></data>
   <data name="TranslationHelp" xml:space="preserve"><value>Download the package from its page and unpack it. It is checked, built into the game and its files are put on the SD card chosen above.</value></data>
   <data name="TranslationLeft" xml:space="preserve"><value>The SD card still has the files of a translation. Remove them on the Mods page to play in English.</value></data>
+  <data name="TranslationGone" xml:space="preserve"><value>This Builder does not have the translation you chose ({0}): the original is selected now.</value></data>
+  <data name="NoTranslations" xml:space="preserve"><value>The list of translations is not available: {0}</value></data>
+  <data name="Raise" xml:space="preserve"><value>Move up</value></data>
+  <data name="ModOrder" xml:space="preserve"><value>When two mods change the same file, the upper one wins.</value></data>
+  <data name="ListLater" xml:space="preserve"><value>Shown when the task ends.</value></data>
 </root>

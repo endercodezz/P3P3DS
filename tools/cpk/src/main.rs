@@ -41,8 +41,11 @@ several base archives the first that has a file wins.
 bind runs diff and writes a folder for the mod chain's bind/: changed files, files
 new to the game, and the base containers (nested ones too) with in-container
 files put in. Files at the top of a mod dir (Package.xml, a preview picture) are
-mod manager data: listed as ignored, not written. A file it can't put in, such
-as one inside an .spr, is listed as unresolved, and exit is 1.
+mod manager data: listed as ignored, not written. A texture (.tmx) inside an .spr
+is replaced when it has the size of the game's. A file it can't put in is listed
+as unresolved, and exit is 1.
+An out dir that holds the bind/ of another mod keeps it: this mod goes on top, and
+its in-container files are put into the containers that are already there.
 extract refuses an archive whose names would land on the same output file
 (names that differ only in case, %XX) or on a folder another file needs.
 patch applies a VCDIFF patch as xdelta3 writes it, checking its checksums; patches

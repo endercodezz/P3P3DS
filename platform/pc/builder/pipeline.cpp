@@ -70,7 +70,7 @@ fs::path joined(const char *flag, const fs::path &p) {
     r += p.native();
     return r;
 }
-void append_words(Args &args, const char *words) {
+void append_words(Args &args, const std::string &words) {
     std::istringstream in(words);
     for (std::string w; in >> w;) args.emplace_back(w);
 }
@@ -217,7 +217,7 @@ std::uint64_t file_size_or_zero(const fs::path &p) {
 } // namespace
 
 Pipeline::Pipeline(Settings settings, Report report, Log log)
-    : s_(std::move(settings)), report_(std::move(report)), log_(std::move(log)) {}
+    : s_(std::move(settings)), report_(std::move(report)), log_(std::move(log)), compile_flags_(kCompileFlags), opt_flags_(opt_flags) {}
 
 void Pipeline::progress(const std::string &step, double fraction, double eta, unsigned done, unsigned total) {
     if (report_) report_(Progress{step, fraction, eta, done, total});
@@ -290,10 +290,15 @@ unsigned Pipeline::automatic_jobs() {
 #endif
     if (avail_mib < 0) return cores;
 #endif
-    // Measured: 521 MiB peak working set per compiler with -O2, 505 MiB with
-    // -Os (devkitARM GCC 16.1); 550 MiB leaves headroom. Keep 1.5 GiB for the system.
-    const unsigned by_memory = static_cast<unsigned>(std::max<long long>(1, (avail_mib - 1536) / 550));
-    return std::max<unsigned>(1, std::min(cores, by_memory));
+    return jobs_for(avail_mib, cores);
+}
+
+unsigned Pipeline::jobs_for(long long avail_mib, unsigned cores) {
+    // Measured (#47, devkitARM GCC 16.1, the units sorted by size so that the largest compile
+    // together): one compiler takes up to 574 MiB, 12 at once 5,022 MiB, 419 each. 450 MiB for
+    // each and 150 for the largest; keep 1.5 GiB for the system.
+    const long long by_memory = std::max<long long>(1, (avail_mib - 1536 - 150) / 450);
+    return static_cast<unsigned>(std::min<long long>(std::max(1u, cores), by_memory));
 }
 
 int run_program(const Args &argv, const fs::path &log_file, const std::atomic<bool> &cancel, void *job) {
@@ -329,6 +334,7 @@ void Pipeline::install_translation() {
     options.replace = s_.replace;
     options.create_folder = true;
     options.translation = s_.translation;
+    options.name = translation_title(*translation_);
     const auto done = install_mod(s_.tools, translation_files_.mod, s_.iso, s_.sd, s_.work / "mods", options, cancelled_);
     if (!log_) return;
     for (const auto &n : done.notes) log_(n);
@@ -388,11 +394,11 @@ void Pipeline::compile() {
     obj_ = s_.work / "obj";
     fs::create_directories(obj_);
     Args common = {tool(s_.devkitpro / "devkitARM" / "bin", "arm-none-eabi-g++")};
-    append_words(common, kCompileFlags);
+    append_words(common, compile_flags_);
     common.insert(common.end(), {joined("-I", gen_), joined("-I", s_.sdk / "include"), "-isystem", s_.devkitpro / "libctru" / "include"});
     // An object depends on its source, the headers, the flags and the compiler. Code generated again
     // (another translation or Builder version) keeps the objects of unchanged units.
-    const std::string flags_stamp = std::string(kCompileFlags) + " " + input_hash(gen_ / "generated_units.hpp") +
+    const std::string flags_stamp = compile_flags_ + " " + input_hash(gen_ / "generated_units.hpp") +
                                     " " + header_hash(s_.sdk / "include") + " " + input_hash(common.front());
 
     struct Unit { fs::path src, obj; std::uint64_t bytes; std::string stamp; };
@@ -402,7 +408,7 @@ void Pipeline::compile() {
     for (const auto &e : fs::directory_iterator(gen_)) {
         if (e.path().extension() != ".cpp") continue;
         Unit u{e.path(), obj_ / (e.path().stem().string() + ".o"), file_size_or_zero(e.path()),
-               std::string(opt_flags(e.path())) + " " + flags_stamp + " " + input_hash(e.path())};
+               opt_flags_(e.path()) + " " + flags_stamp + " " + input_hash(e.path())};
         total_bytes += u.bytes;
         ++total;
         const fs::path stamp = fs::path(u.obj).replace_extension(".stamp");
@@ -437,7 +443,7 @@ void Pipeline::compile() {
             const Unit &u = pending[next++];
             const fs::path log = fs::path(u.obj).replace_extension(".log");
             Args cmd = common;
-            append_words(cmd, opt_flags(u.src));
+            append_words(cmd, opt_flags_(u.src));
             cmd.insert(cmd.end(), {"-c", u.src, "-o", u.obj});
             try {
                 // A cancelled compiler may have already overwritten the old

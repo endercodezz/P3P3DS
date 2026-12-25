@@ -1,5 +1,50 @@
 # P3P3DS current execution state
 
+## VFPU reciprocals, roots and arcsine as on the PSP (#264, 2026-12-25)
+
+- Both engines computed `vrcp`, `vrsq`, `vsqrt`, `vasin` and `vnrcp` with host floats. The PSP keeps 22 significand bits, treats subnormals as zero and returns 7F800001 / FF800001 for invalid operands. `psprecomp/vfpu_arith.hpp` follows rules fitted to a PSP's own results; it contains no PPSSPP code or table.
+- [VERIFIED] Bit-equal rows of the 368 in pspautotests `cpu/vfpu/exact.expected`:
+
+| | `vrcp` | `vnrcp` | `vrsq` | `vsqrt` | `vasin` |
+|---|---|---|---|---|---|
+| before | 64 | | 69 | 45 | 9 |
+| after | 361 | 361 | 335 | 366 | 283 |
+
+- [VERIFIED] The remaining rows are one step (2^-21 relative at most) off; `vasin` near 1 is up to 2.2e-4 off. CTest `p3p_vfpu_arith` keeps these floors. All rows would need PPSSPP's correction tables, which is a separate maintainer decision (AGENTS.md section 5).
+- [VERIFIED] 20M replay: events and WAV unchanged. First-battle route, 95M dispatches, two runs: identical events, WAV and 385 frames. Against the old arithmetic the WAV and the stop PC are the same and 64 of the 385 frames differ, in at most 0.12 % of a frame's colour bytes by more than 8.
+- [VERIFIED] pspautotests on the interpreter: 67 programs, none worse; `exact` differs in 347 lines instead of 366 and `prefix_sat` in 137 instead of 159. `vector` found one mistake of the first version: 1/0.1 is exactly 10 on the PSP, although the exact quotient of the floats is just below it. That value is now a case of its own.
+- [VERIFIED] First battle in Azahar, last 36 s of the route: 14.03 ms of game code per vblank, core 2 busy 66.7 %, `btl@12635`, `btlend@16725`; the same route gave 14.05 ms and 66.6 % before this branch. [UNVERIFIED] The cost on a real New 3DS.
+
+## Builder: compile jobs by measured memory (#47, 2026-12-25)
+
+- [VERIFIED] Clean Builder runs from a release package (Windows 11, i5-12400F, 12 threads, idle, 238 units, devkitARM GCC 16.1):
+
+| jobs | total | largest compiler | all compilers together |
+|---|---|---|---|
+| 6 | 291 s | 559 MiB | 2,567 MiB |
+| 8 | 250 s | 562 MiB | 3,316 MiB |
+| 12 (automatic, with the Russian translation) | 235 s | 574 MiB | 5,022 MiB |
+
+- The `.3dsx` files of the 6 and 8 job runs are identical. The working sets are sampled every 1.5 s or more, so short peaks can be missed.
+- The Builder allowed 550 MiB for each compiler, although together they take about 420 MiB each. It now allows 450 MiB each and 150 MiB for the largest: 7 jobs instead of 6 with 5 GiB free. A PC with 8 GiB free or more was limited by its 12 threads before too.
+- #47 is closed with this: a changed language or launcher version takes 4 to 24 s since #270, a precompiled header does not help, and what is left of a first build is compiling the game's code once.
+
+## Mods, translations and the launcher (#271, #272, #274, #275, #23, #180, 2026-12-25)
+
+- **Several mods at once (#274).** Each installed mod or translation keeps its own files in `mods/packages/<id>/`; `mods/bind/` is built from all of them in order, the last one on top, and `bind/packages.txt` records the order. The launcher's Mods page and `--list-mods` / `--arrange-mods <ids|none>` show, reorder and remove them.
+- [VERIFIED] Real game, Russian 0.8.3 and a test mod that changes one more file of `data/battle/battle_pack.bin`: the container holds the translation's files and the mod's, and nothing else in it differs from the translation alone. [UNVERIFIED] A published third-party mod; none was available here.
+- **Textures inside `.spr` (#23, #180).** `p3p-cpk bind` replaces a `.tmx` inside a sprite file when it has the size of the game's texture. [VERIFIED] Russian 0.8.3: 0 files unresolved, 70 before. All 70 textures in the 17 rebuilt containers equal the package's and every other byte range equals the earlier result. A texture of another size is still listed as unresolved.
+- **Russian 0.8.3 end to end (#180, #23).** [VERIFIED] PC runner generated from the patched EBOOT, with the installed `mods` folder: two runs to vblank 12,500 of the first-battle route give identical events, WAV and 103 frames; the title, menus, places and dialogue are Russian. [VERIFIED] Azahar, `.3dsx` and `mods` from the release Builder: the route goes from the title through the Dark Hour dialogue into the first battle (`btl@12782`), 30 fps, 99 % of real time. The run ends at vblank 16,900, before the battle does. [UNVERIFIED] A real New 3DS.
+- **Send to the console (#272)** also sends `mods/bind`, `mod*.cpk` and `textures` of the chosen card folder. A folder goes under a temporary name, continues after a lost connection and is renamed at the end; one that P3P3DS did not send is replaced only after a question and kept as `.old`. [VERIFIED] Headless launcher tests with an FTP server. [UNVERIFIED] A real New 3DS with ftpd.
+- **Language card (#271).** The choice survives a Builder that does not start, the reason is shown, and a translation that left the catalog is named.
+- **Reuse of compiled objects (#275).** CTest `p3p_pipeline_compile` runs the real compile step with a stand-in compiler: what must rebuild an object does, and nothing else does. Removing any of the eight parts of the stamp makes it fail.
+
+## GE calls that P3P never makes (#11, 2026-12-25)
+
+- [VERIFIED] Disassembly of `ULUS-10512`: the libgu wrappers of `sceGeBreak`, `sceGeContinue` and the SIGNAL commands have no caller and no pointer to them. The only caller of `sceGuSendList` (0x08B14420) passes 0, the tail of the queue, so `sceGeListEnQueueHead` is not reached.
+- [VERIFIED] The FINISH handler (0x08B63B50, which calls 0x08B14300) stores a time and increments a counter; it does not depend on running at the exact PSP time.
+- `sceGeListEnQueueHead` and SIGNAL behaviour 3 (pause) used to continue with a wrong order. They now stop the run and name the call, like Break and Continue did. #11 is closed on this evidence; a mod that uses them would report it.
+
 ## Changing the game language takes 23 s instead of 380 s (#47, 2026-12-24)
 
 - The Builder stamped every object with the hash of the whole executable, the generator and the package version, so another language or launcher version compiled all 238 files again. An object now depends on its own source, the headers and the flags.

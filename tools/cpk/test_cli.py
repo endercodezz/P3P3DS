@@ -577,6 +577,23 @@ class Cli(unittest.TestCase):
         self.assertIn(b"xx", built)
         self.assertEqual(sorted(p.name for p in out.rglob("*") if p.is_file()), ["pack.bin", "plain.bin"])
 
+    def test_bind_puts_a_second_mod_on_top(self):
+        base, _ = self.bind_fixture()
+        out = self.dir / "out"
+        for number, files in enumerate((
+            {"data/plain.bin": b"one", "data/pack/a.bf": b"a, one", "data/pack/panel/x.bmd": b"x, one"},
+            {"data/plain.bin": b"two", "data/pack/panel/x.bmd": b"x, two", "data/pack/panel/y.bmd": b"y, two"},
+        )):
+            root = self.dir / f"mod{number}"
+            for name, data in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_bytes(data)
+            self.assertEqual(run("bind", out, root, base).returncode, 0)
+        self.assertEqual((out / "data/plain.bin").read_bytes(), b"two")
+        built = (out / "data/pack.bin").read_bytes()
+        for wanted, count in ((b"a, one", 1), (b"x, two", 1), (b"y, two", 1), (b"x, one", 0)):
+            self.assertEqual(built.count(wanted), count, wanted)
+
     def test_bind_with_the_same_data_rebuilds_the_same_container(self):
         base, container = self.bind_fixture()
         root = self.mod_directory({"data/pack/a.bf": b"first", "data/pack/panel/x.bmd": b"xx"})

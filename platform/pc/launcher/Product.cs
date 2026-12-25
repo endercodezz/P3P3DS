@@ -39,6 +39,7 @@ internal static class Product
     // ftpd on the console (source/ftpConfig.cpp). Wi-Fi on the 3DS is slow, so blocks are small
     // enough for the progress to move.
     internal const int FtpPort = 5000, FtpBlock = 64 << 10;
+    internal const int FtpListLimit = 100_000;            // files in one folder of the console
     internal static readonly TimeSpan FtpTimeout = TimeSpan.FromSeconds(30);
     internal const string FtpdReleases = "https://github.com/mtheall/ftpd/releases";
 

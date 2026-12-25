@@ -24,6 +24,17 @@ if (args.Contains("--progress-json"))
         Console.WriteLine("""{"event":"done","ok":true,"output":""}""");
         return 0;
     }
+    // The mods of the stand-in are the lines "<id> <name>" of a file on the card.
+    var mods = args.Contains("--sd") ? Path.Combine(args[Array.IndexOf(args, "--sd") + 1], "stand-in mods.txt") : "";
+    if (args.Contains("--list-mods") || args.Contains("--arrange-mods"))
+    {
+        var known = File.Exists(mods) ? File.ReadAllLines(mods).Select(l => l.Split(' ', 2)).ToList() : [];
+        if (args.Contains("--arrange-mods"))
+            File.WriteAllLines(mods, args[Array.IndexOf(args, "--arrange-mods") + 1].Split(',').Select(id => string.Join(' ', known.Single(m => m[0] == id))));
+        else foreach (var m in known) Console.WriteLine($$"""{"event":"mod","id":"{{m[0]}}","name":"{{m[1]}}","translation":""}""");
+        Console.WriteLine("""{"event":"done","ok":true,"output":""}""");
+        return 0;
+    }
     Console.WriteLine("""{"event":"progress","fraction":0.5,"step":"Test","eta_seconds":10}""");
     if (args.Contains("--import-save")) Thread.Sleep(20000);
     if (args.Contains("--install-mod"))
@@ -250,6 +261,7 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     window.Navigate(Screen.Home);
     Assert(window.CurrentPage == Screen.Home);
 
+    static bool Says(LauncherWindow w, string text) => w.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
     // Installed mods (#242): listed with name and size, removed on the second click, nothing else touched.
     var game = Path.Combine(scratch, "p3p3ds");
     var bind = Path.Combine(game, "mods", "bind");
@@ -287,6 +299,52 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     Assert(!Directory.Exists(bind) && !File.Exists(bind + ".name"));
     Assert(Directory.Exists(bind + ".old") && File.Exists(Path.Combine(game, "mods", "mod2.cpk")) && File.Exists(Path.Combine(game, "mods", "other.txt")));
 
+    // Several mods in mods/bind (#274): one row each, the top one first; the Builder removes one
+    // and changes the order; the last one goes without it.
+    {
+        var order = Path.Combine(scratch, "stand-in mods.txt");
+        var packages = Path.Combine(game, "mods", "packages");
+        File.WriteAllLines(order, ["a1 Lower mod", "b2 Upper mod"]);
+        Directory.CreateDirectory(bind);
+        File.WriteAllText(Path.Combine(bind, "x.bin"), "x");
+        foreach (var id in new[] { "a1", "b2" })
+        {
+            Directory.CreateDirectory(Path.Combine(packages, id, "files"));
+            File.WriteAllText(Path.Combine(packages, id, "files", "x.bin"), id);
+        }
+        File.Delete(Path.Combine(game, "mods", "mod2.cpk"));
+        List<string> Names() => [.. window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text ?? "").Where(t => t.EndsWith(" mod") && t.Contains("er "))];
+        bool Idle() => !stop.IsVisible;
+        List<Avalonia.Controls.Button> Raisers() => [.. window.GetLogicalDescendants().OfType<Avalonia.Controls.Button>().Where(b => b.Content as string == Strings.T("Raise"))];
+        window.Navigate(Screen.Saves);
+        window.Navigate(Screen.Mods);
+        clock.Restart();
+        Until(() => Removers().Count == 2);
+        Assert(Names().SequenceEqual(["Upper mod", "Lower mod"]) && Raisers().Count == 1 && Says(window, Strings.T("ModOrder")));
+        using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
+            frame.Save(Path.Combine(output, "mods.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        Click(Raisers()[0]);
+        Until(() => Idle() && Names().SequenceEqual(["Lower mod", "Upper mod"]));
+        Assert(File.ReadAllLines(order).SequenceEqual(["b2 Upper mod", "a1 Lower mod"]));
+        var last = Removers()[1];
+        Click(last);
+        Assert(Names().Count == 2);
+        Click(last);
+        Until(() => Idle() && Names().SequenceEqual(["Lower mod"]) && Removers().Count == 1);
+        Assert(File.ReadAllLines(order).SequenceEqual(["a1 Lower mod"]) && Directory.Exists(bind) && Raisers().Count == 0);
+        // A folder the Builder cannot describe is one entry.
+        File.WriteAllLines(order, [" mods/bind"]);
+        window.Navigate(Screen.Saves);
+        window.Navigate(Screen.Mods);
+        Until(() => Removers().Count == 1 && Names().Count == 0);
+        var only = Removers()[0];
+        Click(only);
+        Click(only);
+        Until(() => Says(window, Strings.T("Removed")) && Removers().Count == 0);
+        Assert(!Directory.Exists(bind) && !Directory.Exists(packages) && File.Exists(Path.Combine(game, "mods", "other.txt")));
+        File.Delete(order);
+    }
+
     // Translations (#180): the list comes from the Builder; a choice asks for the package and
     // changes the build; back to the original, files left on the card are pointed out.
     Avalonia.Controls.ComboBox Picker() => window.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
@@ -294,9 +352,10 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     s.Translation = "gone"; // of an older Builder
     clock.Restart();
     window.Navigate(Screen.Build);
-    Assert(Picker().ItemCount == 1);
+    Assert(Picker().ItemCount == 2 && Picker().SelectedIndex == 1); // stays until a list says otherwise
     Until(() => Picker().ItemCount == 3);
     Assert(s.Translation == "" && Picker().SelectedIndex == 0 && !Shown("TranslationHelp") && !Shown("TranslationLeft"));
+    Assert(Says(window, Strings.T("TranslationGone", "gone")));
     Picker().SelectedIndex = 2;
     Assert(s.Translation == "es-test" && Shown("TranslationHelp"));
     using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
@@ -316,17 +375,49 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     window.Navigate(Screen.Build);
     Assert(s.Translation == "" && Shown("TranslationLeft"));
     Assert(!new Request(TaskKind.Build).Arguments(s).Contains("--translation"));
+    // The note follows the card field (#271).
+    var sdField = window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBox>().Single(t => t.Text == scratch);
+    sdField.Text = Path.Combine(scratch, "fake");
+    Dispatcher.UIThread.RunJobs();
+    Assert(!Shown("TranslationLeft"));
+    sdField.Text = scratch;
+    Dispatcher.UIThread.RunJobs();
+    Assert(Shown("TranslationLeft") && s.Sd == scratch);
     Directory.Delete(bind, true);
-    // Without the option (an older Builder) or without a Builder only the original is offered.
+    // The Builder does not start (#271): the choice stays and the reason is shown; the original can
+    // still be chosen; another Builder folder brings its own list.
     var bare = new Settings { BuilderFolder = Path.Combine(scratch, "missing"), Translation = "ru-test" };
     var other = new LauncherWindow(true, new Updates(), bare);
+    Avalonia.Controls.ComboBox Choice() => other.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
     other.Show();
+    clock.Restart();
     other.Navigate(Screen.Build);
-    Until(() => bare.Translation == "");
+    Until(() => Says(other, Strings.T("NoTranslations", Strings.T("NeedBuilder"))));
+    Assert(bare.Translation == "ru-test" && Choice().SelectedIndex == 1 && Choice().ItemCount == 2);
+    bare.BuilderFolder = fake;
+    other.Navigate(Screen.Saves);
+    other.Navigate(Screen.Build);
+    Until(() => Choice().ItemCount == 3);
+    Assert(bare.Translation == "ru-test" && Choice().SelectedIndex == 1);
+    bare.BuilderFolder = Path.Combine(scratch, "missing");
+    other.Navigate(Screen.Saves);
+    other.Navigate(Screen.Build);
+    Assert(bare.Translation == "ru-test" && Choice().ItemCount == 2);
+    Choice().SelectedIndex = 0;
+    Assert(bare.Translation == "");
     other.Close();
     window.Close();
 }
 Assert(Protocol.Step("Linking") == Strings.T("StepLink") && Protocol.Step("new step") == "new step");
+// The steps repeat the Builder's texts: a reworded one would appear in English (#271).
+{
+    var folder = new DirectoryInfo(AppContext.BaseDirectory);
+    while (folder != null && !File.Exists(Path.Combine(folder.FullName, "platform", "pc", "builder", "pipeline.cpp"))) folder = folder.Parent;
+    var pipeline = File.ReadAllText(Path.Combine((folder ?? throw new Exception("Repository not found")).FullName, "platform", "pc", "builder", "pipeline.cpp"));
+    var steps = System.Text.RegularExpressions.Regex.Matches(pipeline, "\\bprogress\\(\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToHashSet();
+    Assert(steps.SetEquals(Protocol.Steps.Keys));
+    foreach (var key in Protocol.Steps.Values) Strings.T(key);
+}
 Assert(Protocol.Eta(30) == Strings.T("ETA", 30) && Protocol.Eta(600) == Strings.T("ETAMinutes", 10));
 SynchronizationContext.SetSynchronizationContext(null);
 double fraction = 0;
@@ -383,6 +474,7 @@ File.WriteAllText(s.Target, "build");
     File.WriteAllText(s.Iso, "the image");
     File.WriteAllText(s.Target, "first");
     const string game = "/3ds/p3p3ds.3dsx", disc = "/p3p3ds/test image.iso";
+    File.Delete(Path.Combine(s.Sd, "p3p3ds", "mods", "mod2.cpk")); // of the tests above
     using var console = new FakeFtpd();
     s.Console = console.Address;
     var steps = new List<double>();
@@ -407,6 +499,85 @@ File.WriteAllText(s.Target, "build");
     console.Lose = 0;
     await Ftp.SendGame(s, true, _ => { }, default);
     Assert(console.Text(disc) == "another image");
+    // Mod layers and textures go along (#272): the same files as the folder, only when they differ,
+    // and whatever breaks, the console keeps a whole folder.
+    {
+        const string bind = "/p3p3ds/mods/bind";
+        var local = Path.Combine(s.Sd, "p3p3ds", "mods", "bind");
+        var layer = Path.Combine(s.Sd, "p3p3ds", "mods", "mod2.cpk");
+        var textures = Path.Combine(s.Sd, "p3p3ds", "textures");
+        void Put(string name, string text)
+        {
+            var path = Path.Combine(local, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+        bool Holds(params string[] files) => console.Under(bind).Where(f => !f.Contains("/.sent-")).Select(f => f[(bind.Length + 1)..] + "=" + console.Text(f)).SequenceEqual(files)
+            && console.Under(bind).Count(f => f.Contains("/.sent-")) == 1;
+        bool Clean() => !console.Folders.Concat(console.Files.Keys).Any(f => f.Contains(".new-") || f.Contains(".partial") || f.Contains(".previous"));
+        Task Send(bool replace = false, CancellationToken token = default) => Ftp.SendGame(s, replace, steps.Add, token);
+        Put("data/deep/er/b.bin", "bbb");
+        Put("data/a.bin", "aa");
+        Put("empty.bin", "");
+        Put("translation.txt", "ru");
+        Directory.CreateDirectory(textures);
+        File.WriteAllText(Path.Combine(textures, "index.bin"), "index");
+        steps.Clear();
+        await Send();
+        Assert(Holds("data/a.bin=aa", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && Clean());
+        Assert(console.Text("/p3p3ds/textures/index.bin") == "index" && Math.Abs(steps[^1] - 1) < 1e-9);
+        // Unchanged: only the homebrew is sent.
+        int before = console.Stored;
+        await Send();
+        Assert(console.Stored == before + 1);
+        // The connection breaks in the middle: the old folder stays whole, the next try goes on.
+        Put("data/a.bin", "AA");
+        Put("data/c.bin", "c");
+        console.BreakAfter = 3;
+        try { await Send(); Assert(false); }
+        catch (IOException) { }
+        Assert(Holds("data/a.bin=aa", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && !Clean());
+        before = console.Stored;
+        await Send();
+        Assert(Holds("data/a.bin=AA", "data/c.bin=c", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && Clean());
+        Assert(console.Stored == before + 5); // three files, the marker, the homebrew
+        // Cancelled, then other content: what was left of the first is not mixed in.
+        Put("data/c.bin", "d");
+        using (var stop = new CancellationTokenSource())
+            try { await Ftp.SendGame(s, false, _ => stop.Cancel(), stop.Token); Assert(false); }
+            catch (OperationCanceledException) { }
+        Assert(Holds("data/a.bin=AA", "data/c.bin=c", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru"));
+        File.Delete(Path.Combine(local, "data", "a.bin"));
+        await Send();
+        Assert(Holds("data/c.bin=d", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && Clean());
+        // A folder the launcher did not send needs permission and stays as .old.
+        console.Files.Remove(console.Under(bind).Single(f => f.Contains("/.sent-")));
+        console.Files[bind + "/mine.bin"] = [1];
+        before = console.Stored;
+        try { await Send(); Assert(false); }
+        catch (IOException ex) { Assert(ex.Message == Strings.T("Conflict", bind)); }
+        Assert(console.Stored == before && console.Files.ContainsKey(bind + "/mine.bin"));
+        await Send(true);
+        Assert(Holds("data/c.bin=d", "data/deep/er/b.bin=bbb", "empty.bin=", "translation.txt=ru") && console.Files.ContainsKey(bind + ".old/mine.bin"));
+        // A .cpk layer: by size when it was copied by hand, by content once the launcher sent it.
+        File.WriteAllText(layer, "one");
+        console.Files["/p3p3ds/mods/mod2.cpk"] = "two"u8.ToArray();
+        await Send();
+        Assert(console.Text("/p3p3ds/mods/mod2.cpk") == "two");
+        File.WriteAllText(layer, "three");
+        try { await Send(); Assert(false); }
+        catch (IOException) { }
+        await Send(true);
+        File.WriteAllText(layer, "THREE");
+        await Send();
+        Assert(console.Text("/p3p3ds/mods/mod2.cpk") == "THREE" && console.Under("/p3p3ds/mods").Count(f => f.Contains("mod2.cpk.sent-")) == 1);
+        // Nothing on the card: the console keeps what it has.
+        Directory.Delete(local, true);
+        Directory.Delete(textures, true);
+        File.Delete(layer);
+        await Send();
+        Assert(console.Files.ContainsKey(bind + "/translation.txt") && console.Files.ContainsKey("/p3p3ds/textures/index.bin") && !console.Interrupted);
+    }
     console.Password = true;
     try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
     catch (IOException ex) { Assert(ex.Message == Strings.T("ConsolePassword")); }

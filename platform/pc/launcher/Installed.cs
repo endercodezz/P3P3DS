@@ -47,6 +47,22 @@ internal sealed record Installed(string Part, string Path, string Name, int File
         return found;
     }
 
+    // One package of mods/bind, as the Builder keeps it (mod_tools.hpp).
+    internal static Installed Package(string sd, ModPackage package, CancellationToken token)
+    {
+        if (package.Id.Length == 0 || !package.Id.All(char.IsAsciiHexDigit)) throw new InvalidDataException(T("BadEvent"));
+        var path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Locate(sd, "mods/bind"))!, "packages", package.Id);
+        int files = 0;
+        long bytes = 0;
+        foreach (var file in new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories))
+        {
+            token.ThrowIfCancellationRequested();
+            files++;
+            bytes += file.Length;
+        }
+        return new("mods/bind", path, package.Name, files, bytes);
+    }
+
     static string ReadName(string path)
     {
         var label = new FileInfo(Label(path));
@@ -70,5 +86,8 @@ internal sealed record Installed(string Part, string Path, string Name, int File
         if (part.EndsWith(".cpk")) File.Delete(path);
         else if (Directory.Exists(path)) Directory.Delete(path, true);
         File.Delete(Label(path));
+        // The files of the packages that mods/bind was made of.
+        if (part == "mods/bind" && System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, "packages") is var packages && Directory.Exists(packages))
+            Directory.Delete(packages, true);
     }
 }

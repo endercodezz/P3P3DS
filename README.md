@@ -14,10 +14,8 @@ All issues are tracked on [GitHub Issues](https://github.com/endercodezz/P3P3DS/
 | Issue | State |
 |---|---|
 | Opening movie skipped ([#19](https://github.com/endercodezz/P3P3DS/issues/19)) | always skipped on the 3DS ([#218](https://github.com/endercodezz/P3P3DS/issues/218)); no H.264 decoder yet (the ATRAC3plus sound decodes) |
-| Speed in later dungeons and large battles ([#16](https://github.com/endercodezz/P3P3DS/issues/16), [#17](https://github.com/endercodezz/P3P3DS/issues/17)) | 30 fps measured in the first battle and the field; later parts not measured yet |
-| Saves are stored without the PSP's encryption ([#20](https://github.com/endercodezz/P3P3DS/issues/20)) | PSP and PPSSPP saves can be [imported](#import-a-save-from-a-psp-or-ppsspp); a PSP cannot read P3P3DS saves |
+| Speed in later dungeons and large battles ([#179](https://github.com/endercodezz/P3P3DS/issues/179)) | 30 fps measured in the first battle and the field; a player reports 4-5 fps near floor 25 of Tartarus |
 | Old 3DS / 2DS: "Out of memory" at start ([#24](https://github.com/endercodezz/P3P3DS/issues/24)) | not supported: needs about 100 MB and the New 3DS CPU; the Old 3DS has at most 96 MB and 268 MHz without L2 cache |
-| GE callbacks do not run at the exact PSP time; lists paused by SIGNAL are not paused ([#11](https://github.com/endercodezz/P3P3DS/issues/11)) | no effect on P3P known |
 | FPU/VFPU edge cases (`vsin`/`vcos`, `divu` by zero, NaN signs) ([#12](https://github.com/endercodezz/P3P3DS/issues/12)) | small numeric differences |
 
 Bug reports help most with `sdmc:/p3p3ds/report.txt` attached (build, speed, where the time goes).
@@ -44,7 +42,7 @@ The launcher comes with 0.4.2 and replaces the Builder's window. Releases up to 
 2. Open **Build game**, choose your ISO and, if it is in the computer, the SD card. devkitPro is found when installed in the usual place; otherwise set it in **Settings**.
 3. For a fan translation choose it under **Game language**, get its package from the page the launcher opens, unpack it and select the folder. Known now: Russian 0.8.3 by Kotone Team. Its files go to the SD card (or folder) you chose, together with the build made for it.
 4. Press **Build 3DSX** and wait 5-15 minutes; an interrupted build continues where it stopped.
-5. Press **Install to SD**, or **Send to the console** over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) running on the console, or copy the files as shown [below](#on-the-sd-card).
+5. Press **Install to SD**, or **Send to the console** over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) running on the console (the translation, mods and textures go along), or copy the files as shown [below](#on-the-sd-card).
 
 The launcher is in English and Russian, downloads its own updates from GitHub releases (Settings turns this off) and shows what is new in each. The package contains no game data: the launcher, the console Builder that does the work, the prebuilt 3DS runtime, the code generator and the mod tools.
 
@@ -73,13 +71,15 @@ The save keeps its slot; rename the folder first to move it to another one. A ta
 The launcher's **Mods** page installs into the `p3p3ds` folder of the place you choose: the SD card, or any folder you copy to the card's root later. It also lists what is installed there and removes it.
 
 - **Install textures**: a PPSSPP pack (the folder with `textures.ini`) is converted for the 3DS into `p3p3ds/textures/` ([p3p-texpack](tools/texpack/README.md)). Run `p3p-texpack inspect <pack-dir>` to check the PNG files before installation.
-- **Install mod**: a mod folder (with `data` inside, laid out like `bind/`) or its `.cpk` is compared with your ISO and built into `p3p3ds/mods/bind/` ([p3p-cpk](tools/cpk/README.md) `bind`). Files it cannot place, such as ones inside an `.spr`, are listed and the game keeps its own copies.
+- **Install mod**: a mod folder (with `data` inside, laid out like `bind/`) or its `.cpk` is compared with your ISO and built into `p3p3ds/mods/bind/` ([p3p-cpk](tools/cpk/README.md) `bind`). Several mods can be installed, also with a translation: the page lists them, the top one wins where two change the same file, and each can be moved or removed. Files it cannot place are listed and the game keeps its own copies.
 
-An installed pack or mod is replaced only after you agree, and the old one is kept as `.old`. **Open tools folder** opens the tools for the command line. In a console:
+An installed texture pack, or a mod installed another way, is replaced only after you agree, and the old one is kept as `.old`. **Open tools folder** opens the tools for the command line. In a console:
 
 ```bash
 P3P3DS-Builder --install-texture-pack <pack folder> --sd <SD card or folder> [--max-size <n>] [--replace]
 P3P3DS-Builder --install-mod <mod folder|mod.cpk> --iso <your ISO> --sd <SD card or folder> [--replace]
+P3P3DS-Builder --list-mods --sd <SD card or folder>
+P3P3DS-Builder --arrange-mods <id,id,...|none> --iso <your ISO> --sd <SD card or folder>
 ```
 
 ### On the SD card

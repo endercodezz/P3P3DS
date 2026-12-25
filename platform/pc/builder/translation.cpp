@@ -25,9 +25,9 @@ bool holds(const Translation &t, const fs::path &root) {
     return fs::is_directory(root / t.mod, ec) && (!*t.eboot_patch || fs::is_regular_file(root / t.eboot_patch, ec));
 }
 
-std::string title(const Translation &t) { return std::string(t.language) + " " + t.version + " (" + t.team + ")"; }
-
 } // namespace
+
+std::string translation_title(const Translation &t) { return std::string(t.language) + " " + t.version + " (" + t.team + ")"; }
 
 const Translation *find_translation(std::string_view id) {
     for (const auto &t : profile::kTranslations)
@@ -46,13 +46,13 @@ TranslationFiles locate_translation(const Translation &t, const fs::path &folder
         }
     }
     if (root.empty())
-        throw std::runtime_error("This folder is not the unpacked translation " + title(t) + ": it has no \"" + t.mod +
+        throw std::runtime_error("This folder is not the unpacked translation " + translation_title(t) + ": it has no \"" + t.mod +
                                  "\". Get the package from " + t.page + " and unpack it.");
     TranslationFiles files{root / t.mod, {}};
     if (*t.eboot_patch) {
         files.eboot_patch = root / t.eboot_patch;
         if (sha256_hex(read_bytes(files.eboot_patch)) != t.eboot_patch_sha256)
-            throw std::runtime_error(files.eboot_patch.filename().string() + " is not the one of " + title(t) +
+            throw std::runtime_error(files.eboot_patch.filename().string() + " is not the one of " + translation_title(t) +
                                      ": the package is another version or damaged.");
     }
     return files;
@@ -77,7 +77,7 @@ std::vector<std::uint8_t> translate_elf(const Translation &t, const TranslationF
     }
     auto translated = read_bytes(target);
     if (sha256_hex(translated) != t.patched_elf_sha256)
-        throw std::runtime_error("The translated executable is not the expected one of " + title(t) + ".");
+        throw std::runtime_error("The translated executable is not the expected one of " + translation_title(t) + ".");
     fs::remove(source, ec);
     fs::remove(target, ec);
     return translated;
