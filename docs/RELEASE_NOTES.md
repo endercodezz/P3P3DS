@@ -2,12 +2,12 @@
 
 One section per version, newest first. `release.yml` publishes the section of the tagged version and the launcher shows it as *What's new*, so write for players and use full links.
 
-## 0.4.2
+## 0.5.0
 
 **P3P3DS Launcher (beta)** replaces the Builder's window on Windows, Linux and macOS. It makes `p3p3ds.3dsx` from your own *Persona 3 Portable* (`ULUS-10512`) ISO; nothing from the game is in the download. You still need [devkitPro](https://devkitpro.org/wiki/Getting_Started) with its 3DS Development component.
 
 ### Coming from the Builder
-The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.4.2 is available" means this launcher. Download and install it once from the table above, choose your ISO and build again; from then on the launcher updates itself. Saves on the SD card stay where they are.
+The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.5.0 is available" means this launcher. Download and install it once from the table above, choose your ISO and build again; from then on the launcher updates itself. Saves on the SD card stay where they are.
 
 ### New
 - Pages for building, mods, saves, updates, the log and settings, in English and Russian. Every action is in the bar at the bottom of its page, in sight at any window size ([#289](https://github.com/endercodezz/P3P3DS/issues/289))
@@ -16,7 +16,7 @@ The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.
 - The launcher updates itself from these releases
 - Send the game to the console over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) (experimental)
 - Copy or send a `.3dsx` you built earlier ([#291](https://github.com/endercodezz/P3P3DS/issues/291))
-- See what mods and texture packs are on the SD card, and remove them
+- See what mods and texture packs are on the SD card, change the order of the mods, and remove them ([#274](https://github.com/endercodezz/P3P3DS/issues/274))
 - Any task can be cancelled; the log can be read while it runs
 - The SD card is checked before the build, and an identical ISO is not copied again, whatever its name on the card
 - Damaged texture packs are refused with a list of what is wrong ([#250](https://github.com/endercodezz/P3P3DS/pull/250))
@@ -24,7 +24,11 @@ The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.
 ### Game
 - Mods are loaded by P3P3DS's own code; the external patch list is gone ([#231](https://github.com/endercodezz/P3P3DS/issues/231))
 - CPU arithmetic closer to the PSP: `divu`, multiply-accumulate, `vdot` and rounding ([#12](https://github.com/endercodezz/P3P3DS/issues/12))
-- Sine and cosine of the PSP's vector unit match the PSP bit for bit in the hardware test ([#257](https://github.com/endercodezz/P3P3DS/issues/257))
+- Sine and cosine of the PSP's vector unit match the PSP bit for bit in the hardware test ([#257](https://github.com/endercodezz/P3P3DS/issues/257)); its reciprocals, roots and arcsine are much closer ([#264](https://github.com/endercodezz/P3P3DS/issues/264))
+- Fixed a case in which the game could hang when a thread's callback was deleted ([#279](https://github.com/endercodezz/P3P3DS/issues/279))
+- Saves: a delete that fails is reported to the game, and sizes count only real files ([#284](https://github.com/endercodezz/P3P3DS/issues/284))
+- Texture packs no longer slow the game down with every new palette ([#287](https://github.com/endercodezz/P3P3DS/issues/287))
+- More fixes in file reading, movie streams, graphics callbacks and texture memory ([#280](https://github.com/endercodezz/P3P3DS/issues/280), [#281](https://github.com/endercodezz/P3P3DS/issues/281), [#282](https://github.com/endercodezz/P3P3DS/issues/282), [#283](https://github.com/endercodezz/P3P3DS/issues/283), [#285](https://github.com/endercodezz/P3P3DS/issues/285), [#286](https://github.com/endercodezz/P3P3DS/issues/286))
 - Loading the same PSP module twice keeps the first one working ([#99](https://github.com/endercodezz/P3P3DS/issues/99))
 
 ### Good to know
