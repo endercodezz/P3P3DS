@@ -589,6 +589,35 @@ File.WriteAllText(s.Target, "build");
     try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
     catch (IOException) { }
     Assert(console.Text(disc) == "the image" && console.Uploads(game) == 3); // refused before anything is sent
+    // The image on the console stays when the user says so, or has none here (#291).
+    int games = console.Uploads(game);
+    s.KeepImage = true;
+    await Ftp.SendGame(s, true, _ => { }, default);
+    s.KeepImage = false;
+    var iso = s.Iso;
+    s.Iso = "";
+    await Ftp.SendGame(s, false, _ => { }, default);
+    Assert(console.Text(disc) == "the image" && console.Uploads(disc) == 1 && console.Uploads(game) == games + 2);
+    // The console starts any .iso: the same image under another name is not sent again, and
+    // another one takes its place instead of lying beside it.
+    s.Iso = Path.Combine(scratch, "renamed.iso");
+    File.WriteAllText(s.Iso, "the image");
+    await Ftp.SendGame(s, false, _ => { }, default);
+    File.WriteAllText(s.Iso, "another");
+    try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("OtherImage", disc)); }
+    Assert(console.Files.Count == 2 && console.Uploads(disc) == 1);
+    await Ftp.SendGame(s, true, _ => { }, default);
+    Assert(console.Text(disc) == "another" && console.Files.Count == 2);
+    using (var empty = new FakeFtpd())
+    {
+        (s.Console, s.KeepImage) = (empty.Address, true);
+        try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
+        catch (IOException ex) { Assert(ex.Message == Strings.T("NoConsoleImage") && empty.Files.Count == 0); }
+        (s.Console, s.KeepImage) = (console.Address, false);
+    }
+    console.Files[disc] = "the image"u8.ToArray();
+    s.Iso = iso;
     using (var stop = new CancellationTokenSource())
         try { await Ftp.SendGame(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
         catch (OperationCanceledException) { }

@@ -3,6 +3,7 @@
 ## Launcher: choose a finished build (#291, 2026-12-25)
 
 - *Copy to SD card* and *Send over Wi-Fi* take a finished `.3dsx` and the ISO on their own tabs. Empty means the last build made here, and a new build goes back to that. A chosen file is only read, never the output of a build.
+- Sending keeps the image that is on the console: always with the new checkbox or without an ISO here, otherwise when an `.iso` of the same size is there under any name. The console starts the first `.iso` it finds, so another image replaces the one there (with permission) instead of lying beside it.
 - [VERIFIED] `tests/launcher`: the chosen file reaches the card and the FTP stand-in, the build output stays as it was, a missing file is refused, both tabs fit 900x590 in both languages. [UNVERIFIED] ftpd on a real console.
 
 ## Launcher redesign and icon (#289, 2026-12-25)

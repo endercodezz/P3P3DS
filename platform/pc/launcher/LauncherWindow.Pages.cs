@@ -380,7 +380,7 @@ internal sealed partial class LauncherWindow
     Control SdField(string label = "TargetFolder") => Field(T(label), config.Sd, v => config.Sd = v);
 
     // What is copied or sent: the last build or a finished one chosen here, and its ISO.
-    Control GameFiles()
+    Control GameFiles(bool console = false)
     {
         var state = Text("", 13);
         void Show()
@@ -394,6 +394,11 @@ internal sealed partial class LauncherWindow
         var iso = IsoField();
         Grid.SetColumn(iso, 1);
         var files = Column(new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 18, Children = { build, iso } }, state);
+        if (console)
+        {
+            iso.IsEnabled = !config.KeepImage;
+            files.Children.Add(Toggle(T("KeepImage"), config.KeepImage, v => { config.KeepImage = v; iso.IsEnabled = !v; }));
+        }
         files.Spacing = 8;
         return files;
     }
@@ -434,7 +439,7 @@ internal sealed partial class LauncherWindow
                 Offer(true, ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true), "primary"));
                 break;
             case (Screen.Build, _):
-                Form(GameFiles(), ConsoleField(), Note(T("ConsoleHelp")), SdField("ConsoleFolder"), Note(T("ConsoleFolderHelp")));
+                Form(GameFiles(true), ConsoleField(), Note(T("ConsoleHelp")), SdField("ConsoleFolder"));
                 Offer(true, ActionButton(T("GetFtpd"), () => Shell.OpenLink(Product.FtpdReleases)),
                     ActionButton(T("SendGame"), () => _ = SendToConsole(), "primary"));
                 break;

@@ -13,6 +13,8 @@ internal sealed class Settings
     public string Sd { get; set; } = "";
     // The console's address for FTP, as ftpd shows it.
     public string Console { get; set; } = "";
+    // The console has the game image already: never send it.
+    public bool KeepImage { get; set; }
     public string Tools { get; set; } = "";
     public string BuilderFolder { get; set; } = "";
     public string Output { get; set; } = "";

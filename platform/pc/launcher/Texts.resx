@@ -103,7 +103,7 @@
   <data name="ChooseSd" xml:space="preserve"><value>Choose SD card</value></data>
   <data name="ModSection" xml:space="preserve"><value>Mod or translation</value></data>
   <data name="ConsoleAddress" xml:space="preserve"><value>Console address  /  ftpd shows it</value></data>
-  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi network as this computer. The game image is sent once: this takes long over Wi-Fi, copying it to the SD card is faster.</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Start ftpd on the console, on the same Wi-Fi network as this computer. The image is sent once: this takes long over Wi-Fi, copying it to the SD card is faster.</value></data>
   <data name="SendGame" xml:space="preserve"><value>Send to the console</value></data>
   <data name="GetFtpd" xml:space="preserve"><value>Get ftpd</value></data>
   <data name="Sending" xml:space="preserve"><value>Sending to the console…</value></data>
@@ -173,8 +173,10 @@
   <data name="Built" xml:space="preserve"><value>This build is from {0:g}.</value></data>
   <data name="NotBuilt" xml:space="preserve"><value>Build the game on the first tab or choose a finished .3dsx.</value></data>
   <data name="SdHelp" xml:space="preserve"><value>Copies the built game and its ISO. An identical ISO that is already on the card is not copied again.</value></data>
-  <data name="ConsoleFolder" xml:space="preserve"><value>SD card or folder with mods, textures and the translation</value></data>
-  <data name="ConsoleFolderHelp" xml:space="preserve"><value>Optional. What changed there is sent together with the game.</value></data>
+  <data name="ConsoleFolder" xml:space="preserve"><value>SD card or folder with mods, textures and the translation  /  optional</value></data>
   <data name="NoSuchBuild" xml:space="preserve"><value>There is no .3dsx file at this path.</value></data>
   <data name="ReadyBuild" xml:space="preserve"><value>Finished build  /  .3dsx</value></data>
+  <data name="KeepImage" xml:space="preserve"><value>The image is on the console already, do not send it</value></data>
+  <data name="NoConsoleImage" xml:space="preserve"><value>The console has no .iso in /p3p3ds/. Choose your image and let the launcher send it.</value></data>
+  <data name="OtherImage" xml:space="preserve"><value>The console has another image: {0}. To keep it, tick “The image is on the console already”; to overwrite it, “Replace what is already there”.</value></data>
 </root>

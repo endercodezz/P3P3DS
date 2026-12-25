@@ -337,18 +337,38 @@ internal sealed partial class Ftp : IDisposable
         if (part.Present && !part.Foreign) await RemoveFolder(previous, default);
     }
 
+    // The images in the game's folder on the console, by path. It starts the first .iso it finds,
+    // whatever its name (platform/3ds/main.cpp, find_iso), so there should be one.
+    async Task<List<(string Path, long Size)>> Images(CancellationToken token) =>
+        [.. (await List("/" + Product.SdGameFolder, token) ?? []).Where(f => !f.Value.Folder && !f.Key.StartsWith("._") &&
+            f.Key.EndsWith(Product.IsoExtension, StringComparison.OrdinalIgnoreCase)).Select(f => ($"/{Product.SdGameFolder}/{f.Key}", f.Value.Size))];
+
     // The homebrew always, the image only when the console does not have it: ftpd reports a
-    // file's size but cannot set its time, so the size decides. The mod layers and textures of the
+    // file's size but cannot set its time, so the size decides, under any name. The mod layers and textures of the
     // chosen card or folder go along when the console has others: a translation is half in them.
     internal static async Task SendGame(Settings s, bool replace, Action<double> report, CancellationToken token)
     {
-        if (!Path.IsPathFullyQualified(s.Iso) || !File.Exists(s.Iso)) throw new IOException(T("NeedIso"));
         if (!s.HasGame) throw new IOException(T("NeedBuild"));
         using var ftp = await Connect(s.Console, token);
+        var images = await ftp.Images(token);
+        bool sendImage = false;
         var image = $"/{Product.SdGameFolder}/{Path.GetFileName(s.Iso)}";
-        var there = await ftp.Size(image, token);
-        bool sendImage = there != new FileInfo(s.Iso).Length;
-        if (sendImage && there != null && !replace) throw new IOException(T("Conflict", image));
+        if (s.KeepImage || s.Iso.Length == 0)
+        {
+            if (images.Count == 0) throw new IOException(T("NoConsoleImage"));
+        }
+        else
+        {
+            if (!Path.IsPathFullyQualified(s.Iso) || !File.Exists(s.Iso)) throw new IOException(T("NeedIso"));
+            long size = new FileInfo(s.Iso).Length;
+            sendImage = images.All(i => i.Size != size);
+            // Another image: it is replaced where it is, a second one beside it might not be the one that starts.
+            if (sendImage && images.Count > 0)
+            {
+                if (images.All(i => !i.Path.Equals(image, StringComparison.OrdinalIgnoreCase))) image = images[0].Path;
+                if (!replace) throw new IOException(T("OtherImage", image));
+            }
+        }
         // Everything is checked before anything is sent.
         var parts = new List<Part>();
         if (Path.IsPathFullyQualified(s.Sd))
