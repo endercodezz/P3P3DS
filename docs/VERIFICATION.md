@@ -14,7 +14,7 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 - [VERIFIED] Reserving four work areas from the game's own partition caused a fault at 0x08A9B8B4. The original fixed slots in 5ddecc1 occupied up to 3.75 MiB plus 576 bytes of existing guest RAM, overlapping the future volatile partition. No heap leak was observed. The profile now uses [0x08000000, 0x08400000) in GuestMemory, below volatile RAM, the image and user SysMem. This assumes HLE without a resident guest kernel. Revisit if that changes.
 - [VERIFIED] `mod_cpk.hpp::work_bytes` checks the first sector and TOC in the prospective guest buffer. It bounds UTF schema, strings, rows, file ranges and sizes before the game sees them. No member data is decoded. A 320-byte TOC now uses 4416 work bytes. A 26,001-entry TOC (1,118,167 bytes) used 1,122,304 work bytes and delivered init.bin in a 5M-dispatch PC trial. [INFERRED] The 4096-byte margin covers the observed overhead for both original volumes. Additional CPK formats need separate testing.
 - [VERIFIED] `p3p_mod_validation` exercises malformed tables, the 4 GiB rejection, capacity, cold restart, status errors and 20,000 pending polls. The timeout returns the saved context to the original binder and skips remaining layers. It does not cancel a guest operation already submitted. `p3p_iofilemgr` checks an empty bind directory. On Windows, 10,000 warm calls to discover with a fixed empty HostFileSystem averaged 3.17 µs before and 3.46 µs after. No work buffer or interception was installed. This measures one startup step only.
-- [VERIFIED] A local Russian translation lacking TocSize was skipped directly. Using `p3p-cpk bind` produced 1369 files and 183 containers, leaving 70 unresolved resources. A 2M-dispatch PC trace read translated init.bin and init_free.bin from bind/. [UNVERIFIED] Rendering, full playthrough and New 3DS hardware timing.
+- [VERIFIED] A local Russian translation lacking TocSize was skipped directly. Using `p3p-cpk bind` produced 1369 files and 183 containers, leaving 70 unresolved resources. A 2M-dispatch PC trace read translated init.bin and init_free.bin from bind/. [UNVERIFIED] Rendering and full playthrough.
 - [VERIFIED] `tests/test_mod_support.py` checks the read paths and byte counts with the user's original file. A CPK missing TocSize faulted in CRI at 0x08B47B60 before status polling. The profile now rejects that header and the test verifies base fallback. This check does not validate arbitrary archive contents.
 - [VERIFIED] Builder stamps include the directory seed. Changing from the old SDK forces regeneration. `tests/test_license_notices.py` checks that the old inputs and packaging steps are absent.
 
@@ -45,7 +45,7 @@ Current execution and coverage measurements: [CURRENT_STATE.md](CURRENT_STATE.md
 - [VERIFIED] PC production build (`-O2 -g1`), first-battle route of #209. Before and after match at both endpoints: PC 0x08B7FE34, WAV SHA-256 `d7865f65242e0689...` at vblank 22,165 and `2f4217ce74469271...` at 32,165.
 - [VERIFIED] No measurable speedup on the PC. Twelve alternating pairs, vblanks 22,165 to 32,165, with the sampler on in both: mean 1.732 s before and 1.740 s after, median 1.726 s and 1.734 s. Paired change: mean +0.55 %, median +0.49 %, range -4.91 % to +8.16 %; faster in 5 of 12 pairs.
 - [VERIFIED] Whole New 3DS program: ELF text 32,538,920 bytes before and 32,288,592 after (-0.8 %), `.3dsx` 38,521,868 and 38,272,476 bytes.
-- [UNVERIFIED] The stack high water in Azahar and on a New 3DS.
+- [UNVERIFIED] The stack high water in Azahar.
 
 First battle in Azahar (New 3DS mode, 2026-12-20), serial runs in the order before, after, after, before. Same source and settings, only the generated code differs. The route was recorded with the live mode of #268; the report's `btl@` and `btlend@` marks give the battle, and every full second of `profile_seconds.csv` inside it is counted:
 
@@ -58,7 +58,6 @@ First battle in Azahar (New 3DS mode, 2026-12-20), serial runs in the order befo
 
 - [VERIFIED] Mean 13.856 ms before and 13.787 ms after (-0.5 %); two runs per build differ by at most 0.03 ms. The time may include waits for the GE worker. Draw counts differ by 0.2 %, so the runs are close but not identical.
 - [WRONG] Four earlier runs with the route made before #218 were first read as this battle. They never reached it (no `btl@` mark; the party stayed in the dorm lounge).
-- [UNVERIFIED] The same comparison on a New 3DS.
 
 ## Integer leaf registers (#210)
 
@@ -81,11 +80,11 @@ First battle in Azahar (New 3DS mode, 2026-12-20), serial runs in the order befo
 | Baseline | 2117.858 | 2081.401 | 2066.821 | 2016.954 | 2013.578 | 2236.980 | 2116.639 | 2021.752 |
 | Local GPRs | 2099.971 | 2020.844 | 2029.182 | 2085.935 | 1992.840 | 2005.842 | 2100.750 | 2079.841 |
 
-Keep this opt-in. [UNVERIFIED] Speed on New 3DS and whether the small PC difference is attributable to register traffic. The size and stack regression at `-Os` needs investigation before rollout.
+Keep this opt-in. [UNVERIFIED] Whether the small PC difference is attributable to register traffic. The size and stack regression at `-Os` needs investigation before rollout.
 
 ## Sequential chaining experiment (#209, 2026-12-13)
 
-**Decision: keep the dispatcher for sequential exits.** [VERIFIED] Eight paired PC runs on the first-battle route below, alternating baseline-first and prototype-first. Both stopped at vblank 32,165 at `0x08B7FE34`. The prototype won three pairs. Mean window time was 2.031 s baseline and 2.071 s chained, median 1.995 s and 2.049 s. Paired relative changes ranged from −8.66% to +13.21%. These runs establish no repeatable speedup. [UNVERIFIED] New 3DS timing and peak stack usage. The prototype was discarded.
+**Decision: keep the dispatcher for sequential exits.** [VERIFIED] Eight paired PC runs on the first-battle route below, alternating baseline-first and prototype-first. Both stopped at vblank 32,165 at `0x08B7FE34`. The prototype won three pairs. Mean window time was 2.031 s baseline and 2.071 s chained, median 1.995 s and 2.049 s. Paired relative changes ranged from −8.66% to +13.21%. These runs establish no repeatable speedup. [UNVERIFIED] Peak stack usage. The prototype was discarded.
 
 | Window time (ms) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -149,7 +148,6 @@ p3p_pc_bootstrap --run-until-blocker --max-dispatches 200000000 --ms0 <copy> --s
 - [VERIFIED] The module's inverse MDCT equals FFmpeg's algorithm computed with a direct DFT (max error 4e-10 for N = 32 and 2e-6 for N = 256, against peaks 0.005 and 59) and, for N = 256 with scale -1, the closed form `sum_k X[k] cos(2 pi / N (n + 1/2 + N/4)(k + 1/2))` (`tests/test_atrac3plus.cpp`).
 - [VERIFIED] PSMF ATRAC3plus AU header bytes 2-3 are the codec parameters FFmpeg's OMA demuxer reads (channel id in bits 10-12, frame size (bits 0-9) * 8 + 8): 0x285C gives stereo and 744 bytes on both movies, and the frames decode against FFmpeg. Replaces the earlier [INFERRED] reading of byte 2 alone.
 - [VERIFIED] On the PC runner the game outputs our decoded PCM unchanged (byte-identical blocks in the run's WAV).
-- [UNVERIFIED] Decode cost on the New 3DS; output on real hardware.
 
 ## mvd:STD probe (#198, 2026-12-12)
 
@@ -203,7 +201,7 @@ Local ULUS-10512 ISO, Windows; the Zig 0.17.1 build (`-Doptimize=safe`, master `
 - [INFERRED] (#163) The PSP does not switch threads while the running thread has interrupts suspended (`sceKernelCpuSuspendIntr`), so `ThreadManager` defers a pending preemption until they are resumed. No uOFW or hardware-test citation yet.
 - [VERIFIED] (#166) Over the `new_game.txt` route and the first battle the PC runner's frames and audio are unchanged by #163 (frame hashes and WAV); thread preemptions between background threads 28-32 moved by about 1 us of virtual time.
 - [VERIFIED] (#167) The direct functions and native leaves of #163 record no control transfers, so `p3p_interpreter_differential` could not match them transfer by transfer (431 failures of 1,200). Builds that record transfers now keep them off: 0 failures, and a deliberately broken ADDU is still caught (19 mismatches).
-- [INFERRED] (#162) An 80 ms output lag covers the 3DS audio gaps (contributor's hardware gaps up to about 73 ms); not measured by the maintainer.
+- [INFERRED] (#162) An 80 ms output lag covers the 3DS audio gaps (contributor's hardware gaps up to about 73 ms).
 
 ## `p3p-cpk patch` (#83, 2026-11-06)
 

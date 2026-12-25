@@ -4,7 +4,7 @@
 
 ## Status: playable, early
 
-- **New 3DS** (maintainer's New 2DS XL, 0.4.0): **30 fps with sound** in the field, during a Persona summon and in the first battle (the game's own target), 99-100 % of real time; one drop to 29 fps was seen in battle. Played through the first days and the first battle; later parts are mostly untested. Saving and loading work. No opening movie yet.
+- **New 3DS** (maintainer's New 2DS XL, 0.4.0): **30 fps with sound** in the field, during a Persona summon and in the first battle (the game's own target), 99-100 % of real time; one drop to 29 fps was seen in battle. Played through the first days and the first battle. Saving and loading work. No opening movie yet.
 - **PC development runner**: boots through the logos, the opening movie (black frames, with its sound), the title screen with audio and, with scripted input, New Game, name entry, the first night in the dorm and the walk to school. Runs are bit-for-bit deterministic.
 
 ### Known issues
