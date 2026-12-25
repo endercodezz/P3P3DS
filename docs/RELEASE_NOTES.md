@@ -18,7 +18,7 @@ The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.
 - Copy or send a `.3dsx` you built earlier ([#291](https://github.com/endercodezz/P3P3DS/issues/291))
 - See what mods and texture packs are on the SD card, and remove them
 - Any task can be cancelled; the log can be read while it runs
-- The SD card is checked before the build, and an identical ISO is not copied again
+- The SD card is checked before the build, and an identical ISO is not copied again, whatever its name on the card
 - Damaged texture packs are refused with a list of what is wrong ([#250](https://github.com/endercodezz/P3P3DS/pull/250))
 
 ### Game

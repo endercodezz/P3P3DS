@@ -208,6 +208,7 @@ internal sealed partial class LauncherWindow
             Width = Width, Height = Height, Position = Position, WindowStartupLocation = WindowStartupLocation.Manual, WindowState = WindowState
         };
         open.CopyTo(next.open, 0);
+        (next.mod, next.pack, next.save, next.exported, next.destination, next.maxSize) = (mod, pack, save, exported, destination, maxSize);
         next.Navigate(CurrentPage);
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = next;
         next.Show();

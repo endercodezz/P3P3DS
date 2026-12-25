@@ -194,9 +194,10 @@ internal sealed partial class Ftp : IDisposable
             if (!reply.StartsWith('2')) throw new IOException(T("ConsoleError", reply));
             if (await Size(temp, token) != size) throw new IOException(T("ConsoleError", T("SizeDiffers")));
             token.ThrowIfCancellationRequested();
-            // The 3DS does not rename over an existing file.
-            if (await Size(path, token) != null) await Send("DELE " + path, token, 250);
-            await Rename(temp, path, token);
+            // The 3DS does not rename over an existing file. Without Cancel: between the two steps
+            // the console has neither file under its name.
+            if (await Size(path, default) != null) await Send("DELE " + path, default, 250);
+            await Rename(temp, path, default);
         }
         catch
         {

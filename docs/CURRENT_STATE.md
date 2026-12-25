@@ -1,5 +1,12 @@
 # P3P3DS current execution state
 
+## Launcher: second review (#291, 2026-12-25)
+
+- **SD card.** *Copy to SD card* compared only an `.iso` of the same name, so an image under another name got a second one beside it, and the console starts whichever it finds first (`platform/3ds/main.cpp`, `find_iso`). The card is now treated like the console over Wi-Fi: the same image under any name stays, another one is replaced where it is, with permission.
+- **Wi-Fi.** Cancel between the deletion of the old file and the rename of the new one left the console with neither. These steps now finish before the task stops.
+- **Window.** Escape in an open list left the page; a tab opened from the keyboard lost the focus; a language change emptied the source fields of Mods and Saves.
+- [VERIFIED] `tests/launcher` covers each of the five and fails when that fix alone is taken out.
+
 ## Launcher: choose a finished build (#291, 2026-12-25)
 
 - *Copy to SD card* and *Send over Wi-Fi* take a finished `.3dsx` and the ISO on their own tabs. Empty means the last build made here, and a new build goes back to that. A chosen file is only read, never the output of a build.

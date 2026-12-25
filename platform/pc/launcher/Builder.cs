@@ -303,22 +303,27 @@ internal static class Builder
         return tail.ToString();
     }
 
-    // Checks the card before a build or a copy. False: the card already holds this very image.
-    // Another image under the same name needs the user's permission. The homebrew is our own
-    // build output, so a new one always takes the place of the old.
-    internal static async Task<bool> NeedsImage(Settings s, bool replace, Action<double> report, CancellationToken token)
+    // Checks the card before a build or a copy. Returns where the image goes; null: the card already
+    // holds this very image. The console starts the first .iso it finds, whatever its name
+    // (platform/3ds/main.cpp, find_iso), so another image is replaced where it is, with the user's
+    // permission. The homebrew is our own build output, so a new one always takes the place of the old.
+    internal static async Task<string?> NeedsImage(Settings s, bool replace, Action<double> report, CancellationToken token)
     {
         if (!Path.IsPathFullyQualified(s.Sd) || !Directory.Exists(s.Sd)) throw new IOException(T("NeedCard"));
         if (!Path.IsPathFullyQualified(s.Iso) || !File.Exists(s.Iso) ||
             !s.Iso.EndsWith(Product.IsoExtension, StringComparison.OrdinalIgnoreCase))
             throw new IOException(T("NeedIso"));
-        var to = CardImage(s);
-        if (!File.Exists(to)) return true;
-        if (await SameFile(s.Iso, to, report, token)) return false;
-        return replace ? true : throw new IOException(T("Conflict", to));
+        var folder = Path.Combine(s.Sd, Product.SdGameFolder);
+        var to = Path.Combine(folder, Path.GetFileName(s.Iso));
+        if (!Directory.Exists(folder)) return to;
+        var images = Directory.EnumerateFiles(folder).Where(f => !Path.GetFileName(f).StartsWith("._") &&
+            f.EndsWith(Product.IsoExtension, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal).ToList();
+        foreach (var image in images)
+            if (await SameFile(s.Iso, image, report, token)) return null;
+        if (images.Count == 0) return to;
+        if (!File.Exists(to)) to = images[0];
+        return replace ? to : throw new IOException(T("Conflict", to));
     }
-
-    static string CardImage(Settings s) => Path.Combine(s.Sd, Product.SdGameFolder, Path.GetFileName(s.Iso));
 
     // Our copies keep the source's time, so a repeat needs no reading. A file with another time
     // is compared byte by byte (FAT has no time zone: its times may move by an hour).
@@ -341,13 +346,13 @@ internal static class Builder
         return true;
     }
 
-    // Copies the image (unless the card has it) and the homebrew through temporary files, then
+    // Copies the image (to the path from NeedsImage, if any) and the homebrew through temporary files, then
     // moves both, so a cancelled or failed copy never leaves a half-written file under the real name.
-    internal static async Task Install(Settings s, bool image, Action<double> report, CancellationToken token)
+    internal static async Task Install(Settings s, string? image, Action<double> report, CancellationToken token)
     {
         if (!s.HasGame) throw new IOException(T("NeedBuild"));
         var files = new List<(string From, string To)> { (s.Game, Path.Combine(s.Sd, Product.SdHomebrewFolder, Product.Homebrew)) };
-        if (image) files.Insert(0, (s.Iso, CardImage(s)));
+        if (image != null) files.Insert(0, (s.Iso, image));
         files.RemoveAll(f => Path.GetFullPath(f.From) == Path.GetFullPath(f.To));
         long total = Math.Max(1, files.Sum(f => new FileInfo(f.From).Length)), done = 0;
         var pending = new List<(string Temp, string Target)>();
