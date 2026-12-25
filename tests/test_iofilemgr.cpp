@@ -195,6 +195,8 @@ void close_during_another_threads_read(const std::filesystem::path &dir) {
     CHECK(e.call(0x27EB27B8u, {fd, 0u, 7u, 0u, 0u}) == 7u);          // a seek does not move the running read
     CHECK(e.k.io().get(static_cast<std::int32_t>(fd)) != nullptr);
     g_gate = true;
+    // Let the job finish first: a retry before that would switch from A back to B.
+    while (e.k.io().worker().completed_jobs() < 1u) std::this_thread::yield();
     for (int i = 0; i < 100000 && threads.current_thread_id() != a; ++i) e.call(0xCEADEB47u, {1000u}, "ThreadManForUser");
     CHECK(threads.current_thread_id() == a);
     CHECK(e.call_until_done(0x6A638D83u, {fd, kBig, 100000u}) == 100000u);
