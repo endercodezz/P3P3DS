@@ -42,6 +42,7 @@ def main():
     arch = "x64" if sysconfig.get_platform() == "win-amd64" else {"x86_64": "x64", "arm64": "arm64"}[platform.machine()]
     rid = f"{channel}-{arch}"
     ext = ".exe" if channel == "win" else ""
+    icon = PROJECT / {"win": "icon.ico", "linux": "icon.png", "osx": "icon.icns"}[channel]
     app = "P3P3DS.Launcher"
     project = ElementTree.parse(PROJECT / f"{app}.csproj")
     tool_version = project.find(".//PackageReference[@Include='Velopack']").attrib["Version"]
@@ -89,7 +90,7 @@ def main():
             if item.suffix == ".nupkg" and item.name.endswith("-full.nupkg") or item.name.startswith(("releases.", "RELEASES")):
                 shutil.copy2(item, output)
     subprocess.run([vpk, "pack", "--packId", app, "--packVersion", version,
-                    "--runtime", rid, "--channel", rid, "--mainExe", app + ext,
+                    "--runtime", rid, "--channel", rid, "--mainExe", app + ext, "--icon", icon,
                     "--packDir", stage, "--outputDir", output], check=True)
     # Upload only this version: the older full package already sits in its own release.
     for item in output.iterdir():

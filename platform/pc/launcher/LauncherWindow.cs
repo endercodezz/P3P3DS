@@ -26,7 +26,7 @@ internal sealed partial class LauncherWindow : Window
         "M10 1.5 L18.5 6 L10 10.5 L1.5 6 Z M1.5 9.5 L4 8.2 L10 11.4 L16 8.2 L18.5 9.5 L10 14 Z M1.5 13.5 L4 12.2 L10 15.4 L16 12.2 L18.5 13.5 L10 18 Z",
         "M2 2 H8.5 V8.5 H2 Z M11.5 2 H18 V8.5 H11.5 Z M2 11.5 H8.5 V18 H2 Z M13.8 11 H15.7 V13.8 H18.5 V15.7 H15.7 V18.5 H13.8 V15.7 H11 V13.8 H13.8 Z",
         "F0 M2 2 H15 L18 5 V18 H2 Z M5 2 V7.5 H13 V2 Z M5 11 V18 H15 V11 Z",
-        "F0 M10.5 1 A9 9 0 1 0 19 12.5 A7 7 0 0 1 10.5 1 Z",
+        "M8.4 2 H11.6 V8.5 H15.5 L10 14 L4.5 8.5 H8.4 Z M2 12.5 H4.2 V15.8 H15.8 V12.5 H18 V18 H2 Z",
         "F0 M1 3 H19 V17 H1 Z M2.8 4.8 V15.2 H17.2 V4.8 Z M5 7.2 L6.2 6 L10.2 10 L6.2 14 L5 12.8 L7.8 10 Z M10.8 12.4 H15 V14 H10.8 Z",
         "M2 4 H18 V5.6 H2 Z M2 9.2 H18 V10.8 H2 Z M2 14.4 H18 V16 H2 Z M5 2 H8 V7.6 H5 Z M12 7.2 H15 V12.8 H12 Z M7 12.4 H10 V18 H7 Z"
     ];
@@ -36,12 +36,22 @@ internal sealed partial class LauncherWindow : Window
     readonly TextBlock hint = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Look.Ink, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly List<Border> choices = [];
     readonly List<TextBlock> labels = [];
-    readonly Border bar = new() { Height = RowHeight, Background = Look.Selection, RenderTransformOrigin = RelativePoint.TopLeft };
-    readonly Border barEcho = new() { Height = RowHeight, Background = Look.Accent, RenderTransformOrigin = RelativePoint.TopLeft };
+    readonly Border bar = new() { Height = RowHeight, Background = Look.Accent, RenderTransformOrigin = RelativePoint.TopLeft };
+    readonly Border barEcho = new() { Height = RowHeight, Background = Look.Moon, RenderTransformOrigin = RelativePoint.TopLeft };
     readonly List<Button> nav = [];
-    readonly TextBlock number = Look.Heading("", 74), section = Look.Heading("", 46), subtitle = Text("", 15, Look.Muted);
+    readonly TextBlock section = Look.Heading("", 38), subtitle = Text("", 14.5, Look.Muted);
     readonly StackPanel rail = new() { Spacing = 4 };
-    readonly Control header, logo, card, keyBar, panel;
+    // The tabs of a page, by their text; a page without them is not listed.
+    static readonly Dictionary<Screen, string[]> Tabs = new()
+    {
+        [Screen.Build] = ["BuildTab", "SdTab", "ConsoleTab"],
+        [Screen.Mods] = ["ModSection", "TextureSection", "InstalledTab"],
+        [Screen.Saves] = ["ImportSection", "ExportSection"],
+        [Screen.Settings] = ["Interface", "BuilderSection"]
+    };
+    readonly int[] open = new int[Pages.Length];
+    readonly StackPanel tabRow = new() { Orientation = Orientation.Horizontal, Spacing = 28 };
+    readonly Control logo, card;
     readonly ContentControl cardBody = new();
     int selected = (int)Screen.Build;
     Button? updateNow;
@@ -52,7 +62,12 @@ internal sealed partial class LauncherWindow : Window
     bool fetchingNotes;
     readonly ContentControl body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     readonly TextBlock status = Text("", 14, Look.Muted);
-    readonly ProgressBar progress = new() { Maximum = 1, Height = 3, Margin = new(40, 0, 36, 0) };
+    readonly ProgressBar progress = new() { Maximum = 1, Height = 4 };
+    // The dock under every page: a task and its moon, or the page's own actions.
+    readonly MoonPhase moon = new() { Width = 34, Height = 34, IsVisible = false };
+    readonly ContentControl choice = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = 12 };
+    readonly Grid told = new() { ColumnDefinitions = new("Auto,*,Auto"), IsVisible = false }, offered;
     readonly Button cancel;
     // The log page follows a running task.
     readonly Avalonia.Threading.DispatcherTimer follow = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -61,8 +76,6 @@ internal sealed partial class LauncherWindow : Window
     // The Builder's translations and the folder of the Builder that listed them.
     IReadOnlyList<Translation>? translations;
     string translationsFrom = "";
-    // What the open page updates when the SD card field changes.
-    Action? cardChanged;
     CancellationTokenSource? reading;
     Task listing = Task.CompletedTask;
     readonly Updates updates;
@@ -115,6 +128,7 @@ internal sealed partial class LauncherWindow : Window
         updates.Refresh = RefreshUpdates;
         reopened = shared != null;
         Title = T("Title");
+        using (var icon = Avalonia.Platform.AssetLoader.Open(new Uri("avares://P3P3DS.Launcher/icon.ico"))) Icon = new WindowIcon(icon);
         Width = 1200; Height = 720; MinWidth = 900; MinHeight = 590;
         Background = Look.Night;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -124,8 +138,9 @@ internal sealed partial class LauncherWindow : Window
         cancel = ActionButton(T("Cancel"), () => job?.Cancel(), "danger");
         cancel.IsVisible = false;
         follow.Tick += (_, _) => ShowLog();
-        (logo, card, keyBar) = BuildHome();
-        (header, panel) = BuildInner();
+        offered = Pair(choice, actions);
+        (logo, card) = BuildHome();
+        BuildInner();
         Content = new Grid { Children = { scene, home, inner } };
         Navigate(Screen.Home);
         // Tunnel: the title menu owns the arrows even when a card button has focus.
@@ -212,9 +227,7 @@ internal sealed partial class LauncherWindow : Window
         if (changed && job == null)
         {
             replace = false;
-            status.Text = "";
-            status.Foreground = Look.Muted;
-            progress.Value = 0;
+            ClearStatus();
         }
         CurrentPage = index;
         bool atHome = CurrentPage == Screen.Home;
@@ -231,10 +244,9 @@ internal sealed partial class LauncherWindow : Window
         }
         else
         {
-            number.Text = ((int)CurrentPage).ToString("00");
-            section.Text = T(CurrentPage.ToString()).ToUpperInvariant();
+            section.Text = T(CurrentPage.ToString());
             subtitle.Text = T(CurrentPage + "Hint");
-            body.Content = Page();
+            ShowPage();
         }
         if (!changed) return;
         StopMotion();
@@ -249,6 +261,24 @@ internal sealed partial class LauncherWindow : Window
         else Motion.Enter(body, token, y: 10, duration: 160);
     }
 
+    int OpenedTab => open[(int)CurrentPage];
+
+    internal void OpenTab(int index)
+    {
+        if (index == OpenedTab) return;
+        open[(int)CurrentPage] = index;
+        if (job == null) { replace = false; ClearStatus(); }
+        ShowPage();
+        if (motion != null) Motion.Enter(body, motion.Token, x: 12, duration: 140);
+    }
+
+    void ClearStatus()
+    {
+        status.Text = "";
+        status.Foreground = Look.Muted;
+        progress.Value = 0;
+    }
+
     void ShowLog()
     {
         if (CurrentPage != Screen.Log || logText is not { } box || box.SelectionStart != box.SelectionEnd) return;
@@ -257,8 +287,8 @@ internal sealed partial class LauncherWindow : Window
         box.CaretIndex = box.Text.Length;
     }
 
-    void ShowError(Exception ex) { status.Foreground = Look.Error; status.Text = ex.Message; }
-    void Done(string text) { status.Foreground = Look.Mint; status.Text = text; }
+    void ShowError(Exception ex) { progress.Value = 0; status.Foreground = Look.Error; status.Text = ex.Message; }
+    void Done(string text) { status.Foreground = Look.Moon; status.Text = text; }
 
     internal Task Run(Request request, bool installOnly = false)
     {
@@ -269,7 +299,7 @@ internal sealed partial class LauncherWindow : Window
     // Starts a step of a task and returns its progress report.
     Action<double> Step(string text)
     {
-        status.Foreground = Look.Accent;
+        status.Foreground = Look.Ink;
         status.Text = T(text);
         progress.Value = 0;
         progress.IsIndeterminate = true;
@@ -338,7 +368,7 @@ internal sealed partial class LauncherWindow : Window
         replace = false;
         using var cts = new CancellationTokenSource();
         job = cts;
-        status.Foreground = Look.Accent; progress.Value = 0;
+        status.Foreground = Look.Ink; progress.Value = 0;
         progress.IsIndeterminate = true;
         status.Text = T("Preparing");
         cancel.IsVisible = cancellable;
@@ -352,7 +382,7 @@ internal sealed partial class LauncherWindow : Window
             await action(cts.Token);
             progress.Value = 1;
         }
-        catch (OperationCanceledException) { progress.Value = 0; status.Foreground = Look.Muted; status.Text = T("Cancelled"); }
+        catch (OperationCanceledException) { ClearStatus(); status.Text = T("Cancelled"); }
         catch (Exception ex) { ShowError(ex); }
         finally
         {

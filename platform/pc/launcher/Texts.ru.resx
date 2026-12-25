@@ -7,12 +7,11 @@
   <data name="Browse" xml:space="preserve"><value>Обзор</value></data>
   <data name="TargetFolder" xml:space="preserve"><value>SD-карта или папка назначения</value></data>
   <data name="Image" xml:space="preserve"><value>Образ игры  /  ULUS-10512</value></data>
-  <data name="Replace" xml:space="preserve"><value>Разрешить замену для этой операции</value></data>
+  <data name="Replace" xml:space="preserve"><value>Заменить, если уже есть</value></data>
   <data name="Output" xml:space="preserve"><value>Выходной файл</value></data>
   <data name="AlsoCopy" xml:space="preserve"><value>После сборки скопировать игру и ISO на SD-карту</value></data>
   <data name="StartBuild" xml:space="preserve"><value>Собрать 3DSX</value></data>
   <data name="Install" xml:space="preserve"><value>Установить на SD</value></data>
-  <data name="BuildHelp" xml:space="preserve"><value>Компилятор и папку кэша можно выбрать в настройках.</value></data>
   <data name="ModSource" xml:space="preserve"><value>Мод или перевод  /  папка или CPK-файл</value></data>
   <data name="AddMod" xml:space="preserve"><value>Установить мод</value></data>
   <data name="PackFolder" xml:space="preserve"><value>Набор текстур PPSSPP  /  папка с textures.ini</value></data>
@@ -66,7 +65,7 @@
   <data name="NeedCard" xml:space="preserve"><value>Выберите подключённую SD-карту.</value></data>
   <data name="NeedIso" xml:space="preserve"><value>Выберите оригинальный ISO.</value></data>
   <data name="NeedBuild" xml:space="preserve"><value>Сначала соберите .3dsx.</value></data>
-  <data name="Conflict" xml:space="preserve"><value>Включите замену, чтобы перезаписать {0}.</value></data>
+  <data name="Conflict" xml:space="preserve"><value>{0} уже есть. Чтобы перезаписать, включите «Заменить, если уже есть».</value></data>
   <data name="Title" xml:space="preserve"><value>P3P3DS Launcher Beta</value></data>
   <data name="Home" xml:space="preserve"><value>Главное меню</value></data>
   <data name="Build" xml:space="preserve"><value>Сборка</value></data>
@@ -102,12 +101,9 @@
   <data name="BuildNow" xml:space="preserve"><value>Собрать</value></data>
   <data name="ChooseIso" xml:space="preserve"><value>Выбрать образ</value></data>
   <data name="ChooseSd" xml:space="preserve"><value>Выбрать SD-карту</value></data>
-  <data name="GameSection" xml:space="preserve"><value>Игра</value></data>
-  <data name="SdSection" xml:space="preserve"><value>SD-карта</value></data>
   <data name="ModSection" xml:space="preserve"><value>Мод или перевод</value></data>
-  <data name="ConsoleSection" xml:space="preserve"><value>Консоль по Wi-Fi</value></data>
   <data name="ConsoleAddress" xml:space="preserve"><value>Адрес консоли  /  его показывает ftpd</value></data>
-  <data name="ConsoleHelp" xml:space="preserve"><value>Запустите ftpd на консоли в той же сети Wi-Fi, что и компьютер. Образ игры отправляется один раз: по Wi-Fi это долго, на SD-карту скопировать быстрее. Моды, текстуры и файлы перевода из выбранной выше папки тоже отправляются, если изменились.</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Запустите ftpd на консоли в той же сети Wi-Fi, что и компьютер. Образ игры отправляется один раз: по Wi-Fi это долго, на SD-карту скопировать быстрее.</value></data>
   <data name="SendGame" xml:space="preserve"><value>Отправить на консоль</value></data>
   <data name="GetFtpd" xml:space="preserve"><value>Скачать ftpd</value></data>
   <data name="Sending" xml:space="preserve"><value>Отправка на консоль…</value></data>
@@ -118,7 +114,6 @@
   <data name="ConsolePassword" xml:space="preserve"><value>ftpd требует пароль. Уберите пользователя и пароль в его настройках.</value></data>
   <data name="ConsoleError" xml:space="preserve"><value>Консоль ответила отказом: {0}</value></data>
   <data name="SizeDiffers" xml:space="preserve"><value>размер отправленного файла не совпал</value></data>
-  <data name="InstalledSection" xml:space="preserve"><value>Установлено на SD-карте</value></data>
   <data name="NothingInstalled" xml:space="preserve"><value>В этой папке нет модов и наборов текстур.</value></data>
   <data name="InstalledInfo" xml:space="preserve"><value>{0}  ·  файлов: {1}  ·  {2:0.0} МБ</value></data>
   <data name="Remove" xml:space="preserve"><value>Удалить</value></data>
@@ -128,11 +123,9 @@
   <data name="TextureSection" xml:space="preserve"><value>Набор текстур</value></data>
   <data name="ImportSection" xml:space="preserve"><value>Импорт из PSP или PPSSPP</value></data>
   <data name="ExportSection" xml:space="preserve"><value>Экспорт из P3P3DS</value></data>
-  <data name="LogFile" xml:space="preserve"><value>Файл журнала</value></data>
   <data name="BuilderSection" xml:space="preserve"><value>Builder и компилятор</value></data>
   <data name="Interface" xml:space="preserve"><value>Интерфейс</value></data>
   <data name="MotionSetting" xml:space="preserve"><value>Анимации и движение фона</value></data>
-  <data name="UpdateSection" xml:space="preserve"><value>P3P3DS</value></data>
   <data name="CheckUpdates" xml:space="preserve"><value>Проверить обновления</value></data>
   <data name="RestartUpdate" xml:space="preserve"><value>Обновить и перезапустить</value></data>
   <data name="UpdateTo" xml:space="preserve"><value>Обновить до v{0}</value></data>
@@ -159,17 +152,27 @@
   <data name="StepPackage" xml:space="preserve"><value>Упаковка .3dsx</value></data>
   <data name="StepFiles" xml:space="preserve"><value>Установка файлов перевода</value></data>
   <data name="StepDone" xml:space="preserve"><value>Готово</value></data>
-  <data name="Occupied" xml:space="preserve"><value>В папке назначения это уже есть. Разрешите замену для этой операции: прежняя версия останется в папке с окончанием .old.</value></data>
+  <data name="Occupied" xml:space="preserve"><value>В папке назначения это уже есть. Включите «Заменить, если уже есть»: прежняя версия останется в папке с окончанием .old.</value></data>
   <data name="NeedDevkitPro" xml:space="preserve"><value>Нужен devkitPro с пакетами для 3DS: ссылка и папка есть в настройках. {0}</value></data>
   <data name="TranslationSection" xml:space="preserve"><value>Язык игры</value></data>
   <data name="OriginalLanguage" xml:space="preserve"><value>Оригинал (английский)</value></data>
   <data name="TranslationFolder" xml:space="preserve"><value>Распакованный перевод</value></data>
   <data name="TranslationPage" xml:space="preserve"><value>Страница перевода</value></data>
-  <data name="TranslationHelp" xml:space="preserve"><value>Скачайте пакет на странице перевода и распакуйте. Лаунчер проверит его, встроит в игру и положит файлы на выбранную выше SD-карту.</value></data>
+  <data name="TranslationHelp" xml:space="preserve"><value>Скачайте пакет на странице перевода и распакуйте. Его файлы попадут в папку с вкладки «На SD-карту».</value></data>
   <data name="TranslationLeft" xml:space="preserve"><value>На SD-карте остались файлы перевода. Удалите их на странице «Моды», чтобы играть на английском.</value></data>
   <data name="TranslationGone" xml:space="preserve"><value>В этом Builder нет выбранного перевода ({0}): теперь выбран оригинал.</value></data>
   <data name="NoTranslations" xml:space="preserve"><value>Список переводов недоступен: {0}</value></data>
   <data name="Raise" xml:space="preserve"><value>Выше</value></data>
   <data name="ModOrder" xml:space="preserve"><value>Если два мода меняют один файл, действует верхний.</value></data>
   <data name="ListLater" xml:space="preserve"><value>Появится, когда задача закончится.</value></data>
+  <data name="BuildTab" xml:space="preserve"><value>Собрать игру</value></data>
+  <data name="SdTab" xml:space="preserve"><value>На SD-карту</value></data>
+  <data name="ConsoleTab" xml:space="preserve"><value>На консоль по Wi-Fi</value></data>
+  <data name="InstalledTab" xml:space="preserve"><value>Установлено</value></data>
+  <data name="MoreBelow" xml:space="preserve"><value>Ниже есть ещё</value></data>
+  <data name="Built" xml:space="preserve"><value>Готово к копированию: {0}, собрано {1:g}</value></data>
+  <data name="NotBuilt" xml:space="preserve"><value>Игра ещё не собрана. Начните с первой вкладки.</value></data>
+  <data name="SdHelp" xml:space="preserve"><value>Копирует собранную игру и её ISO. Если такой же ISO уже есть на карте, он не копируется повторно.</value></data>
+  <data name="ConsoleFolder" xml:space="preserve"><value>SD-карта или папка с модами, текстурами и переводом</value></data>
+  <data name="ConsoleFolderHelp" xml:space="preserve"><value>Необязательно. Изменившиеся файлы отправятся вместе с игрой.</value></data>
 </root>

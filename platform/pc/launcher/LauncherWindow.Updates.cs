@@ -15,7 +15,7 @@ internal sealed partial class LauncherWindow
         }
         if (CurrentPage != Screen.Versions || updateText == null) return;
         updateText.Text = updates.Status;
-        updateText.Foreground = updates.Now == Updates.State.Failed ? Look.Error : updates.Ready ? Look.Mint : Look.Ink;
+        updateText.Foreground = updates.Now == Updates.State.Failed ? Look.Error : updates.Ready ? Look.Moon : Look.Ink;
         updateBar!.IsVisible = updates.Now == Updates.State.Downloading;
         updateBar.Value = updates.Percent;
         restartNow!.IsVisible = updates.Ready;

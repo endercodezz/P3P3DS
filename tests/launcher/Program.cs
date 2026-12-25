@@ -14,6 +14,12 @@ static void Assert(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] i
     if (!ok) throw new Exception($"Launcher regression at line {line}");
 }
 
+static List<Avalonia.Controls.Button> Buttons(LauncherWindow w, string kind) =>
+    [.. w.GetLogicalDescendants().OfType<Avalonia.Controls.Button>().Where(b => b.Classes.Contains(kind))];
+
+static Rect Place(Avalonia.Controls.Control c, Avalonia.Visual window) =>
+    new(c.TranslatePoint(default, window) ?? throw new Exception("Not in the window"), c.Bounds.Size);
+
 if (args.Contains("--progress-json"))
 {
     Console.WriteLine("""{"event":"start","protocol":1,"builder":"0.4.1","mode":"build"}""");
@@ -64,7 +70,7 @@ foreach (var culture in new[] { "en", "ru" })
     {
         var window = new LauncherWindow(true) { Width = width, Height = height };
         window.Show();
-        Assert(Product.Repository.StartsWith("https://github.com/"));
+        Assert(Product.Repository.StartsWith("https://github.com/") && window.Icon != null);
         window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
         window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         Assert(window.CurrentPage == Screen.Mods);
@@ -74,9 +80,22 @@ foreach (var culture in new[] { "en", "ru" })
         foreach (var screen in Enum.GetValues<Screen>())
         {
             window.Navigate(screen);
-            Dispatcher.UIThread.RunJobs();
-            using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
-            frame.Save(Path.Combine(output, $"{culture}-{width}x{height}-screen-{(int)screen}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+            for (int tab = 0; tab == 0 || tab < Buttons(window, "tab").Count; tab++)
+            {
+                if (tab > 0) window.OpenTab(tab);
+                Dispatcher.UIThread.RunJobs();
+                using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
+                frame.Save(Path.Combine(output, $"{culture}-{width}x{height}-screen-{(int)screen}{(tab > 0 ? "-" + tab : "")}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                if (screen == Screen.Home) continue;
+                // Nothing to press may hide below the window's edge (#289), and an empty form needs no scrolling.
+                var inside = new Rect(0, 0, width, height);
+                foreach (var button in Buttons(window, "act").Concat(Buttons(window, "tab")))
+                    if (button.IsEffectivelyVisible && !inside.Contains(Place(button, window)))
+                        throw new Exception($"Out of sight: {button.Content}, {screen} {tab}, {culture} {width}x{height}");
+                Assert(screen == Screen.Log || Buttons(window, "primary").Count(b => b.IsEffectivelyVisible) == (screen == Screen.Versions || (screen, tab) == (Screen.Mods, 2) ? 0 : 1));
+                if (window.GetLogicalDescendants().OfType<LongPage>().SingleOrDefault() is { More.IsVisible: true })
+                    throw new Exception($"Does not fit: {screen} {tab}, {culture} {width}x{height}");
+            }
         }
         window.Close();
     }
@@ -160,6 +179,21 @@ foreach (var culture in new[] { "en", "ru" })
         Dispatcher.UIThread.RunJobs();
         using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
         frame.Save(Path.Combine(output, $"{culture}-notes.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        // Longer than the window: a button says so, goes down, and leaves at the end (#289).
+        window.Height = 590;
+        Dispatcher.UIThread.RunJobs();
+        var page = window.GetLogicalDescendants().OfType<LongPage>().Single();
+        Assert(page.More.IsVisible);
+        using var cut = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
+        cut.Save(Path.Combine(output, $"{culture}-notes-cut.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        for (int i = 0; i < 20 && page.More.IsVisible; i++)
+        {
+            var from = page.Scroll.Offset.Y;
+            page.More.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert(page.Scroll.Offset.Y > from);
+        }
+        Assert(!page.More.IsVisible);
         window.Close();
     }
 }
@@ -193,6 +227,25 @@ foreach (var culture in new[] { "en", "ru" })
     frame.Save(Path.Combine(output, "ru-language.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
     next.Close();
     Assert(next.ClosedForUpdates);
+    // The language button is in sight on the title screen and beside every page, and keeps the place (#289).
+    var third = new LauncherWindow(true) { Width = 900, Height = 590 };
+    third.Show();
+    foreach (var screen in Enum.GetValues<Screen>())
+    {
+        third.Navigate(screen);
+        Dispatcher.UIThread.RunJobs();
+        var button = Buttons(third, "language").Single(b => b.IsEffectivelyVisible);
+        Assert(new Rect(0, 0, 900, 590).Contains(Place(button, third)));
+        Assert(((Avalonia.Controls.MenuFlyout)button.Flyout!).Items.OfType<Avalonia.Controls.MenuItem>().Select(i => i.Header).SequenceEqual(["English", "Русский"]));
+    }
+    third.Navigate(Screen.Build);
+    third.OpenTab(2);
+    var english = (Avalonia.Controls.MenuItem)((Avalonia.Controls.MenuFlyout)Buttons(third, "language").First(b => b.IsEffectivelyVisible).Flyout!).Items[0]!;
+    opened = null;
+    english.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.MenuItem.ClickEvent));
+    Dispatcher.UIThread.RunJobs();
+    Assert(opened is { CurrentPage: Screen.Build } && Buttons(opened, "tab")[2].Classes.Contains("selected") && CultureInfo.CurrentUICulture.Name == "en");
+    opened!.Close();
     Strings.Use("");
 }
 CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
@@ -255,9 +308,13 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     Assert(window.CurrentPage == Screen.Saves && !task.IsCompleted);
     var stop = window.GetLogicalDescendants().OfType<Avalonia.Controls.Button>().Single(b => b.Content as string == Strings.T("Cancel"));
     Assert(stop.IsEffectivelyVisible && stop.IsEffectivelyEnabled);
+    // While a task runs the dock shows it instead of the page's actions.
+    Assert(!Buttons(window, "primary").Any(b => b.IsEffectivelyVisible) && window.GetLogicalDescendants().OfType<MoonPhase>().Single().IsEffectivelyVisible);
+    using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
+        frame.Save(Path.Combine(output, "busy.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
     stop.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
     Until(() => task.IsCompleted);
-    Assert(!stop.IsVisible);
+    Assert(!stop.IsVisible && Buttons(window, "primary").Count(b => b.IsEffectivelyVisible) == 1);
     window.Navigate(Screen.Home);
     Assert(window.CurrentPage == Screen.Home);
 
@@ -288,6 +345,7 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     clock.Restart();
     window.Height = 1000; // the whole page in the picture
     window.Navigate(Screen.Mods);
+    window.OpenTab(2);
     Until(() => Removers().Count == 2);
     using (var frame = window.CaptureRenderedFrame() ?? throw new Exception("Frame missing"))
         frame.Save(Path.Combine(output, "installed.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
@@ -375,13 +433,17 @@ File.Copy(Environment.ProcessPath!, s.Exe);
     window.Navigate(Screen.Build);
     Assert(s.Translation == "" && Shown("TranslationLeft"));
     Assert(!new Request(TaskKind.Build).Arguments(s).Contains("--translation"));
-    // The note follows the card field (#271).
+    // The note follows the card field (#271), which is on the next tab.
+    window.OpenTab(1);
     var sdField = window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBox>().Single(t => t.Text == scratch);
     sdField.Text = Path.Combine(scratch, "fake");
-    Dispatcher.UIThread.RunJobs();
+    Dispatcher.UIThread.RunJobs(); // the text event is queued
+    window.OpenTab(0);
     Assert(!Shown("TranslationLeft"));
-    sdField.Text = scratch;
-    Dispatcher.UIThread.RunJobs();
+    window.OpenTab(1);
+    window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBox>().Single(t => t.Text == s.Sd).Text = scratch;
+    Dispatcher.UIThread.RunJobs(); // the text event is queued
+    window.OpenTab(0);
     Assert(Shown("TranslationLeft") && s.Sd == scratch);
     Directory.Delete(bind, true);
     // The Builder does not start (#271): the choice stays and the reason is shown; the original can
@@ -655,5 +717,5 @@ if (args.Length > 1)
     try { await Builder.Run(s, new(TaskKind.Build), (_, _) => { }, default); Assert(false); }
     catch (InvalidDataException ex) { Console.WriteLine("Real Builder rejected fixture: " + ex.Message); }
 }
-Console.WriteLine("PASS • 7 screens in 2 languages and 3 sizes, motion and memory, Builder events, cancellation, SD staging and conflict, hardening");
+Console.WriteLine("PASS • 7 screens with their tabs in 2 languages and 3 sizes, actions in sight, motion and memory, Builder events, cancellation, SD staging and conflict, hardening");
 return 0;

@@ -12,56 +12,86 @@ namespace P3P3DS.Launcher;
 // The inner screens: the side rail, the page header, and the content of each page.
 internal sealed partial class LauncherWindow
 {
-    (Control, Control) BuildInner()
+    void BuildInner()
     {
         var mark = Look.Heading(T("Product"), 34);
         mark.LetterSpacing = -2;
         var tag = new Border
         {
-            Background = Look.Accent, Padding = new(8, 0, 8, 1), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(6, -4, 0, 0),
+            Background = Look.Moon, Padding = new(8, 0, 8, 1), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(6, -4, 0, 0),
             Child = new TextBlock { Text = T("Launcher").ToUpperInvariant(), FontSize = 11, FontWeight = FontWeight.Black, LetterSpacing = 3, Foreground = Look.Night }
         };
-        var brand = new StackPanel { Children = { mark, tag }, Margin = new(24, 24, 0, 28) };
+        var brand = new StackPanel { Children = { mark, tag }, Margin = new(24, 24, 0, 26) };
         brand.Cursor = new Cursor(StandardCursorType.Hand);
         brand.PointerPressed += (_, _) => Navigate(Screen.Home);
         for (int i = 0; i < Pages.Length; i++)
         {
             int id = i;
-            var icon = new PathIcon { Data = Geometry.Parse(Icons[i]), Width = 18, Height = 18 };
+            var icon = new PathIcon { Data = Geometry.Parse(Icons[i]), Width = 17, Height = 17 };
             var label = new TextBlock { Text = T(Pages[i]), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            var button = new Button { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = { icon, label } } };
+            var button = new Button { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 13, Children = { icon, label } } };
             button.Classes.Add("nav");
             Avalonia.Automation.AutomationProperties.SetName(button, T(Pages[i]));
             button.Click += (_, _) => Navigate((Screen)id);
             nav.Add(button);
             rail.Children.Add(button);
-            if (i == 0) rail.Children.Add(new Border { Height = 1, Background = Look.Rule, Margin = new(24, 8, 24, 8) });
+            if (i == 0) button.Margin = new(0, 0, 0, 14);
         }
-        var footer = Column(Text(T("Title"), 12.5, Look.Muted, true), Text(T("Version", Product.Version), 12.5, Look.Faint));
-        footer.Spacing = 2;
-        footer.Margin = new(28, 0, 0, 24);
+        var footer = Column(LanguageButton(), Text(T("Version", Product.Version), 12.5, Look.Faint));
+        footer.Margin = new(24, 0, 0, 22);
         footer.VerticalAlignment = VerticalAlignment.Bottom;
-        var side = new Grid { RowDefinitions = new("Auto,*,Auto"), Width = 232, Background = Look.Night, Children = { brand, rail, footer } };
+        var side = new Grid { RowDefinitions = new("Auto,*,Auto"), Width = 216, ClipToBounds = true, Background = Look.Night, Children = { brand, rail, footer } };
         Grid.SetRow(rail, 1); Grid.SetRow(footer, 2);
 
-        number.Foreground = Look.PageNumber;
-        number.Margin = new(0, -10, -10, 0);
-        number.VerticalAlignment = VerticalAlignment.Top;
-        subtitle.Margin = new(4, 2, 0, 0);
-        var titles = new StackPanel { Children = { section, subtitle }, VerticalAlignment = VerticalAlignment.Center };
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Margin = new(40, 24, 36, 6), Children = { number, titles } };
-        var strip = new Border { Padding = new(40, 12, 36, 14), MinHeight = 62, Child = Pair(status, cancel) };
-        var content = new Grid { RowDefinitions = new("Auto,*,Auto,Auto") };
-        Grid.SetRow(body, 1); Grid.SetRow(progress, 2); Grid.SetRow(strip, 3);
-        content.Children.Add(head); content.Children.Add(body); content.Children.Add(progress); content.Children.Add(strip);
-        var sheet = new Border { Background = Look.Navy, BorderBrush = Look.Line, BorderThickness = new(1, 0, 0, 0), Child = content };
+        section.LineHeight = 46; // room for the tails of small letters
+        subtitle.Margin = new(3, 0, 0, 0);
+        var head = new StackPanel { Margin = new(36, 16, 32, 0), Children = { section, subtitle } };
+        var tabs = new Border { BorderBrush = Look.Line, BorderThickness = new(0, 0, 0, 1), Margin = new(36, 12, 32, 0), Child = tabRow };
+        // The dock is outside the scrolled page: what a page can do is in sight at any window size.
+        Grid.SetColumn(status, 1); Grid.SetColumn(cancel, 2);
+        status.Margin = new(0, 0, 14, 0);
+        moon.Margin = new(0, 0, 14, 0);
+        moon.Bind(MoonPhase.ValueProperty, progress.GetObservable(ProgressBar.ValueProperty));
+        told.Children.AddRange([moon, status, cancel]);
+        status.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) RefreshDock(); };
+        progress.PropertyChanged += (_, e) => { if (e.Property == ProgressBar.ValueProperty) RefreshDock(); };
+        var dock = new Border { Background = Look.Dock, Padding = new(36, 14, 32, 16), MinHeight = 70, Child = Column(told, offered) };
+        var content = new Grid { RowDefinitions = new("Auto,Auto,*,Auto,Auto") };
+        Grid.SetRow(tabs, 1); Grid.SetRow(body, 2); Grid.SetRow(progress, 3); Grid.SetRow(dock, 4);
+        content.Children.AddRange([head, tabs, body, progress, dock]);
+        var sheet = new Border { Background = Look.Sheet, Child = content };
         inner.ColumnDefinitions = new("Auto,*");
         Grid.SetColumn(sheet, 1);
         inner.Children.Add(side);
         inner.Children.Add(sheet);
-        return (head, sheet);
     }
 
+    void RefreshDock()
+    {
+        told.IsVisible = job != null || status.Text?.Length > 0;
+        moon.IsVisible = job != null || progress.Value >= 1;
+        offered.IsVisible = job == null;
+    }
+
+    // Shows the open tab of the current page and its actions.
+    void ShowPage()
+    {
+        tabRow.Children.Clear();
+        var tabs = Tabs.GetValueOrDefault(CurrentPage, []);
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            int id = i;
+            var tab = new Button { Content = T(tabs[i]) };
+            tab.Classes.Add("tab");
+            tab.Classes.Set("selected", i == OpenedTab);
+            tab.Click += (_, _) => OpenTab(id);
+            tabRow.Children.Add(tab);
+        }
+        choice.Content = null;
+        actions.Children.Clear();
+        body.Content = Page();
+        RefreshDock();
+    }
 
     // A path field with Browse; a mod can be a folder or a .cpk, so it gets both buttons.
     Control Field(string label, string value, Action<string> change, Pick kind = Pick.Folder, string hint = "", bool orPack = false)
@@ -78,13 +108,9 @@ internal sealed partial class LauncherWindow
     {
         var stack = Column(children);
         stack.Spacing = 14;
-        var content = Column(Look.Caption(caption), stack);
+        var content = Column(Text(caption, 17, null, true), stack);
         content.Spacing = 12;
-        return new Border
-        {
-            Background = Look.Card, BorderBrush = Look.Accent, BorderThickness = new(2, 0, 0, 0),
-            Padding = new(22, 16, 22, 20), Child = content
-        };
+        return content;
     }
 
     async Task Choose(Pick kind, Action<string> set, string current = "")
@@ -122,7 +148,7 @@ internal sealed partial class LauncherWindow
     }
     static NumericUpDown Number(int value, int min, int max, Action<int> change)
     {
-        var input = new NumericUpDown { Minimum = min, Maximum = max, Value = value, Width = 132, FormatString = "0", MinHeight = 40 };
+        var input = new NumericUpDown { Minimum = min, Maximum = max, Value = value, Width = 132, FormatString = "0", MinHeight = 40, VerticalContentAlignment = VerticalAlignment.Center };
         input.ValueChanged += (_, _) => change((int)(input.Value ?? min));
         return input;
     }
@@ -141,6 +167,34 @@ internal sealed partial class LauncherWindow
         return picker;
     }
 
+    // The language in use, in its own name; a click lists the others. On the title screen and under
+    // the navigation, so somebody who cannot read this language finds it too (#289).
+    Button LanguageButton()
+    {
+        var globe = new PathIcon
+        {
+            Width = 15, Height = 15,
+            Data = Geometry.Parse("F0 M10 1 A9 9 0 1 0 10 19 A9 9 0 1 0 10 1 Z M10 2.6 C11.6 4.4 12.6 6.6 12.9 9.2 H7.1 C7.4 6.6 8.4 4.4 10 2.6 Z M7.3 3.1 C6.2 4.9 5.6 6.9 5.5 9.2 H2.7 A7.4 7.4 0 0 1 7.3 3.1 Z M12.7 3.1 A7.4 7.4 0 0 1 17.3 9.2 H14.5 C14.4 6.9 13.8 4.9 12.7 3.1 Z M2.7 10.8 H5.5 C5.6 13.1 6.2 15.1 7.3 16.9 A7.4 7.4 0 0 1 2.7 10.8 Z M7.1 10.8 H12.9 C12.6 13.4 11.6 15.6 10 17.4 C8.4 15.6 7.4 13.4 7.1 10.8 Z M14.5 10.8 H17.3 A7.4 7.4 0 0 1 12.7 16.9 C13.8 15.1 14.4 13.1 14.5 10.8 Z")
+        };
+        var languages = Strings.Languages();
+        var current = languages.FirstOrDefault(c => c.TwoLetterISOLanguageName == System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName) ?? languages[0];
+        var menu = new MenuFlyout { Placement = PlacementMode.TopEdgeAlignedLeft };
+        foreach (var culture in languages)
+        {
+            var item = new MenuItem { Header = Strings.Native(culture), FontWeight = culture == current ? FontWeight.Bold : FontWeight.Normal };
+            item.Click += (_, _) => { if (culture != current) Avalonia.Threading.Dispatcher.UIThread.Post(() => SwitchLanguage(culture.Name)); };
+            menu.Items.Add(item);
+        }
+        var button = ActionButton("", () => { }, "language");
+        var row = Row(globe, new TextBlock { Text = Strings.Native(current), VerticalAlignment = VerticalAlignment.Center });
+        row.Spacing = 8;
+        button.Content = row;
+        button.Flyout = menu;
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        Avalonia.Automation.AutomationProperties.SetName(button, T("LanguageSetting") + ": " + Strings.Native(current));
+        return button;
+    }
+
     // Rebuilds the window in another language, keeping the settings and a running update download.
     internal LauncherWindow? SwitchLanguage(string language)
     {
@@ -153,7 +207,8 @@ internal sealed partial class LauncherWindow
         {
             Width = Width, Height = Height, Position = Position, WindowStartupLocation = WindowStartupLocation.Manual, WindowState = WindowState
         };
-        next.Navigate(Screen.Settings);
+        open.CopyTo(next.open, 0);
+        next.Navigate(CurrentPage);
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = next;
         next.Show();
         swapping = true;
@@ -163,9 +218,9 @@ internal sealed partial class LauncherWindow
 
     // The game's language: the original or a fan translation the Builder knows. The list comes
     // from the Builder, so a new translation needs no launcher change.
-    Control TranslationCard()
+    Control TranslationField()
     {
-        var picker = new ComboBox { MinWidth = 320, MinHeight = 40 };
+        var picker = new ComboBox { MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Stretch };
         var folder = Field(T("TranslationFolder"), config.TranslationFolder, v => config.TranslationFolder = v);
         var page = ActionButton(T("TranslationPage"), () =>
         {
@@ -175,7 +230,10 @@ internal sealed partial class LauncherWindow
         var left = Note(T("TranslationLeft"));
         var trouble = Text("", 13, Look.Muted);
         trouble.IsVisible = false;
-        var details = Column(folder, help, page);
+        var details = Column(folder, help);
+        var choose = Pair(picker, page);
+        choose.ColumnSpacing = 0; // the button is not always there
+        page.Margin = new(14, 0, 0, 0);
         // Another Builder has its own list.
         var builder = config.Folder;
         if (translationsFrom != builder) translations = null;
@@ -210,9 +268,10 @@ internal sealed partial class LauncherWindow
             config.Translation = choices[picker.SelectedIndex].Id;
             Show();
         };
-        cardChanged = Show;
         if (translations == null) _ = Load();
-        return Card(T("TranslationSection"), picker, trouble, details, left);
+        var field = Column(Text(T("TranslationSection"), 13, Look.Muted, true), choose, trouble, details, left);
+        field.Spacing = 8;
+        return field;
 
         async Task Load()
         {
@@ -318,7 +377,15 @@ internal sealed partial class LauncherWindow
         return Pair(text, Row(raise, remove));
     }
 
-    Control SdField() => Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; cardChanged?.Invoke(); });
+    Control SdField(string label = "TargetFolder") => Field(T(label), config.Sd, v => config.Sd = v);
+
+    // Copying needs a finished build: says whether there is one.
+    Control BuiltGame()
+    {
+        bool built = File.Exists(config.Target);
+        return Text(built ? T("Built", config.Target, File.GetLastWriteTime(config.Target)) : T("NotBuilt"), 14, built ? Look.Moon : Look.Muted);
+    }
+
     Control ConsoleField()
     {
         var edit = new TextBox { Text = config.Console, PlaceholderText = "192.168.1.5:" + Product.FtpPort };
@@ -331,99 +398,115 @@ internal sealed partial class LauncherWindow
     Control PermitReplace() => Toggle(T("Replace"), replace, v => replace = v);
     static Control Note(string text) => Text(text, 13, Look.Muted);
 
+    // The form of the open tab. Its actions go to the dock; `overwrites` adds the permission to replace.
     Control Page()
     {
-        cardChanged = null;
         var page = Column();
         page.Spacing = 18;
-        page.Margin = new(40, 10, 36, 28);
-        void Add(params Control[] items) { foreach (var item in items) page.Children.Add(item); }
-        switch (CurrentPage)
+        page.Margin = new(36, 20, 32, 24);
+        void Form(params Control[] items) => page.Children.AddRange(items);
+        void Offer(bool overwrites, params Control[] buttons)
         {
-            case Screen.Build:
-                Add(Card(T("GameSection"), IsoField(), Field(T("Output"), config.Output, v => config.Output = v, Pick.Homebrew, config.Target)),
-                    Card(T("SdSection"), SdField(), Toggle(T("AlsoCopy"), config.CopyToSd, v => config.CopyToSd = v), PermitReplace()),
-                    TranslationCard(),
-                    Row(ActionButton(T("StartBuild"), () => _ = Run(new(TaskKind.Build, Replace: replace)), "primary"),
-                        ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true)),
-                        ActionButton(T("OpenFolder"), () => Shell.OpenFolder(Path.GetDirectoryName(config.Target) ?? ""))),
-                    Note(T("BuildHelp")),
-                    Card(T("ConsoleSection"), ConsoleField(), Note(T("ConsoleHelp")),
-                        Row(ActionButton(T("SendGame"), () => _ = SendToConsole()),
-                            ActionButton(T("GetFtpd"), () => Shell.OpenLink(Product.FtpdReleases)))));
+            choice.Content = overwrites ? PermitReplace() : null;
+            actions.Children.AddRange(buttons);
+        }
+        switch (CurrentPage, OpenedTab)
+        {
+            case (Screen.Build, 0):
+                Form(IsoField(), TranslationField(), Field(T("Output"), config.Output, v => config.Output = v, Pick.Homebrew, config.Target));
+                Offer(true, ActionButton(T("OpenFolder"), () => Shell.OpenFolder(Path.GetDirectoryName(config.Target) ?? "")),
+                    ActionButton(T("StartBuild"), () => _ = Run(new(TaskKind.Build, Replace: replace)), "primary"));
                 break;
-            case Screen.Mods:
-                installed = new StackPanel { Spacing = 12 };
+            case (Screen.Build, 1):
+                Form(BuiltGame(), SdField(), Note(T("SdHelp")), Toggle(T("AlsoCopy"), config.CopyToSd, v => config.CopyToSd = v));
+                Offer(true, ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true), "primary"));
+                break;
+            case (Screen.Build, _):
+                Form(BuiltGame(), ConsoleField(), Note(T("ConsoleHelp")), SdField("ConsoleFolder"), Note(T("ConsoleFolderHelp")));
+                Offer(true, ActionButton(T("GetFtpd"), () => Shell.OpenLink(Product.FtpdReleases)),
+                    ActionButton(T("SendGame"), () => _ = SendToConsole(), "primary"));
+                break;
+            case (Screen.Mods, 0):
+                Form(Field(T("ModSource"), mod, v => mod = v, orPack: true), IsoField(), SdField());
+                Offer(true, ActionButton(T("AddMod"), () => _ = Run(new(TaskKind.Mod, mod, Replace: replace)), "primary"));
+                break;
+            case (Screen.Mods, 1):
+                Form(Field(T("PackFolder"), pack, v => pack = v), SdField(),
+                    Pair(Text(T("Maximum"), 13, Look.Muted, true), Number(maxSize, Product.MinTextureSize, Product.MaxTextureSize, v => maxSize = v)));
+                Offer(true, ActionButton(T("ToolsFolder"), () => Shell.OpenFolder(Path.Combine(config.Folder, Product.ToolsFolder))),
+                    ActionButton(T("AddTextures"), () => _ = Run(new(TaskKind.Textures, pack, Replace: replace, Size: maxSize)), "primary"));
+                break;
+            case (Screen.Mods, _):
+                installed = new StackPanel { Spacing = 14 };
                 listing = ShowInstalled(installed);
-                var card = Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; listing = ShowInstalled(installed!); });
-                Add(Card(T("ModSection"), card, IsoField(), Field(T("ModSource"), mod, v => mod = v, orPack: true),
-                        ActionButton(T("AddMod"), () => _ = Run(new(TaskKind.Mod, mod, Replace: replace)), "primary")),
-                    Card(T("TextureSection"), Field(T("PackFolder"), pack, v => pack = v),
-                        Row(Number(maxSize, Product.MinTextureSize, Product.MaxTextureSize, v => maxSize = v), Text(T("Maximum"), 13, Look.Muted),
-                            ActionButton(T("AddTextures"), () => _ = Run(new(TaskKind.Textures, pack, Replace: replace, Size: maxSize))))),
-                    Card(T("InstalledSection"), installed),
-                    PermitReplace(), ActionButton(T("ToolsFolder"), () => Shell.OpenFolder(Path.Combine(config.Folder, Product.ToolsFolder))));
+                Form(Field(T("TargetFolder"), config.Sd, v => { config.Sd = v; listing = ShowInstalled(installed!); }), installed);
+                Offer(false, ActionButton(T("OpenFolder"), () => Shell.OpenFolder(config.Sd)));
                 break;
-            case Screen.Saves:
-                Add(Card(T("ImportSection"), SdField(), Field(T("ImportSource"), save, v => save = v),
-                        ActionButton(T("Import"), () => _ = Run(new(TaskKind.Import, save, Replace: replace)), "primary")),
-                    Card(T("ExportSection"), Field(T("ExportSource"), exported, v => exported = v),
-                        Field(T("ExportFolder"), destination, v => destination = v),
-                        ActionButton(T("Export"), () => _ = Run(new(TaskKind.Export, exported, destination, replace)))),
-                    PermitReplace(), Note(T("Backup")));
+            case (Screen.Saves, 0):
+                Form(Field(T("ImportSource"), save, v => save = v), SdField(), Note(T("Backup")));
+                Offer(true, ActionButton(T("Import"), () => _ = Run(new(TaskKind.Import, save, Replace: replace)), "primary"));
                 break;
-            case Screen.Versions:
+            case (Screen.Saves, _):
+                Form(Field(T("ExportSource"), exported, v => exported = v), Field(T("ExportFolder"), destination, v => destination = v), Note(T("Backup")));
+                Offer(true, ActionButton(T("Export"), () => _ = Run(new(TaskKind.Export, exported, destination, replace)), "primary"));
+                break;
+            case (Screen.Versions, _):
                 updateText = Text(updates.Status, 14, Look.Ink);
-                updateBar = new ProgressBar { Maximum = 100, Height = 3, MinHeight = 3 };
+                updateBar = new ProgressBar { Maximum = 100, Height = 4, MinHeight = 4 };
                 restartNow = ActionButton(T("RestartUpdate"), RestartToUpdate, "primary");
-                Add(Card(T("UpdateSection"), Text(T("Installed", Product.Version), 20, Look.Ink, true), updateText, updateBar,
-                        Row(restartNow, ActionButton(T("CheckUpdates"), () => _ = updates.Check()),
-                            ActionButton(T("Releases"), () => Shell.OpenLink(Product.Releases))),
+                Form(Card(T("Installed", Product.Version), updateText, updateBar,
                         Toggle(T("AutoUpdate"), config.AutoUpdate, v =>
                         {
                             config.AutoUpdate = v;
                             if (v) _ = updates.Check();
                         })),
                     Card(T("NotesFor", NotesVersion), Notes()));
+                Offer(false, ActionButton(T("Releases"), () => Shell.OpenLink(Product.Releases)),
+                    ActionButton(T("CheckUpdates"), () => _ = updates.Check()), restartNow);
                 fresh = false;
                 RefreshUpdates();
                 break;
-            case Screen.Log:
+            case (Screen.Log, _):
                 var log = new TextBox
                 {
                     IsReadOnly = true,
                     AcceptsReturn = true,
                     TextWrapping = TextWrapping.Wrap,
-                    Height = 360,
                     FontSize = 12.5,
                     FontFamily = Look.Mono,
                     Padding = new(14, 10),
                     VerticalContentAlignment = VerticalAlignment.Top
                 };
                 logText = log;
-                Add(Card(T("LogFile"), Note(Settings.Log), log,
-                    Row(ActionButton(T("Refresh"), () => Navigate(Screen.Log)), ActionButton(T("OpenFolder"), () => Shell.OpenFolder(Settings.Data)))));
+                var file = Note(Settings.Log);
+                file.VerticalAlignment = VerticalAlignment.Top;
+                Offer(false, ActionButton(T("OpenFolder"), () => Shell.OpenFolder(Settings.Data)), ActionButton(T("Refresh"), () => Navigate(Screen.Log)));
                 ShowLog();
+                // The text has its own scroll bar and takes the height there is.
+                Grid.SetRow(log, 1);
+                return new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 10, Margin = new(36, 16, 32, 20), Children = { file, log } };
+            case (Screen.Settings, 0):
+                Form(Pair(Text(T("LanguageSetting"), 14, null, true), LanguagePicker()), Toggle(T("MotionSetting"), config.Motion, v =>
+                {
+                    config.Motion = v;
+                    Motion.Enabled = v && !preview;
+                }));
+                Offer(false, SaveSettings());
                 break;
-            case Screen.Settings:
-                Add(Card(T("BuilderSection"), Field(T("BuilderPath"), config.BuilderFolder, v => config.BuilderFolder = v, hint: AppContext.BaseDirectory),
-                        Field(T("ToolsName"), config.Tools, v => config.Tools = v, hint: T("Automatic")),
-                        Field(T("Work"), config.Work, v => config.Work = v, hint: config.Cache),
-                        Pair(Text(T("Jobs"), 13, Look.Muted, true), Number(config.Jobs, 0, Product.MaxJobs, v => config.Jobs = v))),
-                    Card(T("Interface"), Pair(Text(T("LanguageSetting"), 13, Look.Muted, true), LanguagePicker()), Toggle(T("MotionSetting"), config.Motion, v =>
-                    {
-                        config.Motion = v;
-                        Motion.Enabled = v && !preview;
-                    })),
-                    Row(ActionButton(T("Save"), () => { config.Save(); Done(T("Saved")); }, "primary"),
-                        ActionButton(T("GetTools"), () => Shell.OpenLink(Product.DevkitProGuide))));
+            case (Screen.Settings, _):
+                Form(Field(T("BuilderPath"), config.BuilderFolder, v => config.BuilderFolder = v, hint: AppContext.BaseDirectory),
+                    Field(T("ToolsName"), config.Tools, v => config.Tools = v, hint: T("Automatic")),
+                    Field(T("Work"), config.Work, v => config.Work = v, hint: config.Cache),
+                    Pair(Text(T("Jobs"), 13, Look.Muted, true), Number(config.Jobs, 0, Product.MaxJobs, v => config.Jobs = v)));
+                Offer(false, ActionButton(T("GetTools"), () => Shell.OpenLink(Product.DevkitProGuide)), SaveSettings());
                 break;
         }
-        page.IsEnabled = job == null || CurrentPage == Screen.Log;
+        page.IsEnabled = job == null;
         // Fill the width up to a readable maximum, anchored left.
         var column = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star) { MaxWidth = 1036 }, new ColumnDefinition(GridLength.Auto) } };
         column.Children.Add(page);
-        return new ScrollViewer { Content = column };
+        return new LongPage(column);
     }
 
+    Button SaveSettings() => ActionButton(T("Save"), () => { config.Save(); Done(T("Saved")); }, "primary");
 }

@@ -17,7 +17,12 @@
          halves the download. Builds keep the JIT; the analyzers still flag AOT-unsafe code. -->
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Size</OptimizationPreference>
+    <!-- Drawn by make_icon.py from icon.svg. -->
+    <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="icon.ico" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />

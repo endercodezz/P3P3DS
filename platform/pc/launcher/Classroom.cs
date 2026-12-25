@@ -180,7 +180,7 @@ internal sealed partial class Classroom : Control
                 EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
                 GradientStops =
                 {
-                    new(Color.Parse("#071552"), 0), new(Color.Parse("#0E3FA6"), .26), new(Color.Parse("#2C86E6"), .44),
+                    new(Color.Parse("#0A1660"), 0), new(Color.Parse("#2C46B8"), .2), new(Color.Parse("#E07AAE"), .44),
                     new(Color.Parse("#0A2A6E"), .47), new(Color.Parse("#061848"), .62)
                 }
             }, null, new Rect(0, 0, W, H));
@@ -193,33 +193,33 @@ internal sealed partial class Classroom : Control
             // The moon: halo, lit disc, soft maria. No texture noise.
             dc.DrawEllipse(new RadialGradientBrush
             {
-                GradientStops = { new(Color.Parse("#7058D8FF"), .48), new(Color.Parse("#2A3FA8FF"), .7), new(Color.Parse("#003FA8FF"), 1) }
+                GradientStops = { new(Color.Parse("#70FFC2A2"), .48), new(Color.Parse("#2AF48586"), .7), new(Color.Parse("#00F48586"), 1) }
             }, null, Moon, MoonRadius * 1.9, MoonRadius * 1.9);
             dc.DrawEllipse(new RadialGradientBrush
             {
                 Center = new RelativePoint(.42, .38, RelativeUnit.Relative),
                 GradientOrigin = new RelativePoint(.42, .38, RelativeUnit.Relative),
-                GradientStops = { new(Color.Parse("#F6FEFF"), 0), new(Color.Parse("#DDF6FF"), .6), new(Color.Parse("#A9E2FF"), 1) }
+                GradientStops = { new(Color.Parse("#FFF8E8"), 0), new(Color.Parse("#FFF0D6"), .6), new(Color.Parse("#FFD8B5"), 1) }
             }, null, Moon, MoonRadius, MoonRadius);
             using (dc.PushGeometryClip(new EllipseGeometry(new Rect(Moon.X - MoonRadius, Moon.Y - MoonRadius, MoonRadius * 2, MoonRadius * 2))))
             {
                 foreach (var (x, y, rx, ry, a) in new[] {
-                    (-70.0, 40.0, 62.0, 44.0, "1C7FB8E0"), (30, 95, 78, 50, "187FB8E0"), (95, 20, 40, 34, "1A7FB8E0"),
-                    (-120, 120, 46, 30, "167FB8E0"), (-15, 150, 34, 22, "1C6FA8D8"), (120, 110, 30, 26, "146FA8D8") })
+                    (-70.0, 40.0, 62.0, 44.0, "1CF99E91"), (30, 95, 78, 50, "18F99E91"), (95, 20, 40, 34, "1AF99E91"),
+                    (-120, 120, 46, 30, "16F99E91"), (-15, 150, 34, 22, "1CF48686"), (120, 110, 30, 26, "14F48686") })
                     dc.DrawEllipse(B("#" + a), null, new Point(Moon.X + x, Moon.Y + y), rx, ry);
                 dc.DrawEllipse(null, new Pen(B("#50FFFFFF"), 6), Moon, MoonRadius - 3, MoonRadius - 3);
             }
             // Cloud banks lit from above.
-            Fill(Falloff("#6CAAF4", "#3C70C4"), Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V300 H0 Z"));
-            Fill(Falloff("#B4E2FF", "#5F97DC"), Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V250 Q700 236 650 248 Q612 222 560 236 Q500 216 448 250 Q410 224 350 236 Q318 206 270 224 Q230 194 182 216 Q130 198 94 230 Q40 216 0 246 Z"));
-            Fill(Falloff("#4480DE", "#2A57AC"), Points("M0 270 Q50 240 110 258 Q160 236 214 256 Q270 236 320 262 Q380 244 430 266 Q490 248 540 270 Q600 256 650 276 L760 286 V320 H0 Z"));
-            Fill(Falloff("#2C60C6", "#1E4797"), Points("M0 296 Q70 276 140 292 Q210 276 280 296 Q350 280 420 298 Q500 284 580 302 L760 306 V330 H0 Z"));
+            Fill(Falloff("#E98BB6", "#8A62C0"), Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V300 H0 Z"));
+            Fill(Falloff("#FFD3D2", "#C98AD0"), Points("M0 236 Q40 206 92 220 Q128 186 180 206 Q228 182 270 214 Q318 196 352 226 Q410 214 446 240 Q500 206 560 226 Q620 214 660 242 L760 262 V250 Q700 236 650 248 Q612 222 560 236 Q500 216 448 250 Q410 224 350 236 Q318 206 270 224 Q230 194 182 216 Q130 198 94 230 Q40 216 0 246 Z"));
+            Fill(Falloff("#B667B4", "#5B4FAE"), Points("M0 270 Q50 240 110 258 Q160 236 214 256 Q270 236 320 262 Q380 244 430 266 Q490 248 540 270 Q600 256 650 276 L760 286 V320 H0 Z"));
+            Fill(Falloff("#6C54B8", "#3A4BA4"), Points("M0 296 Q70 276 140 292 Q210 276 280 296 Q350 280 420 298 Q500 284 580 302 L760 306 V330 H0 Z"));
             // Sea under the horizon, with the moon's path on the water.
             for (int i = 0; i < 46; i++)
             {
                 double y = 334 + i * 2.2, spread = 18 + i * 1.8;
                 double x = Moon.X + (rnd.NextDouble() - .5) * spread * 2;
-                dc.DrawLine(new Pen(B(i % 3 == 0 ? "#A0E8FFFF" : "#5C9FE0FF"), 1.2), new Point(x - 6 - i * .3, y), new Point(x + 6 + i * .3, y));
+                dc.DrawLine(new Pen(B(i % 3 == 0 ? "#A0FFF6E4" : "#5CFFD4B2"), 1.2), new Point(x - 6 - i * .3, y), new Point(x + 6 + i * .3, y));
             }
             // Island skyline on the horizon, with a few lit windows.
             double bx = 0;

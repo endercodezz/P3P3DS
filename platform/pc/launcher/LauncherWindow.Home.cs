@@ -14,7 +14,7 @@ namespace P3P3DS.Launcher;
 // The title screen: the big menu over the classroom, the quick-start card and the key strip.
 internal sealed partial class LauncherWindow
 {
-    (Control, Control, Control) BuildHome()
+    (Control, Control) BuildHome()
     {
         var canvas = new Canvas { Width = MenuWidth, Height = MenuHeight };
         void At(Control c, double x, double y)
@@ -29,7 +29,7 @@ internal sealed partial class LauncherWindow
         word.LetterSpacing = 5;
         var version = Text(T("Version", Product.Version), 16, Look.Night, true);
         var band = Pair(word, version);
-        var stamp = Column(mark, new Border { Background = Look.Accent, Padding = new(12, 1, 12, 2), Margin = new(14, 0, 14, 0), Child = band });
+        var stamp = Column(mark, new Border { Background = Look.Moon, Padding = new(12, 1, 12, 2), Margin = new(14, 0, 14, 0), Child = band });
         stamp.Spacing = -6;
         stamp.RenderTransform = new MatrixTransform(new Matrix(1, -.07, -.1, 1, 0, 0));
         var brand = new Border { Child = stamp };
@@ -48,7 +48,7 @@ internal sealed partial class LauncherWindow
         At(bar, 0, 0);
         bar.Child = new Avalonia.Controls.Shapes.Path
         {
-            Data = Geometry.Parse("M0 0 L16 9 L0 18 Z"), Fill = Look.Accent,
+            Data = Geometry.Parse("M0 0 L16 9 L0 18 Z"), Fill = Look.Night,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(26, 0, 0, 0)
         };
         for (int i = 1; i < Pages.Length; i++)
@@ -86,7 +86,7 @@ internal sealed partial class LauncherWindow
         Control KeyHint(string key, string instruction, Action? action = null)
         {
             var keycap = Text(T(key), 13, Look.Night, true);
-            var result = Row(new Border { Background = Look.Ink, Child = keycap, Padding = new(7, 1), CornerRadius = new(3) },
+            var result = Row(new Border { Background = Look.Ink, Child = keycap, Padding = new(7, 3), CornerRadius = new(4), VerticalAlignment = VerticalAlignment.Center },
                 Text(T(instruction), 15, null, true));
             result.Spacing = 8;
             if (action != null)
@@ -105,6 +105,7 @@ internal sealed partial class LauncherWindow
         updateNow.FontSize = 13;
         updateNow.IsVisible = false;
         keys.Children.Insert(0, updateNow);
+        keys.Children.Insert(0, LanguageButton());
         var strip = new Border
         {
             Background = Look.Strip, Padding = new(32, 0), Height = 48,
@@ -114,7 +115,7 @@ internal sealed partial class LauncherWindow
         Grid.SetRow(strip, 1);
         home.Children.Add(view);
         home.Children.Add(strip);
-        return (brand, cardBody.Parent as Control ?? cardBody, strip);
+        return (brand, cardBody.Parent as Control ?? cardBody);
     }
 
     // The practical part of the title screen: what is selected and the next step.
@@ -122,11 +123,10 @@ internal sealed partial class LauncherWindow
     {
         var back = new Border
         {
-            Background = Look.Panel, BorderBrush = Look.Line, BorderThickness = new(1), CornerRadius = new(3), Margin = new(10, 0, 40, 0)
+            Background = Look.Panel, BorderBrush = Look.Line, BorderThickness = new(1), CornerRadius = new(8), Margin = new(10, 0, 40, 0)
         };
-        var accent = new Border { Background = Look.Accent, Width = 3, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(10, 0, 0, 0) };
         cardBody.Margin = new(32, 14, 60, 14);
-        var host = new Panel { Width = MenuWidth, Height = CardHeight, Children = { back, accent, cardBody } };
+        var host = new Panel { Width = MenuWidth, Height = CardHeight, Children = { back, cardBody } };
         RefreshCard();
         return host;
     }
@@ -135,7 +135,7 @@ internal sealed partial class LauncherWindow
     {
         static Control Chip(string label, string value, bool ok)
         {
-            var dot = new Ellipse { Width = 7, Height = 7, Fill = ok ? Look.Mint : Look.Faint, VerticalAlignment = VerticalAlignment.Center };
+            var dot = new Ellipse { Width = 7, Height = 7, Fill = ok ? Look.Moon : Look.Faint, VerticalAlignment = VerticalAlignment.Center };
             var text = Text(label + "  ", 12.5, Look.Muted, true);
             var name = Text(value, 12.5, ok ? Look.Ink : Look.Faint);
             name.TextWrapping = TextWrapping.NoWrap;
@@ -177,7 +177,7 @@ internal sealed partial class LauncherWindow
         for (int i = 0; i < choices.Count; i++)
         {
             bool active = i == selected - 1;
-            labels[i].Foreground = active ? Look.Accent : Look.Ink;
+            labels[i].Foreground = active ? Look.Night : Look.Ink;
             labels[i].Opacity = active ? 1 : .9;
             labels[i].RenderTransform = TransformOperations.Parse(active ? "translateX(-16px)" : "translateX(0px)");
         }

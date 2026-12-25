@@ -10,7 +10,7 @@ One section per version, newest first. `release.yml` publishes the section of th
 The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.4.2 is available" means this launcher. Download and install it once from the table above, choose your ISO and build again; from then on the launcher updates itself. Saves on the SD card stay where they are.
 
 ### New
-- Pages for building, mods, saves, updates, the log and settings, in English and Russian
+- Pages for building, mods, saves, updates, the log and settings, in English and Russian. Every action is in the bar at the bottom of its page, in sight at any window size ([#289](https://github.com/endercodezz/P3P3DS/issues/289))
 - Choose the game language: build with a fan translation, so far Russian 0.8.3 ([#180](https://github.com/endercodezz/P3P3DS/issues/180))
 - Changing the language, and many launcher updates, rebuild the game in seconds instead of minutes ([#47](https://github.com/endercodezz/P3P3DS/issues/47))
 - The launcher updates itself from these releases
