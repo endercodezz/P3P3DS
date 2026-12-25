@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Release 0.5.0 prepared (#293, 2026-12-25)
+
+- The next release is 0.5.0; 0.4.2 in the entries below was never published. `platform/pc/builder/builder.rc` is the only place with the number: the Builder, the launcher and `release.yml` read it there.
+- [VERIFIED] `tests/test_release_files.py` finds the release text of 0.5.0; the launcher and the Builder built from this commit name 0.5.0.
+- Next: the dry run of `release.yml` on `master`, then the tag.
+
 ## Launcher: second review (#291, 2026-12-25)
 
 - **SD card.** *Copy to SD card* compared only an `.iso` of the same name, so an image under another name got a second one beside it, and the console starts whichever it finds first (`platform/3ds/main.cpp`, `find_iso`). The card is now treated like the console over Wi-Fi: the same image under any name stays, another one is replaced where it is, with permission.

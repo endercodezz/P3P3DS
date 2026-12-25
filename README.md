@@ -31,7 +31,7 @@ You need:
 
 ### With the P3P3DS Launcher (beta)
 
-The launcher comes with 0.4.2 and replaces the Builder's window. Releases up to 0.4.1 hold the Builder instead: unpack its archive and run `P3P3DS-Builder`.
+The launcher comes with 0.5.0 and replaces the Builder's window. Releases up to 0.4.1 hold the Builder instead: unpack its archive and run `P3P3DS-Builder`.
 
 1. Download the launcher from [Releases](https://github.com/endercodezz/P3P3DS/releases):
    - Windows: `P3P3DS.Launcher-win-x64-Setup.exe`, or the `Portable.zip`;
