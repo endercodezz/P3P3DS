@@ -64,7 +64,7 @@
   <data name="LaunchError" xml:space="preserve"><value>Не удалось запустить Builder.</value></data>
   <data name="NeedCard" xml:space="preserve"><value>Выберите подключённую SD-карту.</value></data>
   <data name="NeedIso" xml:space="preserve"><value>Выберите оригинальный ISO.</value></data>
-  <data name="NeedBuild" xml:space="preserve"><value>Сначала соберите .3dsx.</value></data>
+  <data name="NeedBuild" xml:space="preserve"><value>Соберите игру или выберите готовый файл .3dsx.</value></data>
   <data name="Conflict" xml:space="preserve"><value>{0} уже есть. Чтобы перезаписать, включите «Заменить, если уже есть».</value></data>
   <data name="Title" xml:space="preserve"><value>P3P3DS Launcher Beta</value></data>
   <data name="Home" xml:space="preserve"><value>Главное меню</value></data>
@@ -103,7 +103,7 @@
   <data name="ChooseSd" xml:space="preserve"><value>Выбрать SD-карту</value></data>
   <data name="ModSection" xml:space="preserve"><value>Мод или перевод</value></data>
   <data name="ConsoleAddress" xml:space="preserve"><value>Адрес консоли  /  его показывает ftpd</value></data>
-  <data name="ConsoleHelp" xml:space="preserve"><value>Запустите ftpd на консоли в той же сети Wi-Fi, что и компьютер. Образ игры отправляется один раз: по Wi-Fi это долго, на SD-карту скопировать быстрее.</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Запустите ftpd на консоли в той же сети Wi-Fi. Образ отправляется один раз: по Wi-Fi это долго, на SD-карту скопировать быстрее.</value></data>
   <data name="SendGame" xml:space="preserve"><value>Отправить на консоль</value></data>
   <data name="GetFtpd" xml:space="preserve"><value>Скачать ftpd</value></data>
   <data name="Sending" xml:space="preserve"><value>Отправка на консоль…</value></data>
@@ -170,9 +170,13 @@
   <data name="ConsoleTab" xml:space="preserve"><value>На консоль по Wi-Fi</value></data>
   <data name="InstalledTab" xml:space="preserve"><value>Установлено</value></data>
   <data name="MoreBelow" xml:space="preserve"><value>Ниже есть ещё</value></data>
-  <data name="Built" xml:space="preserve"><value>Готово к копированию: {0}, собрано {1:g}</value></data>
-  <data name="NotBuilt" xml:space="preserve"><value>Игра ещё не собрана. Начните с первой вкладки.</value></data>
+  <data name="Built" xml:space="preserve"><value>Эта сборка от {0:g}.</value></data>
+  <data name="NotBuilt" xml:space="preserve"><value>Соберите игру на первой вкладке или выберите готовый файл .3dsx.</value></data>
   <data name="SdHelp" xml:space="preserve"><value>Копирует собранную игру и её ISO. Если такой же ISO уже есть на карте, он не копируется повторно.</value></data>
-  <data name="ConsoleFolder" xml:space="preserve"><value>SD-карта или папка с модами, текстурами и переводом</value></data>
-  <data name="ConsoleFolderHelp" xml:space="preserve"><value>Необязательно. Изменившиеся файлы отправятся вместе с игрой.</value></data>
+  <data name="ConsoleFolder" xml:space="preserve"><value>SD-карта или папка с модами, текстурами и переводом  /  необязательно</value></data>
+  <data name="NoSuchBuild" xml:space="preserve"><value>По этому пути нет файла .3dsx.</value></data>
+  <data name="ReadyBuild" xml:space="preserve"><value>Готовая сборка  /  .3dsx</value></data>
+  <data name="KeepImage" xml:space="preserve"><value>Образ уже на консоли, не отправлять</value></data>
+  <data name="NoConsoleImage" xml:space="preserve"><value>На консоли нет файла .iso в /p3p3ds/. Выберите образ и разрешите его отправить.</value></data>
+  <data name="OtherImage" xml:space="preserve"><value>На консоли другой образ: {0}. Чтобы оставить его, отметьте «Образ уже на консоли», чтобы перезаписать, «Заменить, если уже есть».</value></data>
 </root>

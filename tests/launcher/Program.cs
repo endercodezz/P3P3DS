@@ -238,6 +238,11 @@ foreach (var culture in new[] { "en", "ru" })
         Assert(new Rect(0, 0, 900, 590).Contains(Place(button, third)));
         Assert(((Avalonia.Controls.MenuFlyout)button.Flyout!).Items.OfType<Avalonia.Controls.MenuItem>().Select(i => i.Header).SequenceEqual(["English", "Русский"]));
     }
+    // What was typed into the pages without a setting stays too.
+    third.Navigate(Screen.Saves);
+    Dispatcher.UIThread.RunJobs();
+    third.GetLogicalDescendants().OfType<Avalonia.Controls.TextBox>().First().Text = "typed source";
+    Dispatcher.UIThread.RunJobs();
     third.Navigate(Screen.Build);
     third.OpenTab(2);
     var english = (Avalonia.Controls.MenuItem)((Avalonia.Controls.MenuFlyout)Buttons(third, "language").First(b => b.IsEffectivelyVisible).Flyout!).Items[0]!;
@@ -245,7 +250,24 @@ foreach (var culture in new[] { "en", "ru" })
     english.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.MenuItem.ClickEvent));
     Dispatcher.UIThread.RunJobs();
     Assert(opened is { CurrentPage: Screen.Build } && Buttons(opened, "tab")[2].Classes.Contains("selected") && CultureInfo.CurrentUICulture.Name == "en");
-    opened!.Close();
+    opened!.Navigate(Screen.Saves);
+    Dispatcher.UIThread.RunJobs();
+    Assert(opened.GetLogicalDescendants().OfType<Avalonia.Controls.TextBox>().First().Text == "typed source");
+    // Escape in an open list closes the list, not the page.
+    opened.Navigate(Screen.Settings);
+    Dispatcher.UIThread.RunJobs();
+    var list = opened.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
+    list.Focus();
+    list.IsDropDownOpen = true;
+    Dispatcher.UIThread.RunJobs();
+    opened.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+    Assert(!list.IsDropDownOpen && opened.CurrentPage == Screen.Settings);
+    // A tab opened from the keyboard keeps the focus.
+    Buttons(opened, "tab")[1].Focus();
+    opened.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+    Dispatcher.UIThread.RunJobs();
+    Assert(Buttons(opened, "tab")[1] is { IsFocused: true } reached && reached.Classes.Contains("selected"));
+    opened.Close();
     Strings.Use("");
 }
 CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
@@ -527,16 +549,16 @@ File.WriteAllText(s.Target, "build");
     var homebrew = Path.Combine(s.Sd, "3ds", "p3p3ds.3dsx");
     var image = Path.Combine(s.Sd, "p3p3ds", "test image.iso");
     var steps = new List<double>();
-    Assert(await Builder.NeedsImage(s, false, _ => { }, default));
-    await Builder.Install(s, true, steps.Add, default);
+    Assert(await Builder.NeedsImage(s, false, _ => { }, default) == image);
+    await Builder.Install(s, image, steps.Add, default);
     Assert(File.ReadAllText(homebrew) == "build" && File.ReadAllText(image) == "test");
     Assert(steps.Count == 2 && steps[^1] == 1 && steps.SequenceEqual(steps.Order()));
-    Assert(!await Builder.NeedsImage(s, false, _ => Assert(false), default)); // same time: not read
+    Assert(await Builder.NeedsImage(s, false, _ => Assert(false), default) == null); // same time: not read
     File.SetLastWriteTimeUtc(image, DateTime.UtcNow.AddDays(-1));
     steps.Clear();
-    Assert(!await Builder.NeedsImage(s, false, steps.Add, default) && steps.SequenceEqual([1.0])); // compared
+    Assert(await Builder.NeedsImage(s, false, steps.Add, default) == null && steps.SequenceEqual([1.0])); // compared
     File.WriteAllText(s.Target, "rebuild");
-    await Builder.Install(s, false, _ => { }, default);
+    await Builder.Install(s, null, _ => { }, default);
     Assert(File.ReadAllText(homebrew) == "rebuild");
     foreach (var other in new[] { "tEst", "longer" })
     {
@@ -544,13 +566,32 @@ File.WriteAllText(s.Target, "build");
         File.SetLastWriteTimeUtc(image, DateTime.UtcNow.AddDays(-1));
         try { await Builder.NeedsImage(s, false, _ => { }, default); Assert(false); }
         catch (IOException) { }
-        Assert(await Builder.NeedsImage(s, true, _ => { }, default));
+        Assert(await Builder.NeedsImage(s, true, _ => { }, default) == image);
     }
+    // The console starts any .iso: another name on the card is the same image, or the one to replace.
+    var renamed = Path.Combine(s.Sd, "p3p3ds", "renamed.iso");
+    File.Move(image, renamed);
+    try { await Builder.NeedsImage(s, false, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("Conflict", renamed)); }
+    await Builder.Install(s, await Builder.NeedsImage(s, true, _ => { }, default), _ => { }, default);
+    Assert(File.ReadAllText(renamed) == "test" && !File.Exists(image));
+    Assert(await Builder.NeedsImage(s, false, _ => { }, default) == null);
+    File.Delete(renamed);
+    File.WriteAllText(image, "longer");
+    // A finished build chosen by hand is what is copied (#291); one that is gone is refused.
+    s.Ready = Path.Combine(scratch, "older.3dsx");
+    try { await Builder.Install(s, null, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("NeedBuild")); }
+    File.WriteAllText(s.Ready, "chosen");
+    await Builder.Install(s, null, _ => { }, default);
+    Assert(File.ReadAllText(homebrew) == "chosen" && File.ReadAllText(s.Target) == "rebuild");
+    Assert(!string.Join('|', new Request(TaskKind.Build).Arguments(s)).Contains("older.3dsx")); // never the output of a build
+    s.Ready = "";
     using var stop = new CancellationTokenSource();
-    try { await Builder.Install(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
+    try { await Builder.Install(s, image, _ => stop.Cancel(), stop.Token); Assert(false); }
     catch (OperationCanceledException) { }
     Assert(File.ReadAllText(image) == "longer" && Directory.GetFiles(s.Sd, "*.partial", SearchOption.AllDirectories).Length == 0);
-    await Builder.Install(s, true, _ => { }, default);
+    await Builder.Install(s, image, _ => { }, default);
     Assert(File.ReadAllText(image) == "test");
 }
 // The console over FTP (#245), against a stand-in that answers like ftpd.
@@ -572,14 +613,57 @@ File.WriteAllText(s.Target, "build");
     File.WriteAllText(s.Target, "second");
     await Ftp.SendGame(s, false, _ => { }, default);
     Assert(console.Text(game) == "second" && console.Uploads(disc) == 1); // the image stays
+    s.Ready = Path.Combine(scratch, "older.3dsx");
+    await Ftp.SendGame(s, false, _ => { }, default);
+    Assert(console.Text(game) == "chosen" && File.ReadAllText(s.Target) == "second");
+    s.Ready = "";
     File.WriteAllText(s.Iso, "another image");
     try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
     catch (IOException) { }
-    Assert(console.Text(disc) == "the image" && console.Uploads(game) == 2); // refused before anything is sent
+    Assert(console.Text(disc) == "the image" && console.Uploads(game) == 3); // refused before anything is sent
+    // The image on the console stays when the user says so, or has none here (#291).
+    int games = console.Uploads(game);
+    s.KeepImage = true;
+    await Ftp.SendGame(s, true, _ => { }, default);
+    s.KeepImage = false;
+    var iso = s.Iso;
+    s.Iso = "";
+    await Ftp.SendGame(s, false, _ => { }, default);
+    Assert(console.Text(disc) == "the image" && console.Uploads(disc) == 1 && console.Uploads(game) == games + 2);
+    // The console starts any .iso: the same image under another name is not sent again, and
+    // another one takes its place instead of lying beside it.
+    s.Iso = Path.Combine(scratch, "renamed.iso");
+    File.WriteAllText(s.Iso, "the image");
+    await Ftp.SendGame(s, false, _ => { }, default);
+    File.WriteAllText(s.Iso, "another");
+    try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
+    catch (IOException ex) { Assert(ex.Message == Strings.T("OtherImage", disc)); }
+    Assert(console.Files.Count == 2 && console.Uploads(disc) == 1);
+    await Ftp.SendGame(s, true, _ => { }, default);
+    Assert(console.Text(disc) == "another" && console.Files.Count == 2);
+    using (var empty = new FakeFtpd())
+    {
+        (s.Console, s.KeepImage) = (empty.Address, true);
+        try { await Ftp.SendGame(s, false, _ => { }, default); Assert(false); }
+        catch (IOException ex) { Assert(ex.Message == Strings.T("NoConsoleImage") && empty.Files.Count == 0); }
+        (s.Console, s.KeepImage) = (console.Address, false);
+    }
+    console.Files[disc] = "the image"u8.ToArray();
+    s.Iso = iso;
     using (var stop = new CancellationTokenSource())
         try { await Ftp.SendGame(s, true, _ => stop.Cancel(), stop.Token); Assert(false); }
         catch (OperationCanceledException) { }
     Assert(console.Text(disc) == "the image" && console.Files.Count == 2 && !console.Interrupted); // no partial file left
+    // Cancelled while the old image goes: the new one still takes its place.
+    using (var stop = new CancellationTokenSource())
+    {
+        console.Deleted = path => { if (path == disc) stop.Cancel(); };
+        try { await Ftp.SendGame(s, true, _ => { }, stop.Token); Assert(false); }
+        catch (OperationCanceledException) { }
+        console.Deleted = null;
+    }
+    Assert(console.Files.TryGetValue(disc, out var whole) && whole.SequenceEqual("another image"u8.ToArray()) && console.Files.Count == 2);
+    console.Files[disc] = "the image"u8.ToArray();
     console.Lose = 1; // a full card: the file arrives short
     try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
     catch (IOException) { }

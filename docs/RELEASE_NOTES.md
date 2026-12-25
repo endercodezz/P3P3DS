@@ -15,9 +15,10 @@ The Builder (0.4.1 and older) does not update itself, and its notice "Builder 0.
 - Changing the language, and many launcher updates, rebuild the game in seconds instead of minutes ([#47](https://github.com/endercodezz/P3P3DS/issues/47))
 - The launcher updates itself from these releases
 - Send the game to the console over Wi-Fi with [ftpd](https://github.com/mtheall/ftpd) (experimental)
+- Copy or send a `.3dsx` you built earlier ([#291](https://github.com/endercodezz/P3P3DS/issues/291))
 - See what mods and texture packs are on the SD card, and remove them
 - Any task can be cancelled; the log can be read while it runs
-- The SD card is checked before the build, and an identical ISO is not copied again
+- The SD card is checked before the build, and an identical ISO is not copied again, whatever its name on the card
 - Damaged texture packs are refused with a list of what is wrong ([#250](https://github.com/endercodezz/P3P3DS/pull/250))
 
 ### Game

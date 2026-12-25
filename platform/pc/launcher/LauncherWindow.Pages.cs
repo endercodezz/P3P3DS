@@ -132,7 +132,7 @@ internal sealed partial class LauncherWindow
                 }),
                 _ => (await StorageProvider.OpenFilePickerAsync(new()
                 {
-                    SuggestedStartLocation = start, FileTypeFilter = [Type(kind == Pick.Iso ? Product.IsoExtension : ".cpk")]
+                    SuggestedStartLocation = start, FileTypeFilter = [Type(kind switch { Pick.Iso => Product.IsoExtension, Pick.Built => Product.HomebrewExtension, _ => ".cpk" })]
                 })).FirstOrDefault()
             };
             if (!ClosedForUpdates && item?.TryGetLocalPath() is { } path) set(path);
@@ -208,6 +208,7 @@ internal sealed partial class LauncherWindow
             Width = Width, Height = Height, Position = Position, WindowStartupLocation = WindowStartupLocation.Manual, WindowState = WindowState
         };
         open.CopyTo(next.open, 0);
+        (next.mod, next.pack, next.save, next.exported, next.destination, next.maxSize) = (mod, pack, save, exported, destination, maxSize);
         next.Navigate(CurrentPage);
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = next;
         next.Show();
@@ -379,11 +380,28 @@ internal sealed partial class LauncherWindow
 
     Control SdField(string label = "TargetFolder") => Field(T(label), config.Sd, v => config.Sd = v);
 
-    // Copying needs a finished build: says whether there is one.
-    Control BuiltGame()
+    // What is copied or sent: the last build or a finished one chosen here, and its ISO.
+    Control GameFiles(bool console = false)
     {
-        bool built = File.Exists(config.Target);
-        return Text(built ? T("Built", config.Target, File.GetLastWriteTime(config.Target)) : T("NotBuilt"), 14, built ? Look.Moon : Look.Muted);
+        var state = Text("", 13);
+        void Show()
+        {
+            bool ready = config.HasGame;
+            state.Text = ready ? T("Built", File.GetLastWriteTime(config.Game)) : T(config.Ready.Length > 0 ? "NoSuchBuild" : "NotBuilt");
+            state.Foreground = ready ? Look.Moon : Look.Muted;
+        }
+        Show();
+        var build = Field(T("ReadyBuild"), config.Ready, v => { config.Ready = v; Show(); }, Pick.Built, config.Target);
+        var iso = IsoField();
+        Grid.SetColumn(iso, 1);
+        var files = Column(new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 18, Children = { build, iso } }, state);
+        if (console)
+        {
+            iso.IsEnabled = !config.KeepImage;
+            files.Children.Add(Toggle(T("KeepImage"), config.KeepImage, v => { config.KeepImage = v; iso.IsEnabled = !v; }));
+        }
+        files.Spacing = 8;
+        return files;
     }
 
     Control ConsoleField()
@@ -418,11 +436,11 @@ internal sealed partial class LauncherWindow
                     ActionButton(T("StartBuild"), () => _ = Run(new(TaskKind.Build, Replace: replace)), "primary"));
                 break;
             case (Screen.Build, 1):
-                Form(BuiltGame(), SdField(), Note(T("SdHelp")), Toggle(T("AlsoCopy"), config.CopyToSd, v => config.CopyToSd = v));
+                Form(GameFiles(), SdField(), Note(T("SdHelp")), Toggle(T("AlsoCopy"), config.CopyToSd, v => config.CopyToSd = v));
                 Offer(true, ActionButton(T("Install"), () => _ = Run(new(TaskKind.Build), true), "primary"));
                 break;
             case (Screen.Build, _):
-                Form(BuiltGame(), ConsoleField(), Note(T("ConsoleHelp")), SdField("ConsoleFolder"), Note(T("ConsoleFolderHelp")));
+                Form(GameFiles(true), ConsoleField(), Note(T("ConsoleHelp")), SdField("ConsoleFolder"));
                 Offer(true, ActionButton(T("GetFtpd"), () => Shell.OpenLink(Product.FtpdReleases)),
                     ActionButton(T("SendGame"), () => _ = SendToConsole(), "primary"));
                 break;

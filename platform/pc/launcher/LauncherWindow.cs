@@ -9,7 +9,7 @@ namespace P3P3DS.Launcher;
 internal enum Screen { Home, Build, Mods, Saves, Versions, Log, Settings }
 
 // What a Browse button asks for: a folder, a file to open by extension, or where to save the build.
-internal enum Pick { Folder, Iso, Cpk, Homebrew }
+internal enum Pick { Folder, Iso, Cpk, Built, Homebrew }
 
 // The launcher window: its state, navigation and the Builder jobs. Home, Pages and Updates
 // hold the rest of the class.
@@ -152,7 +152,10 @@ internal sealed partial class LauncherWindow : Window
         // Tunnel: the title menu owns the arrows even when a card button has focus.
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            bool onButton = FocusManager?.GetFocusedElement() is Button;
+            var focused = FocusManager?.GetFocusedElement();
+            bool onButton = focused is Button;
+            // An open list has the keys: Escape closes it, not the page.
+            if (focused is ComboBoxItem or ComboBox { IsDropDownOpen: true }) return;
             if (e.Key == Key.Escape && job == null)
             {
                 if (CurrentPage == Screen.Home) Close(); else Navigate(Screen.Home);
@@ -274,7 +277,9 @@ internal sealed partial class LauncherWindow : Window
         if (index == OpenedTab) return;
         open[(int)CurrentPage] = index;
         if (job == null) { replace = false; ClearStatus(); }
+        bool focused = tabRow.IsKeyboardFocusWithin;
         ShowPage();
+        if (focused) tabRow.Children[index].Focus(NavigationMethod.Tab); // the row was made again
         if (motion != null) Motion.Enter(body, motion.Token, x: 12, duration: 140);
     }
 
@@ -323,7 +328,8 @@ internal sealed partial class LauncherWindow : Window
     async Task Perform(Request request, bool installOnly, bool overwrite, CancellationToken token)
     {
         config.Save();
-        bool install = installOnly || (request.Kind == TaskKind.Build && config.CopyToSd), image = false;
+        bool install = installOnly || (request.Kind == TaskKind.Build && config.CopyToSd);
+        string? image = null;
         // The card is checked first: a conflict must not wait for the end of a long build.
         if (install) image = await Builder.NeedsImage(config, overwrite, Step("CheckingCard"), token);
         if (!installOnly)
@@ -335,6 +341,8 @@ internal sealed partial class LauncherWindow : Window
                 progress.Value = fraction;
                 status.Text = T("Seconds", step, fraction);
             }, token);
+            // The new build is the one to copy or send, not a file chosen before.
+            if (request.Kind == TaskKind.Build) config.Ready = "";
             // Mods and translations are named by the Builder.
             if (request.Kind == TaskKind.Textures)
                 try { Installed.Remember(config.Sd, "textures", request.Source); }

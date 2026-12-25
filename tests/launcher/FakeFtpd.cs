@@ -15,6 +15,7 @@ internal sealed class FakeFtpd : IDisposable
     internal int BreakAfter;
     internal int Stored { get; private set; }
     internal bool Password, Interrupted;
+    internal Action<string>? Deleted;
 
     internal FakeFtpd()
     {
@@ -67,7 +68,11 @@ internal sealed class FakeFtpd : IDisposable
                         break;
                     case "MKD": await writer.WriteLineAsync(Path.GetDirectoryName(path)!.Replace('\\', '/') is var up && up != "/" && !Folders.Contains(up) ? "550 No such file or directory" : Folders.Add(path) ? $"257 \"{path}\" directory created" : "550 File exists"); break;
                     case "SIZE": await writer.WriteLineAsync(Files.TryGetValue(path, out var f) ? $"213 {f.Length}" : "550 No such file or directory"); break;
-                    case "DELE": await writer.WriteLineAsync(Files.Remove(path) ? "250 OK" : "550 No such file or directory"); break;
+                    case "DELE":
+                        bool deleted = Files.Remove(path);
+                        Deleted?.Invoke(path);
+                        await writer.WriteLineAsync(deleted ? "250 OK" : "550 No such file or directory");
+                        break;
                     case "RNFR":
                         rename = path;
                         await writer.WriteLineAsync(Files.ContainsKey(path) || Folders.Contains(path) ? "350 OK" : "450 No such file or directory");
