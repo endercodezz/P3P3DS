@@ -30,6 +30,7 @@ constexpr std::uint32_t kResult = 0x1C, kMode = 0x30, kGameName = 0x3C, kSaveNam
 // Results (hardware transcripts, pspautotests utility/savedata/*.expected).
 constexpr std::uint32_t kResultCancel = 1u;              // list dialog closed without a choice
 constexpr std::uint32_t kErrorLoadNoData = 0x80110307u;  // autoload.expected / loaddata.expected
+constexpr std::uint32_t kErrorDeleteAccess = 0x80110345u; // DELETE_ACCESS_ERROR, uOFW utility_savedata.h
 // [INFERRED] busy / wrong-state code for Init/Shutdown out of sequence.
 constexpr std::uint32_t kErrorBadState = 0x80110001u;
 
@@ -325,7 +326,8 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
                 const std::vector<std::uint8_t> &bytes = *loaded;
                 const auto cap = m.load32(p + kDataBufSize), buf = m.load32(p + kDataBuf);
                 const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(bytes.size(), cap));
-                if (n && m.contains(buf, n)) m.copy_in(buf, std::span<const std::uint8_t>(bytes.data(), n));
+                if (n && !m.contains(buf, n)) { result = bad_name_result(sd.mode_); break; } // LOAD_BAD_PARAMS: nothing was loaded
+                if (n) m.copy_in(buf, std::span<const std::uint8_t>(bytes.data(), n));
                 m.store32(p + kDataSize, n);
                 break;
             }
@@ -416,8 +418,13 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
                     }
                     const fs::path existing = sd.root / (used_game + used_save);
                     std::uint64_t bytes = 0;
-                    if (fs::exists(existing, ec))
-                        for (const auto &e : fs::directory_iterator(existing, ec)) bytes += fs::file_size(e.path(), ec);
+                    // Files only: file_size() reports a failure (a subdirectory, a file that vanished) as a huge number.
+                    for (fs::directory_iterator it(existing, ec), end; !ec && it != end; it.increment(ec)) {
+                        std::error_code size_ec;
+                        if (!it->is_regular_file(size_ec)) continue;
+                        const auto size = it->file_size(size_ec);
+                        if (!size_ec) bytes += size;
+                    }
                     if (bytes) put_used(data + 36, bytes);
                     else { result = kErrorLoadNoData; }
                 }
@@ -426,6 +433,7 @@ void register_savedata_module(psprecomp::Runtime &runtime, KernelState &kernel) 
             case ListDelete: case AutoDelete: case Delete:
                 if (!fs::exists(dir, ec)) { result = kErrorLoadNoData; break; }
                 fs::remove_all(dir, ec);
+                if (ec) result = kErrorDeleteAccess;
                 break;
             default:
                 rt.stop("sceUtilitySavedata mode " + std::to_string(sd.mode_) + " not implemented");

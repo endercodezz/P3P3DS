@@ -688,7 +688,20 @@ const CallbackObject *ThreadManager::get_callback(std::int32_t uid) const noexce
 }
 
 std::int32_t ThreadManager::delete_callback(std::int32_t uid) {
-    return callbacks_.erase(uid) != 0u ? 0 : SCE_KERNEL_ERROR_UNKNOWN_CBID;
+    const auto it = callbacks_.find(uid);
+    if (it == callbacks_.end()) return SCE_KERNEL_ERROR_UNKNOWN_CBID;
+    auto *owner = get_thread(it->second.owner_thread_uid);
+    callbacks_.erase(it);
+    // Its owner was made ready to run it, but has not run yet: with nothing left to call it goes
+    // back into the CB wait. A wait that completed meanwhile (wait.type cleared) stays completed.
+    if (owner != nullptr && owner->callback_pending_run && owner->status == InternalThreadState::Ready &&
+        owner->wait.type != WaitType::None && !has_pending_callbacks(owner->uid)) {
+        owner->callback_pending_run = false;
+        remove_ready(owner->uid);
+        owner->status = InternalThreadState::Waiting;
+        earliest_deadline_ = std::min(earliest_deadline_, owner->wait.deadline);
+    }
+    return 0;
 }
 
 bool ThreadManager::has_pending_callbacks(std::int32_t uid) const noexcept {
@@ -964,8 +977,9 @@ void ThreadManager::release_sema_waiters(psprecomp::Runtime &rt, SemaphoreObject
         const auto need = t != nullptr ? static_cast<std::int32_t>(t->wait.a) : 0;
         if (t != nullptr && need <= sema.count) {
             sema.count -= need;
+            sema.waiters.erase(sema.waiters.begin() + static_cast<std::ptrdiff_t>(i)); // here, so that the loop always advances
             wake(rt, t->uid, 0);
-            continue; // wake() removed it from the vector
+            continue;
         }
         ++i;
     }
@@ -1064,6 +1078,7 @@ void ThreadManager::release_event_flag_waiters(psprecomp::Runtime &rt, EventFlag
         if (t != nullptr && evf_matches(flag.bits, t->wait.a, t->wait.b)) {
             if (t->wait.c != 0u && memory.contains(t->wait.c, 4u)) memory.store32(t->wait.c, flag.bits);
             evf_consume(flag.bits, t->wait.a, t->wait.b);
+            flag.waiters.erase(flag.waiters.begin() + static_cast<std::ptrdiff_t>(i)); // here, so that the loop always advances
             wake(rt, t->uid, 0);
             continue;
         }

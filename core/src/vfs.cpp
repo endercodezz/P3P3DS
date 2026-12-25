@@ -197,6 +197,8 @@ IsoFileSystem::IsoFileSystem(std::filesystem::path image)
     : stream_(std::make_shared<std::ifstream>(image, std::ios::binary)), lock_(std::make_shared<std::mutex>()),
       cache_(std::make_shared<IsoCache>()) {
     if (!*stream_) throw std::runtime_error("cannot open UMD image: " + image.string());
+    stream_->seekg(0, std::ios::end);
+    image_size_ = static_cast<std::uint64_t>(std::max<std::streamoff>(stream_->tellg(), 0));
     std::uint8_t pvd[kSector];
     stream_->seekg(16 * kSector);
     stream_->read(reinterpret_cast<char *>(pvd), kSector);
@@ -208,11 +210,16 @@ IsoFileSystem::IsoFileSystem(std::filesystem::path image)
 }
 
 void IsoFileSystem::load_directory(const std::string &key, std::uint32_t lba, std::uint32_t size, int depth) {
-    if (depth > 32) return;
+    if (depth > 32 || !loaded_directories_.insert(lba).second) return;
+    // Checked before the buffer is allocated: the size comes from the image.
+    if (static_cast<std::uint64_t>(lba) * kSector + size > image_size_)
+        throw std::runtime_error("damaged ISO9660 image: directory /" + key + " lies outside it");
     std::vector<std::uint8_t> data(size);
     stream_->clear();
     stream_->seekg(static_cast<std::streamoff>(lba) * kSector);
     stream_->read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(size));
+    if (stream_->gcount() != static_cast<std::streamsize>(size))
+        throw std::runtime_error("cannot read directory /" + key + " of the UMD image");
     std::uint32_t offset = 0;
     while (offset < data.size()) {
         const std::uint8_t length = data[offset];
@@ -221,6 +228,7 @@ void IsoFileSystem::load_directory(const std::string &key, std::uint32_t lba, st
         const std::uint8_t *record = data.data() + offset;
         offset += length;
         const std::uint8_t name_length = record[32];
+        if (33u + name_length > length) break; // the name must lie inside its record
         if (name_length == 1u && (record[33] == 0u || record[33] == 1u)) continue;
         std::string name(reinterpret_cast<const char *>(record + 33), name_length);
         if (auto semicolon = name.find(';'); semicolon != std::string::npos) name.resize(semicolon);

@@ -251,6 +251,87 @@ void test_demux_psmf_synthetic() {
     CHECK(!p3p3ds::hle::demux_psmf(file));
 }
 
+// One pack with a payload of private stream 1, substream `channel`, or of video stream 0xE0.
+std::vector<std::uint8_t> es_pack(bool video, const std::vector<std::uint8_t> &payload, std::uint8_t channel = 0) {
+    const auto length = 3u + (video ? 0u : 4u) + payload.size();
+    const std::uint8_t head[27] = {0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 0x01, 0x89, 0xC3, 0xF8,
+                                   0, 0, 1, static_cast<std::uint8_t>(video ? 0xE0 : 0xBD), static_cast<std::uint8_t>(length >> 8),
+                                   static_cast<std::uint8_t>(length), 0x81, 0x00, 0, channel, 0xFF, 0, 1};
+    std::vector<std::uint8_t> pack(2048, 0xFF);
+    const auto end = std::copy(head, head + (video ? 23 : 27), pack.begin());
+    std::copy(payload.begin(), payload.end(), end);
+    return pack;
+}
+
+// ATRAC3plus AU of 1024 bytes; its data holds a false header.
+std::vector<std::uint8_t> atrac_au(std::uint8_t fill) {
+    std::vector<std::uint8_t> au(1024, fill);
+    const std::uint8_t header[8] = {0x0F, 0xD0, 0x28, 126, 0, 0, 0, 0}; // 126 * 8 + 8 + 8
+    std::copy(std::begin(header), std::end(header), au.begin());
+    au[600] = 0x0F; au[601] = 0xD0; au[602] = 0x28; au[603] = 2;
+    return au;
+}
+
+// #281: a stream that is not registered must not pile up; read later, it starts at an access unit.
+void test_untracked_stream() {
+    const std::vector<std::uint8_t> picture = {0, 0, 0, 1, 9, 0xF0, 0, 0, 0, 1, 0x65, 0xAA};
+    const auto video = es_pack(true, picture);
+    p3p3ds::hle::PsDemuxer demux;
+    std::vector<std::uint8_t> audio; // 1500 bytes per pack: packs end inside access units
+    for (int i = 0; i < 4096; ++i) {
+        while (audio.size() < 1500u) { const auto au = atrac_au(static_cast<std::uint8_t>(i | 0x20)); audio.insert(audio.end(), au.begin(), au.end()); }
+        demux.push_packet(es_pack(false, {audio.begin(), audio.begin() + 1500}));
+        audio.erase(audio.begin(), audio.begin() + 1500);
+        demux.push_packet(video);
+        while (demux.next_video_au(false)) {}
+        demux.release_packets(true, false);
+    }
+    CHECK(demux.buffered_bytes() < (3u << 20)); // about 6 MB of audio went through
+    // The game registers the audio stream now.
+    for (int i = 0; i < 4; ++i) {
+        while (audio.size() < 1500u) { const auto au = atrac_au(0x77); audio.insert(audio.end(), au.begin(), au.end()); }
+        demux.push_packet(es_pack(false, {audio.begin(), audio.begin() + 1500}));
+        audio.erase(audio.begin(), audio.begin() + 1500);
+    }
+    int units = 0;
+    while (const auto au = demux.next_audio_au(false)) {
+        CHECK(au->data.size() == 1024u && au->data[0] == 0x0Fu && au->data[1] == 0xD0u);
+        ++units;
+    }
+    CHECK(units >= 4);
+    // The same for video: a picture cut by the release is skipped.
+    p3p3ds::hle::PsDemuxer late;
+    late.push_packet(es_pack(true, {0, 0, 0, 1, 9, 0xF0, 1, 2}));
+    late.release_packets(false, true);
+    late.push_packet(es_pack(true, {3, 4, 5}));
+    late.push_packet(video);
+    late.push_packet(video);
+    const auto first = late.next_video_au(false);
+    CHECK(first && first->data == picture);
+}
+
+// #282: every registered stream has its own handle and keeps its channel.
+void test_stream_registration() {
+    Env env;
+    env.call(0x37295ED8u, {kRingbuffer, 16u, kRingData, env.call(0xD7A29F46u, {16u}), kCallback, 0u});
+    CHECK(env.call(0xD8C5F121u, {kMpegPtr, kMpegData, 0x10000u, kRingbuffer, 512u, 0u, 0u}) == 0u);
+    const auto add = [&](std::uint32_t type, std::uint32_t channel) { return env.call(0x42560F23u, {kMpegPtr, type, channel}); };
+    const auto avc = add(0u, 0u), atrac = add(1u, 1u);
+    CHECK(atrac == avc + 0x440u); // basic.expected
+    env.call(0x591A4AA2u, {kMpegPtr, avc});
+    const auto again = add(0u, 0u);
+    CHECK(again == avc);
+    auto *inst = env.k.mpeg().find(env.rt.memory().load32(kMpegPtr));
+    CHECK(inst != nullptr && inst->streams.size() == 2u);
+    if (inst == nullptr) return;
+    CHECK(inst->streams.at(atrac) == 1u && inst->streams.at(again) == 0u);
+    inst->demux.push_packet(es_pack(false, atrac_au(1), 0));
+    CHECK(!inst->demux.next_audio_au(false)); // channel 0 is not the registered one
+    inst->demux.push_packet(es_pack(false, atrac_au(2), 1));
+    const auto unit = inst->demux.next_audio_au(false);
+    CHECK(unit && unit->data == atrac_au(2));
+}
+
 void test_demux_psmf_pmf(const std::vector<std::uint8_t> &pmf) {
     const auto streams = p3p3ds::hle::demux_psmf(pmf);
     CHECK(streams && streams->video.size() == 190u && streams->audio.empty());
@@ -266,6 +347,8 @@ void test_demux_psmf_pmf(const std::vector<std::uint8_t> &pmf) {
 int main() {
     test_ringbuffer_tables();
     test_demux_psmf_synthetic();
+    test_untracked_stream();
+    test_stream_registration();
     const std::string dir = std::string(P3P_SOURCE_DIR) + "/references/pspautotests/tests/video/mpeg/";
     std::ifstream pmf_file(dir + "test.pmf", std::ios::binary);
     if (!pmf_file) { std::cout << "SKIP: test.pmf not found\n"; return failures ? 1 : 77; }

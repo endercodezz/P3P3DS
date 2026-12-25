@@ -22,6 +22,7 @@
 #include <map>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace psprecomp { class GuestMemory; }
@@ -75,9 +76,20 @@ public:
     ReplacementKey key(const psprecomp::GuestMemory &memory, const GeRegisters &regs, const PpssppClut &clut, bool through,
                        std::uint16_t draw_max_v);
 
+    [[nodiscard]] std::size_t tracked_addresses() const noexcept { return max_seen_v_.size(); }
+
 private:
     std::uint16_t update_max_seen_v(std::uint64_t cachekey, std::uint32_t clut_hash, bool through, std::uint16_t draw_max_v);
-    std::map<std::uint64_t, std::uint16_t> max_seen_v_; // full cachekey -> maxSeenV
+    // PPSSPP keeps one maxSeenV per cachekey and copies each update of a CLUT texture to every
+    // entry of its address. All CLUT variants of an address are therefore equal and share one
+    // value here: a game that animates palettes must not add an entry per palette.
+    // [INFERRED] One difference: after a direct-colour texture at the same address got a larger
+    // value than the CLUT ones, PPSSPP can start a new palette from it; here it takes the CLUT value.
+    struct MaxSeenV {
+        std::uint16_t clut{};
+        std::map<std::uint32_t, std::uint16_t> direct; // low cachekey half (dimensions) -> value
+    };
+    std::unordered_map<std::uint32_t, MaxSeenV> max_seen_v_; // by texture address
 };
 
 } // namespace p3p3ds::ge

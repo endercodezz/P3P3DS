@@ -201,7 +201,8 @@ void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
     reg(0xFF5940B6u, [&io, start_async](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) { // sceIoCloseAsync
         auto *f = io.get(static_cast<std::int32_t>(ctx.gpr[4]));
         if (f == nullptr || f->directory) { ctx.set_gpr(2, SCE_ERROR_KERNEL_BAD_FILE_DESCRIPTOR); return; }
-        if (f->async.pending) { ctx.set_gpr(2, SCE_ERROR_KERNEL_ASYNC_BUSY); return; }
+        // As sceIoClose: another thread's read on the host worker still needs the descriptor.
+        if (f->async.pending || f->host_read) { ctx.set_gpr(2, SCE_ERROR_KERNEL_ASYNC_BUSY); return; }
         start_async(*f, 0, IoManager::kCommandLatencyUs);
         f->async.close_after = true;
         ctx.set_gpr(2, 0u);
@@ -337,6 +338,8 @@ void register_iofilemgr_module(psprecomp::Runtime &runtime, KernelState &kernel)
 
     // SceOff offset arrives aligned in $a2:$a3 (PSP EABI 64-bit argument pair),
     // whence in $t0; the 64-bit result is returned in $v0:$v1.
+    // Seeks do not check host_read: uOFW do_lseek reports ASYNC_BUSY only for an async operation,
+    // and a read on the host worker took its position when it was issued.
     const auto do_seek = [](IoManager::Fd &f, std::int64_t offset, std::uint32_t whence) -> std::int64_t {
         std::int64_t base = 0;
         if (whence == 1u) base = static_cast<std::int64_t>(f.position);

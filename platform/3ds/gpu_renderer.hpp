@@ -227,7 +227,8 @@ private:
         C3D_Tex tex{};
         std::uint64_t hash{};
         std::uint32_t width{}, height{}, bytes{};
-        std::uint64_t last_frame{}, checked_frame{};
+        std::uint64_t last_frame{};    // GPU frame that last sampled it (gpu_frame_)
+        std::uint64_t checked_frame{}; // present whose guest data it was compared with (frame_)
     };
 
     void begin_frame();
@@ -355,7 +356,8 @@ private:
     std::vector<ge::ModelVertex> model_;
     std::uint32_t last_alloc_{}; // offset of the latest allocation (unused tail can be returned)
     bool in_frame_{};
-    std::uint64_t frame_{1}, seq_{};
+    std::uint64_t frame_{1}, seq_{}; // frame_ counts presents, also those that submit nothing
+    std::uint64_t gpu_frame_{};      // GPU frames begun: decides what the GPU may still read
     std::FILE *trace_{};
     std::uint32_t trace_left_{};
     bool trace_texels_ = true; // decoded texel counts per textured draw (slow)

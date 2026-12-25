@@ -94,6 +94,25 @@ void pica_case(psprecomp::GuestMemory &m, std::uint32_t format, std::uint32_t cl
 }
 } // namespace
 
+// #286: a texture the GPU may still read survives eviction. The frames are submitted GPU frames;
+// with overlap the one before the open frame may still be drawn.
+void texture_lifetime_checks() {
+    struct Entry { unsigned bytes; std::uint64_t last_frame; };
+    for (const bool overlap : {false, true}) {
+        std::unordered_map<unsigned, Entry> cache;
+        TextureCacheStats stats;
+        for (std::uint64_t gpu_frame = 1; gpu_frame <= 8u; ++gpu_frame) { // a new texture per frame, room for one
+            evict_textures(cache, stats, 1u, 1u, first_gpu_frame_in_use(gpu_frame, overlap), [&](const Entry &entry) {
+                check(entry.last_frame + (overlap ? 2u : 1u) <= gpu_frame, "evicted a texture the GPU may still read");
+            });
+            cache.emplace(static_cast<unsigned>(gpu_frame), Entry{1u, gpu_frame});
+            ++stats.active;
+            check(cache.size() == (overlap && gpu_frame > 1u ? 2u : 1u), "textures kept for the frames in flight");
+        }
+    }
+    check(first_gpu_frame_in_use(0u, true) == 0u, "no frame before the first");
+}
+
 void texture_cache_checks() {
     struct Entry {
         unsigned id, bytes;
@@ -606,6 +625,7 @@ int main() {
     }
 
     texture_cache_checks();
+    texture_lifetime_checks();
     vertex_cache_checks(m);
     model_run_checks();
     async_renderer_checks(m);
