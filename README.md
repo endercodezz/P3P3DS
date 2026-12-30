@@ -2,6 +2,8 @@
 
 **P3P3DS** runs *Shin Megami Tensei: Persona 3 Portable* (`ULUS-10512`, North American release) natively on the **New Nintendo 3DS / New 3DS XL / New 2DS XL**. The game's code is statically recompiled to C++ and runs on a small PSP kernel layer; it is not a general PSP emulator.
 
+© 2026 [endercodezz](https://github.com/endercodezz) and [contributors](https://github.com/endercodezz/P3P3DS/graphs/contributors). Licensed under [GPL-3.0-or-later](#license).
+
 ## Status: playable, early
 
 - **New 3DS** (maintainer's New 2DS XL, 0.4.0): **30 fps with sound** in the field, during a Persona summon and in the first battle (the game's own target), 99-100 % of real time; one drop to 29 fps was seen in battle. Played through the first days and the first battle. Saving and loading work. No opening movie yet.
