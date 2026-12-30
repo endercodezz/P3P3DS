@@ -11,6 +11,7 @@ internal static class Product
         .Single(a => a.Key == "RepositoryUrl").Value!;
     internal static readonly string Version = typeof(Product).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+    internal static readonly string Copyright = typeof(Product).Assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()!.Copyright;
     internal static string Releases => Repository + "/releases";
     internal static readonly string UserAgent = $"P3P3DS-Launcher/{Version}";
 
@@ -18,6 +19,8 @@ internal static class Product
     internal static readonly string BuilderFolder = Path.Combine(AppContext.BaseDirectory, "builder");
     internal static readonly string BuilderExe = OperatingSystem.IsWindows() ? "P3P3DS-Builder.exe" : "P3P3DS-Builder";
     internal const string ToolsFolder = "tools";
+    // The licence texts of the package (package.py), beside the launcher.
+    internal static readonly string LicencesFolder = Path.Combine(AppContext.BaseDirectory, "licenses");
 
     // Per-user data: settings, log, default build output and work folder.
     internal const string DataVariable = "P3P3DS_LAUNCHER_DATA";
