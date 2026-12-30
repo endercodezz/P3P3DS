@@ -11,6 +11,12 @@
 - [VERIFIED] `tests/launcher` checks the Spanish keys and placeholders, and that every action of every tab is in sight at 1200x720, 900x590 and 1600x900. The pages at 900x590 were also looked at.
 - [UNVERIFIED] The wording: no Spanish speaker has read it yet.
 
+## Launcher: a refused rename over Wi-Fi keeps the old file (#299, 2026-12-30)
+
+- A sent file replaced the old one by deleting it first, so a refused rename or a lost connection left the console without either. The old file is now renamed to `<name>.replaced` and deleted only after the new one is in place. A refusal puts it back at once; after a lost connection the next transfer does, before it looks at the images. The runtime does not take such a file for an image or a mod.
+- [VERIFIED] `tests/launcher` with the ftpd stand-in: each rename refused, the way back refused too, the connection cut between the steps, only the reply lost, the old file not deletable. The old content survives each failure and the next try leaves only the new file.
+- [UNVERIFIED] On a console: no failure was provoked there.
+
 ## Launcher: author and licence (#327, 2026-12-30)
 
 - Settings has a third tab, *About*: version, copyright, GPL without warranty, credit for PSPRecomp, and buttons for the source code and the `licenses/` folder. The copyright line comes from `P3P3DS.Launcher.csproj`, so the year is changed there.
