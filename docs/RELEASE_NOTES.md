@@ -9,6 +9,7 @@ For players of the Spanish translation. The game itself is the same as in 0.5.0:
 ### New
 - Build from the Spanish translation by HxCannon, version 1.4, DUB or UNDUB (Japanese voices). It is a complete ISO: choose it as the game image and leave **Game language** at the original ([#321](https://github.com/endercodezz/P3P3DS/issues/321))
 - The launcher is in Spanish too ([#324](https://github.com/endercodezz/P3P3DS/issues/324)). If a text sounds wrong, please write there
+- **Settings** has an **About** tab with the author, the licence and the source code ([#327](https://github.com/endercodezz/P3P3DS/issues/327))
 
 ### Fixed
 - A texture pack is no longer refused because of one bad line in `textures.ini`: the line is skipped and named. Files with accents saved in an old encoding are read too ([#321](https://github.com/endercodezz/P3P3DS/issues/321))
