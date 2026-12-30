@@ -44,7 +44,7 @@ The launcher comes with 0.5.0 and replaces the Builder's window. Releases up to 
 
    The packages are not signed, so Windows and macOS ask before the first start.
 2. Open **Build game**, choose your ISO. If the SD card is in the computer, choose it on the **Copy to SD card** tab. devkitPro is found when installed in the usual place; otherwise set it in **Settings**.
-3. For a fan translation choose it under **Game language**, get its package from the page the launcher opens, unpack it and select the folder. Known now: Russian 0.8.3 by Kotone Team. Its files go to the SD card (or folder) you chose, together with the build made for it.
+3. For a fan translation choose it under **Game language**, get its package from the page the launcher opens, unpack it and select the folder. Known now: Russian 0.8.3 by Kotone Team. Its files go to the SD card (or folder) you chose, together with the build made for it. The Spanish translation by HxCannon (1.4 DUB, and UNDUB with Japanese voices) is a complete ISO instead: choose that ISO in step 2 and leave **Game language** at the original.
 4. Press **Build 3DSX** and wait 5-15 minutes; an interrupted build continues where it stopped.
 5. Press **Install to SD** on the **Copy to SD card** tab, or **Send to the console** on the **Send over Wi-Fi** tab with [ftpd](https://github.com/mtheall/ftpd) running on the console (the translation, mods and textures go along), or copy the files as shown [below](#on-the-sd-card). Both tabs also take a `.3dsx` you built earlier; over Wi-Fi an ISO that is already on the console need not be sent again.
 

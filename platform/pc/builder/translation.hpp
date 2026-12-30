@@ -1,6 +1,6 @@
 #pragma once
 // Fan translations (#180): the catalog is profiles/p3p/config/translations.hpp.
-// A translation has two parts: an EBOOT patch, applied before the AOT code is
+// A translation has two parts, or is a complete image that the user selects as the ISO (#321). The parts: an EBOOT patch, applied before the AOT code is
 // generated (it may change code), and game files, installed like a mod.
 #include "translations.hpp"
 
@@ -20,6 +20,12 @@ const Translation *find_translation(std::string_view id);
 
 // "Language version (team)".
 std::string translation_title(const Translation &t);
+
+using profile::TranslatedImage;
+
+// The catalog's image with this executable, nullptr when there is none.
+const TranslatedImage *find_translated_image(std::string_view elf_sha256);
+std::string translation_title(const TranslatedImage &t);
 
 struct TranslationFiles {
     std::filesystem::path mod;         // the folder for install_mod

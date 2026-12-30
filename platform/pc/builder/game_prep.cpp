@@ -38,7 +38,8 @@ std::string trim(std::string s) {
 }
 } // namespace
 
-PreparedExecutable prepare_executable(const fs::path &iso, const fs::path &decrypted_override) {
+PreparedExecutable prepare_executable(const fs::path &iso, const fs::path &decrypted_override,
+                                      const std::function<bool(const std::string &)> &also_known) {
     {
         std::ifstream probe(iso, std::ios::binary);
         if (!probe) throw std::runtime_error("Cannot open ISO file: " + iso.string());
@@ -80,7 +81,7 @@ PreparedExecutable prepare_executable(const fs::path &iso, const fs::path &decry
     }
 
     out.elf_sha256 = sha256_hex(out.elf);
-    if (out.elf_sha256 != kExpectedElfSha256)
+    if (out.elf_sha256 != kExpectedElfSha256 && !(also_known && also_known(out.elf_sha256)))
         throw std::runtime_error(std::string("Executable SHA-256 mismatch!\n  Expected: ") + kExpectedElfSha256 + "\n  Actual:   " +
                                  out.elf_sha256 + "\nPlease verify that your disc is an untampered retail copy of ULUS-10512.");
     return out;

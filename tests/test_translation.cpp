@@ -52,6 +52,14 @@ int main(int argc, char **argv) {
     }
     check(!find_translation("") && !find_translation("nope"), "unknown translation");
 
+    // Complete images (#321): known by the executable, which is never the original's.
+    for (const auto &t : p3p3ds::profile::kTranslatedImages) {
+        check(find_translated_image(t.elf_sha256) == &t && std::string(t.elf_sha256).size() == 64, "image hashes are unique");
+        check(std::string(t.elf_sha256) != kExpectedElfSha256, "an image is not the original");
+        check(*t.language && *t.team && *t.version && std::string(t.page).rfind("https://", 0) == 0, "an image is described");
+    }
+    check(!find_translated_image("") && !find_translated_image(kExpectedElfSha256), "the original is no translated image");
+
     const std::string patch = "patch";
     const std::string sha = sha256_hex(std::vector<std::uint8_t>(patch.begin(), patch.end()));
     const Translation t{"xx-test", "Test", "Team", "1", "https://example.com/", "Game files/Mod", "eboot/p.xdelta", sha.c_str(), sha.c_str()};

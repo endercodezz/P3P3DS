@@ -29,6 +29,14 @@ bool holds(const Translation &t, const fs::path &root) {
 
 std::string translation_title(const Translation &t) { return std::string(t.language) + " " + t.version + " (" + t.team + ")"; }
 
+std::string translation_title(const TranslatedImage &t) { return std::string(t.language) + " " + t.version + " (" + t.team + ")"; }
+
+const TranslatedImage *find_translated_image(std::string_view elf_sha256) {
+    for (const auto &t : profile::kTranslatedImages)
+        if (elf_sha256 == t.elf_sha256) return &t;
+    return nullptr;
+}
+
 const Translation *find_translation(std::string_view id) {
     for (const auto &t : profile::kTranslations)
         if (id == t.id) return &t;
