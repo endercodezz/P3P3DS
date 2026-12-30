@@ -91,7 +91,7 @@ State of the port: see README.md on GitHub (sound and saves work, no
 opening movie yet).
 
 Licence
-  P3P3DS {version}, Copyright (C) 2026 enderlit (aka endercodezz) and
+  P3P3DS {version}, Copyright (C) 2026-2027 enderlit (aka endercodezz) and
   contributors. It is free software: you can redistribute it and/or modify it
   under the terms of the GNU General Public License as published by the Free
   Software Foundation, either version 3 of the License, or (at your option)
@@ -160,7 +160,7 @@ State of the port: see README.md on GitHub (sound and saves work, no
 opening movie yet).
 
 Licence
-  P3P3DS {version}, Copyright (C) 2026 enderlit (aka endercodezz) and
+  P3P3DS {version}, Copyright (C) 2026-2027 enderlit (aka endercodezz) and
   contributors. It is free software: you can redistribute it and/or modify it
   under the terms of the GNU General Public License as published by the Free
   Software Foundation, either version 3 of the License, or (at your option)

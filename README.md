@@ -2,7 +2,7 @@
 
 **P3P3DS** runs *Shin Megami Tensei: Persona 3 Portable* (`ULUS-10512`, North American release) natively on the **New Nintendo 3DS / New 3DS XL / New 2DS XL**. The game's code is statically recompiled to C++ and runs on a small PSP kernel layer; it is not a general PSP emulator.
 
-© 2026 [endercodezz](https://github.com/endercodezz) and [contributors](https://github.com/endercodezz/P3P3DS/graphs/contributors). Licensed under [GPL-3.0-or-later](#license).
+© 2026-2027 [endercodezz](https://github.com/endercodezz) and [contributors](https://github.com/endercodezz/P3P3DS/graphs/contributors). Licensed under [GPL-3.0-or-later](#license).
 
 ## Status: playable, early
 
@@ -259,7 +259,7 @@ Reaches the title screen in about 45 s and prints the stop reason. Two runs with
 
 ## License
 
-Copyright (C) 2026 enderlit (aka endercodezz) and contributors.
+Copyright (C) 2026-2027 enderlit (aka endercodezz) and contributors.
 
 P3P3DS is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`GPL-3.0-or-later`). It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
 

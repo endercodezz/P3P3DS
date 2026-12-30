@@ -7,13 +7,13 @@ version = 1
 # Earlier revisions and the code contributed under MIT: LICENSES/MIT.txt.
 [[annotations]]
 path = "**"
-SPDX-FileCopyrightText = "2026 enderlit (aka endercodezz) and contributors"
+SPDX-FileCopyrightText = "2026-2027 enderlit (aka endercodezz) and contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # Jessica Natalia's upstream and historical code retain MIT. New local changes are GPL.
 [[annotations]]
 path = "recomp/PSPRecomp/**"
-SPDX-FileCopyrightText = ["2026 PSPRecomp contributors", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-FileCopyrightText = ["2026 PSPRecomp contributors", "2026-2027 enderlit (aka endercodezz) and contributors"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 
 [[annotations]]
@@ -24,14 +24,14 @@ SPDX-License-Identifier = "MIT"
 # VFPU sine and cosine from PPSSPP, GPL 2.0 or later; the file's header names the source commit (#257).
 [[annotations]]
 path = "recomp/PSPRecomp/include/psprecomp/vfpu_trig.hpp"
-SPDX-FileCopyrightText = ["2012 PPSSPP Project", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-FileCopyrightText = ["2012 PPSSPP Project", "2026-2027 enderlit (aka endercodezz) and contributors"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND GPL-2.0-or-later"
 
 # C++ port of FFmpeg's ATRAC3plus decoder; each file's header names its authors
 # (third_party/atrac3plus/README.md).
 [[annotations]]
 path = "third_party/atrac3plus/**"
-SPDX-FileCopyrightText = ["2006-2013 Maxim Poliakovski", "2006-2008 Benjamin Larsson", "2002 Fabrice Bellard", "2026 enderlit (aka endercodezz) and contributors"]
+SPDX-FileCopyrightText = ["2006-2013 Maxim Poliakovski", "2006-2008 Benjamin Larsson", "2002 Fabrice Bellard", "2026-2027 enderlit (aka endercodezz) and contributors"]
 SPDX-License-Identifier = "LGPL-2.1-or-later"
 
 # Copies of dependency notices shipped with the Launcher.
