@@ -2,6 +2,22 @@
 
 One section per version, newest first. `release.yml` publishes the section of the tagged version and the launcher shows it as *What's new*, so write for players and use full links.
 
+## 0.5.1
+
+For players of the Spanish translation. The game itself is the same as in 0.5.0: if you play in English or Russian, you do not need to build again.
+
+### New
+- Build from the Spanish translation by HxCannon, version 1.4, DUB or UNDUB (Japanese voices). It is a complete ISO: choose it as the game image and leave **Game language** at the original ([#321](https://github.com/endercodezz/P3P3DS/issues/321))
+- The launcher is in Spanish too ([#324](https://github.com/endercodezz/P3P3DS/issues/324)). If a text sounds wrong, please write there
+
+### Fixed
+- A texture pack is no longer refused because of one bad line in `textures.ini`: the line is skipped and named. Files with accents saved in an old encoding are read too ([#321](https://github.com/endercodezz/P3P3DS/issues/321))
+- The macOS package no longer contains debug data ([#295](https://github.com/endercodezz/P3P3DS/issues/295))
+
+### Good to know
+- The Spanish DUB version was played in the Azahar emulator through the first battle, and both versions start on the PC. Neither was tried on a console yet.
+- The Spanish HD texture pack was not tested. If it does not install, please send the message from the launcher's log to [#321](https://github.com/endercodezz/P3P3DS/issues/321).
+
 ## 0.5.0
 
 **P3P3DS Launcher (beta)** replaces the Builder's window on Windows, Linux and macOS. It makes `p3p3ds.3dsx` from your own *Persona 3 Portable* (`ULUS-10512`) ISO; nothing from the game is in the download. You still need [devkitPro](https://devkitpro.org/wiki/Getting_Started) with its 3DS Development component.
