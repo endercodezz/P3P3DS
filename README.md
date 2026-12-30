@@ -219,7 +219,7 @@ python platform/pc/builder/make_release.py --version <x.y.z> --devkitpro <devkit
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request and push to `master`, without game data: Linux (GCC 14), Windows (MSYS2 UCRT64) and macOS (Apple clang, Apple silicon) host build + CTest, the New 3DS runtime in the `devkitpro/devkitarm` container, `tools/texpack`, and `tools/cpk` on all three systems. `.github/workflows/bindiff.yml` checks the developer tool `tools/bindiff` on both systems only when it changes. `master` takes changes only through pull requests; the maintainer's are merged automatically when these checks pass (`.github/workflows/automerge.yml`).
+`.github/workflows/ci.yml` runs on every pull request and push to `master`, without game data: Linux (GCC 14), Windows (MSYS2 UCRT64) and macOS (Apple clang, Apple silicon) host build + CTest, the New 3DS runtime in the `devkitpro/devkitarm` container, `tools/texpack`, and `tools/cpk` on all three systems. `.github/workflows/bindiff.yml` checks the developer tool `tools/bindiff` on both systems only when it changes. `master` takes changes only through pull requests; the maintainer's are merged automatically when these checks pass (`.github/workflows/automerge.yml`), and their branches are then deleted (`.github/workflows/delete-branch.yml`).
 
 ### Run the game on PC
 

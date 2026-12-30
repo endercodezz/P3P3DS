@@ -119,7 +119,7 @@ Never stage temporary files, `.claude/LOCAL.md`, credentials or game data. Proce
 
 Allowed remote actions: fetch, pull (no rebase), pushing verified commits to a task branch, creating issues, branches and pull requests, commenting on and labelling issues.
 
-Forbidden: pushing to `master`; force push; deleting remote branches; changing remotes or Git identity; pushing unchecked commits; rewriting history (section 17), also to fix a rejected push or a conflict: merge `origin/master` into the branch instead.
+Forbidden: pushing to `master`; force push; deleting remote branches by hand (merged ones are deleted by GitHub and `.github/workflows/delete-branch.yml`); changing remotes or Git identity; pushing unchecked commits; rewriting history (section 17), also to fix a rejected push or a conflict: merge `origin/master` into the branch instead.
 
 ## 17. History is immutable
 
