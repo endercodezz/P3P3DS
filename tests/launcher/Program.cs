@@ -60,7 +60,7 @@ Environment.SetEnvironmentVariable("P3P3DS_LAUNCHER_DATA", scratch);
 AppBuilder.Configure<App>().UseSkia().WithInterFont()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var neutral = Strings.Keys(CultureInfo.InvariantCulture);
-foreach (var culture in new[] { "en", "ru" })
+foreach (var culture in new[] { "en", "es", "ru" })
 {
     // Every translation carries the same keys and the same format placeholders.
     var texts = Strings.Keys(new CultureInfo(culture));
@@ -169,7 +169,7 @@ foreach (var culture in new[] { "en", "ru" })
     Assert(all.OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == "python tools/build.py"));
     // heading, paragraph, bullets, numbers, quote, code, table, rule, then the text of the dropped tag
     Assert(blocks.Count == 9 && Plain((Avalonia.Controls.TextBlock)blocks[8]) == "tag dropped");
-    foreach (var culture in new[] { "en", "ru" })
+    foreach (var culture in new[] { "en", "es", "ru" })
     {
         CultureInfo.CurrentUICulture = new CultureInfo(culture);
         var window = new LauncherWindow(true) { Width = 1200, Height = 1100 };
@@ -200,19 +200,19 @@ foreach (var culture in new[] { "en", "ru" })
 // Languages come from the shipped translations; switching rebuilds the window in place.
 {
     var languages = Strings.Languages();
-    Assert(languages.Select(c => c.Name).SequenceEqual(["en", "ru"]));
-    Assert(languages.Select(Strings.Native).SequenceEqual(["English", "Русский"]));
+    Assert(languages.Select(c => c.Name).SequenceEqual(["en", "es", "ru"]));
+    Assert(languages.Select(Strings.Native).SequenceEqual(["English", "Español", "Русский"]));
     Strings.Use("en");
     var window = new LauncherWindow(true) { Width = 1200, Height = 720 };
     window.Show();
     window.Navigate(Screen.Settings);
     Dispatcher.UIThread.RunJobs();
     var picker = window.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single();
-    Assert(picker.SelectedIndex == 0 && picker.ItemCount == 3);
+    Assert(picker.SelectedIndex == 0 && picker.ItemCount == 4);
     LauncherWindow? opened = null;
     using var subscription = Avalonia.Controls.Window.WindowOpenedEvent.AddClassHandler<LauncherWindow>(
         (sender, _) => opened = sender);
-    picker.SelectedIndex = 2;
+    picker.SelectedIndex = 3;
     Dispatcher.UIThread.RunJobs();
     Assert(window.ClosedForUpdates && !window.IsVisible && CultureInfo.CurrentUICulture.Name == "ru");
     var next = opened ?? throw new Exception("Language picker did not reopen the window");
@@ -222,7 +222,7 @@ foreach (var culture in new[] { "en", "ru" })
     Assert(next.CurrentPage == Screen.Settings);
     var texts = next.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text).ToList();
     Assert(texts.Contains("Язык") && !texts.Contains("Language"));
-    Assert(next.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single().SelectedIndex == 2);
+    Assert(next.GetLogicalDescendants().OfType<Avalonia.Controls.ComboBox>().Single().SelectedIndex == 3);
     using var frame = next.CaptureRenderedFrame() ?? throw new Exception("Frame missing");
     frame.Save(Path.Combine(output, "ru-language.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
     next.Close();
@@ -236,7 +236,7 @@ foreach (var culture in new[] { "en", "ru" })
         Dispatcher.UIThread.RunJobs();
         var button = Buttons(third, "language").Single(b => b.IsEffectivelyVisible);
         Assert(new Rect(0, 0, 900, 590).Contains(Place(button, third)));
-        Assert(((Avalonia.Controls.MenuFlyout)button.Flyout!).Items.OfType<Avalonia.Controls.MenuItem>().Select(i => i.Header).SequenceEqual(["English", "Русский"]));
+        Assert(((Avalonia.Controls.MenuFlyout)button.Flyout!).Items.OfType<Avalonia.Controls.MenuItem>().Select(i => i.Header).SequenceEqual(["English", "Español", "Русский"]));
     }
     // What was typed into the pages without a setting stays too.
     third.Navigate(Screen.Saves);
@@ -842,5 +842,5 @@ if (args.Length > 1)
     try { await Builder.Run(s, new(TaskKind.Build), (_, _) => { }, default); Assert(false); }
     catch (InvalidDataException ex) { Console.WriteLine("Real Builder rejected fixture: " + ex.Message); }
 }
-Console.WriteLine("PASS • 7 screens with their tabs in 2 languages and 3 sizes, actions in sight, motion and memory, Builder events, cancellation, SD staging and conflict, hardening");
+Console.WriteLine("PASS • 7 screens with their tabs in 3 languages and 3 sizes, actions in sight, motion and memory, Builder events, cancellation, SD staging and conflict, hardening");
 return 0;

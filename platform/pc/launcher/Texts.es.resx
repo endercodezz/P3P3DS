@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Browse" xml:space="preserve"><value>Examinar</value></data>
+  <data name="TargetFolder" xml:space="preserve"><value>Tarjeta SD o carpeta de destino</value></data>
+  <data name="Image" xml:space="preserve"><value>Imagen del juego  /  ULUS-10512</value></data>
+  <data name="Replace" xml:space="preserve"><value>Reemplazar lo que ya exista</value></data>
+  <data name="Output" xml:space="preserve"><value>Archivo de salida</value></data>
+  <data name="AlsoCopy" xml:space="preserve"><value>Copiar el juego y la ISO a la tarjeta SD después de compilar</value></data>
+  <data name="StartBuild" xml:space="preserve"><value>Compilar 3DSX</value></data>
+  <data name="Install" xml:space="preserve"><value>Instalar en la SD</value></data>
+  <data name="ModSource" xml:space="preserve"><value>Mod o traducción  /  carpeta o archivo CPK</value></data>
+  <data name="AddMod" xml:space="preserve"><value>Instalar mod</value></data>
+  <data name="PackFolder" xml:space="preserve"><value>Paquete de texturas de PPSSPP  /  carpeta con textures.ini</value></data>
+  <data name="Maximum" xml:space="preserve"><value>Tamaño máximo</value></data>
+  <data name="AddTextures" xml:space="preserve"><value>Instalar texturas</value></data>
+  <data name="ToolsFolder" xml:space="preserve"><value>Carpeta de herramientas</value></data>
+  <data name="ImportSource" xml:space="preserve"><value>Carpeta de la partida de PSP o PPSSPP</value></data>
+  <data name="Import" xml:space="preserve"><value>Importar a la SD</value></data>
+  <data name="ExportSource" xml:space="preserve"><value>Carpeta de la partida de P3P3DS</value></data>
+  <data name="ExportFolder" xml:space="preserve"><value>Memory Stick o carpeta SAVEDATA</value></data>
+  <data name="Export" xml:space="preserve"><value>Exportar partida</value></data>
+  <data name="Backup" xml:space="preserve"><value>La partida anterior se guarda en una carpeta terminada en .old.</value></data>
+  <data name="Launcher" xml:space="preserve"><value>Launcher</value></data>
+  <data name="AutoUpdate" xml:space="preserve"><value>Buscar actualizaciones al iniciar y descargarlas automáticamente</value></data>
+  <data name="Releases" xml:space="preserve"><value>Todas las versiones</value></data>
+  <data name="Empty" xml:space="preserve"><value>Aún no hay actividad.</value></data>
+  <data name="Refresh" xml:space="preserve"><value>Recargar</value></data>
+  <data name="OpenFolder" xml:space="preserve"><value>Abrir carpeta</value></data>
+  <data name="BuilderPath" xml:space="preserve"><value>Carpeta con P3P3DS-Builder y sdk</value></data>
+  <data name="Automatic" xml:space="preserve"><value>Detectar automáticamente</value></data>
+  <data name="Work" xml:space="preserve"><value>Carpeta de trabajo</value></data>
+  <data name="Jobs" xml:space="preserve"><value>Tareas del compilador  /  0 = automático</value></data>
+  <data name="Save" xml:space="preserve"><value>Guardar ajustes</value></data>
+  <data name="Saved" xml:space="preserve"><value>Ajustes guardados.</value></data>
+  <data name="GetTools" xml:space="preserve"><value>Obtener devkitPro</value></data>
+  <data name="Installed" xml:space="preserve"><value>Instalada  {0}</value></data>
+  <data name="Preparing" xml:space="preserve"><value>Preparando…</value></data>
+  <data name="Finished" xml:space="preserve"><value>Completado  {0}</value></data>
+  <data name="Copying" xml:space="preserve"><value>Copiando a la tarjeta SD…</value></data>
+  <data name="CheckingCard" xml:space="preserve"><value>Comprobando la tarjeta SD…</value></data>
+  <data name="InstalledSD" xml:space="preserve"><value>Instalado en la tarjeta SD.</value></data>
+  <data name="Cancelled" xml:space="preserve"><value>Cancelado.</value></data>
+  <data name="Startup" xml:space="preserve"><value>Las actualizaciones vienen de las versiones publicadas en GitHub.</value></data>
+  <data name="Portable" xml:space="preserve"><value>Versión de desarrollo: las actualizaciones solo funcionan en el launcher publicado.</value></data>
+  <data name="Checking" xml:space="preserve"><value>Buscando actualizaciones…</value></data>
+  <data name="UpToDate" xml:space="preserve"><value>El launcher está actualizado.</value></data>
+  <data name="Ready" xml:space="preserve"><value>La versión {0} está lista. Reinicia para instalarla o se instalará al salir.</value></data>
+  <data name="DownloadCancelled" xml:space="preserve"><value>Descarga cancelada.</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>No se pudo buscar actualizaciones. {0}</value></data>
+  <data name="PathRequired" xml:space="preserve"><value>Elige una ruta absoluta para {0}.</value></data>
+  <data name="NeedTarget" xml:space="preserve"><value>Elige un archivo de salida .3dsx.</value></data>
+  <data name="Cache" xml:space="preserve"><value>caché</value></data>
+  <data name="Source" xml:space="preserve"><value>origen</value></data>
+  <data name="OrderError" xml:space="preserve"><value>Orden inesperado de los eventos del Builder.</value></data>
+  <data name="ProtocolError" xml:space="preserve"><value>Protocolo del Builder no compatible.</value></data>
+  <data name="ETA" xml:space="preserve"><value>Quedan {0:0} s</value></data>
+  <data name="BuilderError" xml:space="preserve"><value>El Builder ha fallado.</value></data>
+  <data name="ExitError" xml:space="preserve"><value>El Builder se detuvo sin confirmar que terminó bien (código {0}).</value></data>
+  <data name="NeedBuilder" xml:space="preserve"><value>Elige la carpeta del Builder en Ajustes.</value></data>
+  <data name="LaunchError" xml:space="preserve"><value>No se pudo iniciar el Builder.</value></data>
+  <data name="NeedCard" xml:space="preserve"><value>Elige una tarjeta SD conectada.</value></data>
+  <data name="NeedIso" xml:space="preserve"><value>Elige la ISO original.</value></data>
+  <data name="NeedBuild" xml:space="preserve"><value>Compila el juego o elige un .3dsx ya hecho.</value></data>
+  <data name="Conflict" xml:space="preserve"><value>{0} ya existe. Activa «Reemplazar lo que ya exista» para sobrescribirlo.</value></data>
+  <data name="Title" xml:space="preserve"><value>P3P3DS Launcher Beta</value></data>
+  <data name="Home" xml:space="preserve"><value>Menú principal</value></data>
+  <data name="Build" xml:space="preserve"><value>Compilar juego</value></data>
+  <data name="Mods" xml:space="preserve"><value>Mods</value></data>
+  <data name="Saves" xml:space="preserve"><value>Partidas</value></data>
+  <data name="Versions" xml:space="preserve"><value>Actualizaciones</value></data>
+  <data name="Log" xml:space="preserve"><value>Registro</value></data>
+  <data name="Settings" xml:space="preserve"><value>Ajustes</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancelar</value></data>
+  <data name="Busy" xml:space="preserve"><value>Espera a que termine la tarea o cancélala.</value></data>
+  <data name="Quit" xml:space="preserve"><value>Salir</value></data>
+  <data name="Confirm" xml:space="preserve"><value>Confirmar</value></data>
+  <data name="Select" xml:space="preserve"><value>Seleccionar</value></data>
+  <data name="BuildHint" xml:space="preserve"><value>Compila desde tu propia imagen del juego o instala en la SD.</value></data>
+  <data name="ModsHint" xml:space="preserve"><value>Instala mods, traducciones y paquetes de texturas.</value></data>
+  <data name="SavesHint" xml:space="preserve"><value>Pasa partidas entre PSP, PPSSPP y tu tarjeta SD.</value></data>
+  <data name="VersionsHint" xml:space="preserve"><value>Un solo paquete: el launcher y el Builder se actualizan juntos.</value></data>
+  <data name="LogHint" xml:space="preserve"><value>Consulta la actividad reciente del Builder.</value></data>
+  <data name="SettingsHint" xml:space="preserve"><value>Configura el Builder, devkitPro y el compilador.</value></data>
+  <data name="Version" xml:space="preserve"><value>beta {0}</value></data>
+  <data name="SelectKey" xml:space="preserve"><value>↑ ↓</value></data>
+  <data name="ConfirmKey" xml:space="preserve"><value>Enter</value></data>
+  <data name="BackKey" xml:space="preserve"><value>Esc</value></data>
+  <data name="Product" xml:space="preserve"><value>P3P3DS</value></data>
+  <data name="ToolsName" xml:space="preserve"><value>devkitPro</value></data>
+  <data name="PackExtension" xml:space="preserve"><value>.cpk</value></data>
+  <data name="Seconds" xml:space="preserve"><value>{0}   {1:P0}</value></data>
+  <data name="Game" xml:space="preserve"><value>Persona 3 Portable</value></data>
+  <data name="Region" xml:space="preserve"><value>ULUS-10512  /  PSP  →  New 3DS</value></data>
+  <data name="IsoShort" xml:space="preserve"><value>Imagen</value></data>
+  <data name="SdShort" xml:space="preserve"><value>SD</value></data>
+  <data name="NotSelected" xml:space="preserve"><value>sin elegir</value></data>
+  <data name="BuildNow" xml:space="preserve"><value>Compilar</value></data>
+  <data name="ChooseIso" xml:space="preserve"><value>Elegir imagen</value></data>
+  <data name="ChooseSd" xml:space="preserve"><value>Elegir tarjeta SD</value></data>
+  <data name="ModSection" xml:space="preserve"><value>Mod o traducción</value></data>
+  <data name="ConsoleAddress" xml:space="preserve"><value>Dirección de la consola  /  la muestra ftpd</value></data>
+  <data name="ConsoleHelp" xml:space="preserve"><value>Inicia ftpd en la consola, en la misma red Wi-Fi que este equipo. La imagen se envía una sola vez: por Wi-Fi tarda mucho, copiarla a la tarjeta SD es más rápido.</value></data>
+  <data name="SendGame" xml:space="preserve"><value>Enviar a la consola</value></data>
+  <data name="GetFtpd" xml:space="preserve"><value>Obtener ftpd</value></data>
+  <data name="Sending" xml:space="preserve"><value>Enviando a la consola…</value></data>
+  <data name="Sent" xml:space="preserve"><value>Enviado a la consola.</value></data>
+  <data name="NeedConsole" xml:space="preserve"><value>Escribe la dirección de la consola, por ejemplo 192.168.1.5:5000.</value></data>
+  <data name="ConsoleSilent" xml:space="preserve"><value>{0} no responde. ¿Está ftpd abierto en la consola?</value></data>
+  <data name="ConsoleTimeout" xml:space="preserve"><value>La consola dejó de responder.</value></data>
+  <data name="ConsolePassword" xml:space="preserve"><value>ftpd pide una contraseña. Borra el usuario y la contraseña en sus ajustes.</value></data>
+  <data name="ConsoleError" xml:space="preserve"><value>La consola rechazó la operación: {0}</value></data>
+  <data name="SizeDiffers" xml:space="preserve"><value>el tamaño del archivo enviado no coincide</value></data>
+  <data name="NothingInstalled" xml:space="preserve"><value>No hay mods ni paquetes de texturas en esta carpeta.</value></data>
+  <data name="InstalledInfo" xml:space="preserve"><value>{0}  ·  archivos: {1}  ·  {2:0.0} MB</value></data>
+  <data name="Remove" xml:space="preserve"><value>Eliminar</value></data>
+  <data name="RemoveSure" xml:space="preserve"><value>¿Borrar para siempre?</value></data>
+  <data name="Removing" xml:space="preserve"><value>Eliminando…</value></data>
+  <data name="Removed" xml:space="preserve"><value>Eliminado.</value></data>
+  <data name="TextureSection" xml:space="preserve"><value>Paquete de texturas</value></data>
+  <data name="ImportSection" xml:space="preserve"><value>Importar de PSP o PPSSPP</value></data>
+  <data name="ExportSection" xml:space="preserve"><value>Exportar de P3P3DS</value></data>
+  <data name="BuilderSection" xml:space="preserve"><value>Builder y compilador</value></data>
+  <data name="Interface" xml:space="preserve"><value>Interfaz</value></data>
+  <data name="MotionSetting" xml:space="preserve"><value>Animaciones y movimiento del fondo</value></data>
+  <data name="CheckUpdates" xml:space="preserve"><value>Buscar actualizaciones</value></data>
+  <data name="RestartUpdate" xml:space="preserve"><value>Actualizar y reiniciar</value></data>
+  <data name="UpdateTo" xml:space="preserve"><value>Actualizar a v{0}</value></data>
+  <data name="DownloadingVersion" xml:space="preserve"><value>Descargando la versión {0}…  {1}%</value></data>
+  <data name="NotesFor" xml:space="preserve"><value>Novedades de v{0}</value></data>
+  <data name="NoNotes" xml:space="preserve"><value>Aún no se han publicado las notas de la versión v{0}.</value></data>
+  <data name="LoadingNotes" xml:space="preserve"><value>Cargando las notas de la versión…</value></data>
+  <data name="NotesFailed" xml:space="preserve"><value>No se pudieron cargar las notas de la versión: {0}</value></data>
+  <data name="UpdatedTo" xml:space="preserve"><value>Actualizado a v{0}.</value></data>
+  <data name="WhatsNew" xml:space="preserve"><value>Novedades de v{0}</value></data>
+  <data name="LanguageSetting" xml:space="preserve"><value>Idioma</value></data>
+  <data name="SystemLanguage" xml:space="preserve"><value>El del sistema</value></data>
+  <data name="UnsafeLink" xml:space="preserve"><value>Solo se pueden abrir enlaces web (http, https): {0}</value></data>
+  <data name="NoFolder" xml:space="preserve"><value>La carpeta no existe o la ruta no está completa: {0}</value></data>
+  <data name="Range" xml:space="preserve"><value>{0}: de {1} a {2}.</value></data>
+  <data name="BadEvent" xml:space="preserve"><value>El Builder envió un mensaje que el launcher no puede leer.</value></data>
+  <data name="ETAMinutes" xml:space="preserve"><value>Quedan {0:0} min</value></data>
+  <data name="StepRead" xml:space="preserve"><value>Leyendo la imagen del juego</value></data>
+  <data name="StepDecrypt" xml:space="preserve"><value>Descifrando el juego</value></data>
+  <data name="StepTranslation" xml:space="preserve"><value>Aplicando la traducción</value></data>
+  <data name="StepGenerate" xml:space="preserve"><value>Convirtiendo el código del juego a C++</value></data>
+  <data name="StepCompile" xml:space="preserve"><value>Compilando el juego para la 3DS</value></data>
+  <data name="StepLink" xml:space="preserve"><value>Enlazando</value></data>
+  <data name="StepPackage" xml:space="preserve"><value>Empaquetando el .3dsx</value></data>
+  <data name="StepFiles" xml:space="preserve"><value>Instalando la traducción</value></data>
+  <data name="StepDone" xml:space="preserve"><value>Listo</value></data>
+  <data name="Occupied" xml:space="preserve"><value>En el destino ya hay uno. Activa «Reemplazar lo que ya exista»; el anterior se guarda en una carpeta terminada en .old.</value></data>
+  <data name="NeedDevkitPro" xml:space="preserve"><value>Hace falta devkitPro con los paquetes de 3DS: en Ajustes están el enlace de descarga y la carpeta. {0}</value></data>
+  <data name="TranslationSection" xml:space="preserve"><value>Idioma del juego</value></data>
+  <data name="OriginalLanguage" xml:space="preserve"><value>Original (inglés)</value></data>
+  <data name="TranslationFolder" xml:space="preserve"><value>Traducción descomprimida</value></data>
+  <data name="TranslationPage" xml:space="preserve"><value>Página de la traducción</value></data>
+  <data name="TranslationHelp" xml:space="preserve"><value>Descarga el paquete desde la página de la traducción y descomprímelo. Sus archivos van a la carpeta elegida en la pestaña de la tarjeta SD.</value></data>
+  <data name="TranslationLeft" xml:space="preserve"><value>La tarjeta SD aún tiene los archivos de una traducción. Elimínalos en la página Mods para jugar en inglés.</value></data>
+  <data name="TranslationGone" xml:space="preserve"><value>Este Builder no tiene la traducción que elegiste ({0}): ahora está seleccionado el original.</value></data>
+  <data name="NoTranslations" xml:space="preserve"><value>La lista de traducciones no está disponible: {0}</value></data>
+  <data name="Raise" xml:space="preserve"><value>Subir</value></data>
+  <data name="ModOrder" xml:space="preserve"><value>Si dos mods cambian el mismo archivo, gana el de más arriba.</value></data>
+  <data name="ListLater" xml:space="preserve"><value>Se mostrará cuando termine la tarea.</value></data>
+  <data name="BuildTab" xml:space="preserve"><value>Compilar el juego</value></data>
+  <data name="SdTab" xml:space="preserve"><value>Copiar a la SD</value></data>
+  <data name="ConsoleTab" xml:space="preserve"><value>Enviar por Wi-Fi</value></data>
+  <data name="InstalledTab" xml:space="preserve"><value>Instalados</value></data>
+  <data name="MoreBelow" xml:space="preserve"><value>Más abajo</value></data>
+  <data name="Built" xml:space="preserve"><value>Esta compilación es del {0:g}.</value></data>
+  <data name="NotBuilt" xml:space="preserve"><value>Compila el juego en la primera pestaña o elige un .3dsx ya hecho.</value></data>
+  <data name="SdHelp" xml:space="preserve"><value>Copia el juego compilado y su ISO. Si la tarjeta ya tiene una ISO idéntica, no se copia otra vez.</value></data>
+  <data name="ConsoleFolder" xml:space="preserve"><value>Tarjeta SD o carpeta con mods, texturas y la traducción  /  opcional</value></data>
+  <data name="NoSuchBuild" xml:space="preserve"><value>No hay ningún archivo .3dsx en esta ruta.</value></data>
+  <data name="ReadyBuild" xml:space="preserve"><value>Compilación ya hecha  /  .3dsx</value></data>
+  <data name="KeepImage" xml:space="preserve"><value>La imagen ya está en la consola, no enviarla</value></data>
+  <data name="NoConsoleImage" xml:space="preserve"><value>La consola no tiene ningún .iso en /p3p3ds/. Elige tu imagen y deja que el launcher la envíe.</value></data>
+  <data name="OtherImage" xml:space="preserve"><value>La consola tiene otra imagen: {0}. Para conservarla, marca «La imagen ya está en la consola, no enviarla»; para sobrescribirla, «Reemplazar lo que ya exista».</value></data>
+</root>
