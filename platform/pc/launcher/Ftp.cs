@@ -62,6 +62,9 @@ internal sealed partial class Ftp : IDisposable
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException(T("ConsoleTimeout")); }
     }
 
+    // The console answered, and the answer was no: unlike after a lost connection, its state is known.
+    sealed class RefusedException(string message) : IOException(message);
+
     string reply = "";
     // ftpd closes the connection when a command arrives during a transfer.
     bool transferring;
@@ -80,7 +83,7 @@ internal sealed partial class Ftp : IDisposable
                 if (lines > 100 || reply.Length > 4096) throw new IOException(T("ConsoleError", "?"));
             }
         }, token);
-        return codes.Length == 0 || codes.Contains(code) ? code : throw new IOException(T("ConsoleError", reply));
+        return codes.Length == 0 || codes.Contains(code) ? code : throw new RefusedException(T("ConsoleError", reply));
     }
 
     async Task<int> Send(string command, CancellationToken token, params int[] codes)
@@ -162,14 +165,52 @@ internal sealed partial class Ftp : IDisposable
         await Send("RNTO " + to, token, 250);
     }
 
-    // Uploads under a temporary name, checks the size and only then takes the old file's place.
-    internal async Task Upload(string source, string path, Action<long> sent, CancellationToken token)
+    // The old file while the new one takes its place (#299).
+    const string Replaced = ".replaced";
+
+    // Finishes what a lost connection left of a replacement: the old file returns to a name that is
+    // empty, and goes when the new one is there.
+    async Task Reconcile(string folder, CancellationToken token)
     {
-        await using var file = File.OpenRead(source);
-        await Upload(file, path, sent, token);
+        if (await List(folder, token) is not { } inside) return;
+        foreach (var (name, entry) in inside)
+        {
+            if (entry.Folder || !name.EndsWith(Replaced, StringComparison.OrdinalIgnoreCase)) continue;
+            var original = name[..^Replaced.Length];
+            if (!inside.TryGetValue(original, out var there)) await Rename($"{folder}/{name}", $"{folder}/{original}", default);
+            else if (!there.Folder) await Send($"DELE {folder}/{name}", default, 250);
+        }
     }
 
-    async Task Upload(Stream file, string path, Action<long> sent, CancellationToken token)
+    // Puts the uploaded file in place of the old one, which is kept until that has worked. Without
+    // Cancel: between the two steps the console has neither file under its name.
+    async Task Promote(string temp, string path)
+    {
+        var old = path + Replaced;
+        // The 3DS does not rename over an existing file.
+        if (await Size(old, default) != null) await Send("DELE " + old, default, 250);
+        await Rename(path, old, default);
+        try { await Rename(temp, path, default); }
+        catch (RefusedException)
+        {
+            // If this fails too, the old file stays under the other name for Reconcile.
+            await Rename(old, path, default);
+            throw;
+        }
+        // The new file is in place: an old one that cannot be deleted now goes at the next transfer.
+        try { await Send("DELE " + old, default, 250); }
+        catch (RefusedException) { }
+    }
+
+    // Uploads under a temporary name, checks the size and only then takes the old file's place.
+    // `staged`: the file is part of a folder that is not in use yet, an old one there is worth nothing.
+    internal async Task Upload(string source, string path, Action<long> sent, CancellationToken token, bool staged = false)
+    {
+        await using var file = File.OpenRead(source);
+        await Upload(file, path, sent, token, staged);
+    }
+
+    async Task Upload(Stream file, string path, Action<long> sent, CancellationToken token, bool staged = false)
     {
         var temp = path + ".partial";
         try
@@ -194,10 +235,13 @@ internal sealed partial class Ftp : IDisposable
             if (!reply.StartsWith('2')) throw new IOException(T("ConsoleError", reply));
             if (await Size(temp, token) != size) throw new IOException(T("ConsoleError", T("SizeDiffers")));
             token.ThrowIfCancellationRequested();
-            // The 3DS does not rename over an existing file. Without Cancel: between the two steps
-            // the console has neither file under its name.
-            if (await Size(path, default) != null) await Send("DELE " + path, default, 250);
-            await Rename(temp, path, default);
+            bool exists = await Size(path, default) != null;
+            if (exists && !staged) await Promote(temp, path);
+            else
+            {
+                if (exists) await Send("DELE " + path, default, 250);
+                await Rename(temp, path, default);
+            }
         }
         catch
         {
@@ -315,10 +359,10 @@ internal sealed partial class Ftp : IDisposable
                 long size = new FileInfo(from).Length;
                 // Whole files only: an upload in progress has another name.
                 if (there.TryGetValue(name[(name.LastIndexOf('/') + 1)..], out var entry) && !entry.Folder && entry.Size == size) sent(size);
-                else await Upload(from, $"{part.Next}/{name}", sent, token);
+                else await Upload(from, $"{part.Next}/{name}", sent, token, true);
             }
         }
-        await Upload(new MemoryStream(), $"{part.Next}/{Part.Mark}{part.Hash}", _ => { }, token);
+        await Upload(new MemoryStream(), $"{part.Next}/{Part.Mark}{part.Hash}", _ => { }, token, true);
         token.ThrowIfCancellationRequested();
         // From here to the end without Cancel: the console must not be left without the folder.
         var old = part.Path + ".old";
@@ -351,6 +395,8 @@ internal sealed partial class Ftp : IDisposable
     {
         if (!s.HasGame) throw new IOException(T("NeedBuild"));
         using var ftp = await Connect(s.Console, token);
+        foreach (var folder in new[] { "/" + Product.SdGameFolder, $"/{Product.SdGameFolder}/mods", "/" + Product.SdHomebrewFolder })
+            await ftp.Reconcile(folder, token);
         var images = await ftp.Images(token);
         bool sendImage = false;
         var image = $"/{Product.SdGameFolder}/{Path.GetFileName(s.Iso)}";
