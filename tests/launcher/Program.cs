@@ -663,10 +663,10 @@ File.WriteAllText(s.Target, "build");
     // Cancelled while the old image goes: the new one still takes its place.
     using (var stop = new CancellationTokenSource())
     {
-        console.Deleted = path => { if (path == disc) stop.Cancel(); };
+        console.Renamed = path => { if (path == disc + ".replaced") stop.Cancel(); };
         try { await Ftp.SendGame(s, true, _ => { }, stop.Token); Assert(false); }
         catch (OperationCanceledException) { }
-        console.Deleted = null;
+        console.Renamed = null;
     }
     Assert(console.Files.TryGetValue(disc, out var whole) && whole.SequenceEqual("another image"u8.ToArray()) && console.Files.Count == 2);
     console.Files[disc] = "the image"u8.ToArray();
@@ -677,6 +677,62 @@ File.WriteAllText(s.Target, "build");
     console.Lose = 0;
     await Ftp.SendGame(s, true, _ => { }, default);
     Assert(console.Text(disc) == "another image");
+    // The new file does not get its place (#299): the old one is never lost, and the next try cleans up.
+    {
+        const string old = disc + ".replaced";
+        async Task Fails()
+        {
+            console.Files[disc] = "the image"u8.ToArray();
+            try { await Ftp.SendGame(s, true, _ => { }, default); Assert(false); }
+            catch (IOException) { }
+            (console.Refuse, console.Cut, console.LoseReply) = (null, null, null);
+        }
+        async Task Recovers()
+        {
+            await Ftp.SendGame(s, true, _ => { }, default);
+            Assert(console.Text(disc) == "another image" && console.Files.Count == 2);
+        }
+        // Refused: the old file is back at once.
+        foreach (var refused in new[] { "RNFR " + disc + ".partial", "RNFR " + disc, "RNTO " + old })
+        {
+            console.Refuse = line => line == refused;
+            await Fails();
+            Assert(console.Text(disc) == "the image" && console.Files.Count == 2);
+            await Recovers();
+        }
+        // The way back is refused too: it waits under the other name.
+        console.Refuse = line => line == "RNTO " + disc;
+        await Fails();
+        Assert(!console.Files.ContainsKey(disc) && console.Text(old) == "the image");
+        await Recovers();
+        // The connection ends between the two steps. Without a new image the old one simply returns.
+        foreach (var keep in new[] { false, true })
+        {
+            console.Cut = line => line == "RNTO " + disc;
+            await Fails();
+            Assert(!console.Files.ContainsKey(disc) && console.Text(old) == "the image");
+            s.KeepImage = keep;
+            if (!keep) { await Recovers(); continue; }
+            await Ftp.SendGame(s, true, _ => { }, default);
+            Assert(console.Text(disc) == "the image" && !console.Files.ContainsKey(old));
+            s.KeepImage = false;
+            console.Files.Remove(disc + ".partial");
+        }
+        // Only the reply is lost: the new image is there and is not sent again.
+        console.LoseReply = line => line == "RNTO " + disc;
+        await Fails();
+        Assert(console.Text(disc) == "another image" && console.Text(old) == "the image");
+        int stored = console.Stored;
+        await Recovers();
+        Assert(console.Stored == stored + 1);
+        // The old file cannot be deleted: the transfer has worked all the same.
+        console.Files[disc] = "the image"u8.ToArray();
+        console.Refuse = line => line == "DELE " + old;
+        await Ftp.SendGame(s, true, _ => { }, default);
+        Assert(console.Text(disc) == "another image" && console.Files.ContainsKey(old));
+        console.Refuse = null;
+        await Recovers();
+    }
     // Mod layers and textures go along (#272): the same files as the folder, only when they differ,
     // and whatever breaks, the console keeps a whole folder.
     {

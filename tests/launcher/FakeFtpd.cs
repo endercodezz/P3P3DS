@@ -15,7 +15,10 @@ internal sealed class FakeFtpd : IDisposable
     internal int BreakAfter;
     internal int Stored { get; private set; }
     internal bool Password, Interrupted;
-    internal Action<string>? Deleted;
+    internal Action<string>? Renamed;
+    // Commands that are refused, that end the connection before anything happens, and renames that
+    // happen but whose reply is lost with the connection (#299).
+    internal Func<string, bool>? Refuse, Cut, LoseReply;
 
     internal FakeFtpd()
     {
@@ -46,6 +49,8 @@ internal sealed class FakeFtpd : IDisposable
             while (await reader.ReadLineAsync() is { } line)
             {
                 var (verb, path) = line.IndexOf(' ') is > 0 and var i ? (line[..i], line[(i + 1)..]) : (line, "");
+                if (Cut?.Invoke(line) == true) return;
+                if (Refuse?.Invoke(line) == true) { await writer.WriteLineAsync("550 Refused"); continue; }
                 switch (verb)
                 {
                     case "USER": await writer.WriteLineAsync(Password ? "331 Need password" : "230 OK"); break;
@@ -70,7 +75,6 @@ internal sealed class FakeFtpd : IDisposable
                     case "SIZE": await writer.WriteLineAsync(Files.TryGetValue(path, out var f) ? $"213 {f.Length}" : "550 No such file or directory"); break;
                     case "DELE":
                         bool deleted = Files.Remove(path);
-                        Deleted?.Invoke(path);
                         await writer.WriteLineAsync(deleted ? "250 OK" : "550 No such file or directory");
                         break;
                     case "RNFR":
@@ -89,7 +93,9 @@ internal sealed class FakeFtpd : IDisposable
                         if (Files.ContainsKey(path)) { await writer.WriteLineAsync("550 File exists"); break; }
                         Files.Remove(rename, out var moved);
                         Files[path] = moved!;
-                        uploads[path] = Uploads(path) + 1;
+                        if (rename.EndsWith(".partial")) uploads[path] = Uploads(path) + 1;
+                        Renamed?.Invoke(path);
+                        if (LoseReply?.Invoke(line) == true) return;
                         await writer.WriteLineAsync("250 OK");
                         break;
                     case "PASV":
