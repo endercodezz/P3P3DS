@@ -113,6 +113,7 @@ Every task has a GitHub issue and reaches `master` only through a pull request (
 2. **Branch** from fresh `origin/master`: `git switch -c <type>/<short-name> origin/master`, type `feat|fix|perf|docs|chore`; one issue per branch.
 3. **Commit** a finished step when its tests pass, unless the user forbids it.
 4. **Push** (`git push -u origin <branch>`) and open a pull request into `master` saying what changed, how it was verified, and `Closes #<n>`. `.github/workflows/close-linked-issues.yml` closes issues of auto-merged pull requests within about 30 minutes.
+   **Text of a pull request (maintainer rule):** brief, medium length at most, in plain words. Say what changed, why, and how it was checked. No AI slop: no filler, praise or marketing words, no emoji, no restating the diff file by file, no sections without content.
 5. **Merge**: non-draft pull requests by `endercodezz` (also the agent's, which uses that login) are auto-merged with a merge commit when the required checks pass (`.github/workflows/automerge.yml`: Linux and Windows host build + tests, New 3DS runtime, texpack, CPK tool (Rust) on both systems). BinDiff (`bindiff.yml`) runs only when `tools/bindiff` changes and is not required. Work in progress goes up as a draft; `gh pr merge <n> --disable-auto` stops a pending auto-merge. Contributors' pull requests are merged only when the user says so. Always a merge commit. Release tags go on `master` after the merge, pushed only when the user asks.
 
 Never stage temporary files, `.claude/LOCAL.md`, credentials or game data. Procedure and check scripts: `p3p3ds-commit` skill.
@@ -127,6 +128,6 @@ Every finished task is a new commit on top of HEAD. Never amend, squash, fixup, 
 
 ## 18. Project skills
 
-- Workflows live in `.claude/skills/<name>/SKILL.md` (scripts in `scripts/`); `.agents/skills/` is a byte-identical mirror. Edit only `.claude/skills/`, then run `python tools/sync_agent_skills.py`; CTest `p3p_skills_mirror` fails while they differ.
+- Workflows live in `.agents/skills/<name>/SKILL.md` (scripts in `scripts/`); `.claude/skills` is a symlink to that folder, for Claude Code. Never replace it with a copy. On Windows Git creates it only with symlink permission (Developer Mode) and `core.symlinks=true`; without them read `.agents/skills/` directly.
 - A manual procedure repeated across tasks becomes a skill or extends one.
 - Report the exact paths of produced artifacts (frames, WAV, traces).

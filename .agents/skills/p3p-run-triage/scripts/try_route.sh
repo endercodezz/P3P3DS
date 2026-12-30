@@ -20,4 +20,4 @@ export TEMP=$PWD/.tmp TMP=$PWD/.tmp
     --input "$input" --render-from $((from > 50 ? from - 50 : 0)) --frames-dir "$out/frames" --frame-every "$every" \
     --dump-events "$out/events.json" > "$out/run.log" 2>&1 || true
 grep -a "Stop Reason" "$out/run.log" || true
-"$python" .claude/skills/p3p-run-triage/scripts/contact_sheet.py "$out/frames" "$out/events.json" ".tmp/route/$name.png" "$from"
+"$python" .agents/skills/p3p-run-triage/scripts/contact_sheet.py "$out/frames" "$out/events.json" ".tmp/route/$name.png" "$from"

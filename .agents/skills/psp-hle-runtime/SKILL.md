@@ -9,7 +9,7 @@ Use when a missing import (NID) stops the game, or when changing kernel primitiv
 
 ## 1. Per NID
 
-1. **Name it**: `bash .claude/skills/psp-hle-runtime/scripts/nid_lookup.sh 0xNNNNNNNN` prints the PSPSDK name, uOFW exports and sources, pspautotests sources with `.expected` output, and whether `core/` already registers it. NIDs missing from PSPSDK (e.g. `sceMpegAvcDecodeFlush` 0x4571CC64) are named from the `extern` declarations in pspautotests.
+1. **Name it**: `bash .agents/skills/psp-hle-runtime/scripts/nid_lookup.sh 0xNNNNNNNN` prints the PSPSDK name, uOFW exports and sources, pspautotests sources with `.expected` output, and whether `core/` already registers it. NIDs missing from PSPSDK (e.g. `sceMpegAvcDecodeFlush` 0x4571CC64) are named from the `extern` declarations in pspautotests.
 2. **Prove the call** (AGENTS.md section 6): stub PC, executed caller, return PC, argument registers and pointed-to data, thread/UID, and how the caller uses the result.
 3. **Find the contract** in the AGENTS.md section 4 order: `references/uofw/`, `psp/pspsdk/src/`, `references/pspautotests/tests/`, `references/ppsspp/Core/HLE/` (behaviour only, never copied). Take only the arguments, result, errors and visible state this call needs.
 4. **Implement the minimum**, returning the contract's real result (status, UID, count, error; success is not always 0). Document what is left out; no unconditional success.

@@ -6,7 +6,7 @@ rewrite every line ending; this matches a block whatever its line endings
 are and writes the replacement with the endings found there.
 
 usage as a module (from a scratch script in .tmp/):
-    import sys; sys.path.insert(0, '.claude/skills/p3p3ds-commit/scripts')
+    import sys; sys.path.insert(0, '.agents/skills/p3p3ds-commit/scripts')
     from patch_text import patch
     patch('path/to/file.cpp', [(old_block, new_block), ...])
 Each old block must occur exactly once (AssertionError otherwise).
