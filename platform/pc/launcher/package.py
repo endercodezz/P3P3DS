@@ -76,9 +76,13 @@ def main():
                     f"-p:Version={version}", "--artifacts-path", ROOT / "build/launcher", "-o", stage],
                    check=True, env=env)  # restore stays on: AOT adds the ILCompiler packages
     write_notices(ROOT / "build/launcher/obj/P3P3DS.Launcher/project.assets.json", rid, stage / "licenses")
-    # Some native packages ship their .pdb files as publish assets: 105 MB that nobody runs.
-    for pdb in stage.rglob("*.pdb"):
-        pdb.unlink()
+    # Debug data nobody runs: the .pdb files of native packages (105 MB) and what the Native AOT
+    # publish writes beside the program, a .dSYM folder on macOS and a .dbg file on Linux (#295).
+    for symbols in [item for suffix in ("pdb", "dSYM", "dbg") for item in stage.rglob(f"*.{suffix}")]:
+        if symbols.is_dir():
+            shutil.rmtree(symbols)
+        else:
+            symbols.unlink()
     # Clear only our own default folder; a chosen --output must be empty.
     if not args.output and output.exists():
         shutil.rmtree(output)
