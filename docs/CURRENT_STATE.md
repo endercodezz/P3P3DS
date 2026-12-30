@@ -1,5 +1,9 @@
 # P3P3DS current execution state
 
+## 0.5.0 on the New 2DS XL (#316, 2026-12-30)
+
+- The maintainer reports that 0.5.0 runs stably with sound on the New 2DS XL; only the opening movie does not play (#19, #218). No log or new frame-rate measurement came with the report: the numbers in the README are from 0.4.0.
+
 ## Release 0.5.0 prepared (#293, 2026-12-25)
 
 - The next release is 0.5.0; 0.4.2 in the entries below was never published. `platform/pc/builder/builder.rc` is the only place with the number: the Builder, the launcher and `release.yml` read it there.
