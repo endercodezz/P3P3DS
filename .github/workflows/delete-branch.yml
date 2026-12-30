@@ -1,0 +1,48 @@
+# Deletes the branch of a merged pull request. Auto-merge runs as github-actions,
+# and such a merge starts no workflow, so this waits for the CI run of the branch.
+# The result of that run does not matter: checks that are not required can fail
+# after the merge. Branches of forks and branches with newer commits stay.
+name: Delete merged branch
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  delete:
+    name: Delete merged branch
+    if: >-
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Delete the branch if its pull request is merged
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          for try in {1..12}; do
+            merged=$(gh pr list --head "$BRANCH" --base master --state merged --json headRefOid --jq 'any(.[]; .headRefOid == env.SHA)')
+            if [ "$merged" = true ]; then
+              tip=$(gh api "repos/$GH_REPO/git/matching-refs/heads/$BRANCH" --jq '.[] | select(.ref == "refs/heads/" + env.BRANCH) | .object.sha')
+              if [ "$tip" = "$SHA" ]; then
+                gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH"
+                echo "Deleted $BRANCH"
+              else
+                echo "$BRANCH is already gone or has new commits"
+              fi
+              exit 0
+            fi
+            sleep "${WAIT:-10}"
+          done
+          echo "$BRANCH is not merged, so it stays"
