@@ -92,7 +92,13 @@ foreach (var culture in new[] { "en", "es", "ru" })
                 foreach (var button in Buttons(window, "act").Concat(Buttons(window, "tab")))
                     if (button.IsEffectivelyVisible && !inside.Contains(Place(button, window)))
                         throw new Exception($"Out of sight: {button.Content}, {screen} {tab}, {culture} {width}x{height}");
-                Assert(screen == Screen.Log || Buttons(window, "primary").Count(b => b.IsEffectivelyVisible) == (screen == Screen.Versions || (screen, tab) == (Screen.Mods, 2) ? 0 : 1));
+                Assert(screen == Screen.Log || Buttons(window, "primary").Count(b => b.IsEffectivelyVisible) == (screen == Screen.Versions || (screen, tab) is (Screen.Mods, 2) or (Screen.Settings, 2) ? 0 : 1));
+                // The About tab names the author and the licence (#327).
+                if ((screen, tab) == (Screen.Settings, 2))
+                {
+                    var about = string.Join('\n', window.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text));
+                    Assert(about.Contains("enderlit") && about.Contains("GPL-3.0-or-later") && about.Contains("Jessica Natalia") && about.Contains(Product.Version));
+                }
                 if (window.GetLogicalDescendants().OfType<LongPage>().SingleOrDefault() is { More.IsVisible: true })
                     throw new Exception($"Does not fit: {screen} {tab}, {culture} {width}x{height}");
             }

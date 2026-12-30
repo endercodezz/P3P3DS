@@ -6,6 +6,11 @@
 - [VERIFIED] `tests/launcher` checks the Spanish keys and placeholders, and that every action of every tab is in sight at 1200x720, 900x590 and 1600x900. The pages at 900x590 were also looked at.
 - [UNVERIFIED] The wording: no Spanish speaker has read it yet.
 
+## Launcher: author and licence (#327, 2026-12-30)
+
+- Settings has a third tab, *About*: version, copyright, GPL without warranty, credit for PSPRecomp, and buttons for the source code and the `licenses/` folder. The copyright line comes from `P3P3DS.Launcher.csproj`, so the year is changed there.
+- [VERIFIED] `tests/launcher` finds the author, the licence and the version on that tab in all three languages and three window sizes.
+
 ## Input files of the Spanish translation (#321, 2026-12-30)
 
 - `p3p-texpack` reads a line of `textures.ini` that is not UTF-8 as Latin-1, and skips a line without a key or `=`, naming it. Both used to refuse the whole pack. [VERIFIED] PPSSPP skips such lines too (`ParseLine`, `Common/Data/Format/IniFile.cpp`). NUL bytes, broken section headers and mip lists are still errors.

@@ -179,4 +179,11 @@
   <data name="KeepImage" xml:space="preserve"><value>La imagen ya está en la consola, no enviarla</value></data>
   <data name="NoConsoleImage" xml:space="preserve"><value>La consola no tiene ningún .iso en /p3p3ds/. Elige tu imagen y deja que el launcher la envíe.</value></data>
   <data name="OtherImage" xml:space="preserve"><value>La consola tiene otra imagen: {0}. Para conservarla, marca «La imagen ya está en la consola, no enviarla»; para sobrescribirla, «Reemplazar lo que ya exista».</value></data>
+  <data name="About" xml:space="preserve"><value>Acerca de</value></data>
+  <data name="AboutLicense" xml:space="preserve"><value>Software libre bajo la Licencia Pública General de GNU, versión 3 o posterior. Se ofrece SIN NINGUNA GARANTÍA. Puedes compartirlo y modificarlo según los términos de esa licencia.</value></data>
+  <data name="Thanks" xml:space="preserve"><value>Agradecimientos</value></data>
+  <data name="AboutThanks" xml:space="preserve"><value>El código del juego se convierte con una variante de PSPRecomp, de Jessica Natalia (MIT). Los avisos de los demás componentes están en la carpeta de licencias.</value></data>
+  <data name="AboutGame" xml:space="preserve"><value>Proyecto de fans no oficial, sin relación con ATLUS ni SEGA. Persona 3 Portable © ATLUS. No incluye nada del juego.</value></data>
+  <data name="SourceCode" xml:space="preserve"><value>Código fuente</value></data>
+  <data name="Licences" xml:space="preserve"><value>Licencias</value></data>
 </root>

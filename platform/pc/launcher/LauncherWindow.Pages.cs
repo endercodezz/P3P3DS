@@ -511,12 +511,18 @@ internal sealed partial class LauncherWindow
                 }));
                 Offer(false, SaveSettings());
                 break;
-            case (Screen.Settings, _):
+            case (Screen.Settings, 1):
                 Form(Field(T("BuilderPath"), config.BuilderFolder, v => config.BuilderFolder = v, hint: Product.BuilderFolder),
                     Field(T("ToolsName"), config.Tools, v => config.Tools = v, hint: T("Automatic")),
                     Field(T("Work"), config.Work, v => config.Work = v, hint: config.Cache),
                     Pair(Text(T("Jobs"), 13, Look.Muted, true), Number(config.Jobs, 0, Product.MaxJobs, v => config.Jobs = v)));
                 Offer(false, ActionButton(T("GetTools"), () => Shell.OpenLink(Product.DevkitProGuide)), SaveSettings());
+                break;
+            case (Screen.Settings, _):
+                Form(Card(T("Title") + "  " + Product.Version, Text(Product.Copyright, 14, Look.Ink), Note(T("AboutLicense"))),
+                    Card(T("Thanks"), Note(T("AboutThanks"))), Note(T("AboutGame")));
+                Offer(false, ActionButton(T("Licences"), () => Shell.OpenFolder(Product.LicencesFolder)),
+                    ActionButton(T("SourceCode"), () => Shell.OpenLink(Product.Repository)));
                 break;
         }
         page.IsEnabled = job == null;
