@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Input files of the Spanish translation (#321, 2026-12-30)
+
+- `p3p-texpack` reads a line of `textures.ini` that is not UTF-8 as Latin-1, and skips a line without a key or `=`, naming it. Both used to refuse the whole pack. [VERIFIED] PPSSPP skips such lines too (`ParseLine`, `Common/Data/Format/IniFile.cpp`). NUL bytes, broken section headers and mip lists are still errors.
+- The Builder and `tools/prepare_game.py` accept an `EBOOT.BIN` that is already a plain ELF. The SHA-256 check stays, so an image with a changed executable is still refused. [VERIFIED] A synthetic image with the decrypted `ULUS-10512` executable as `EBOOT.BIN` passes in both, one with another ELF fails with its hash, and the retail image gives the same ELF as before.
+- [UNVERIFIED] The Spanish image and its HD pack: neither was available. Next: the hashes of its executables, then a catalog entry for a ready-made image.
+
 ## 0.5.0 on the New 2DS XL (#316, 2026-12-30)
 
 - The maintainer reports that 0.5.0 runs stably with sound on the New 2DS XL; only the opening movie does not play (#19, #218). No log or new frame-rate measurement came with the report: the numbers in the README are from 0.4.0.

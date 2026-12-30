@@ -259,6 +259,12 @@ class TestNativeParity(unittest.TestCase):
         sfo = create_synthetic_param_sfo({"DISC_ID": "ULUS-10512", "TITLE": "Persona3 PORTABLE"})
         self.assert_same(create_synthetic_iso({"PSP_GAME/PARAM.SFO": sfo}), "EBOOT.BIN not found inside ISO")
 
+    def test_plain_elf_with_wrong_hash(self):
+        # Read as an executable, but only the known one is accepted (#321).
+        sfo = create_synthetic_param_sfo({"DISC_ID": "ULUS10512"})
+        self.assert_same(create_synthetic_iso({"PSP_GAME/PARAM.SFO": sfo, "PSP_GAME/SYSDIR/EBOOT.BIN": b"\x7fELF" + b"\x00" * 60}),
+                         "Executable SHA-256 mismatch")
+
     def test_override_with_wrong_hash(self):
         sfo = create_synthetic_param_sfo({"DISC_ID": "ULUS10512"})
         elf = write_temp(b"\x7fELF" + b"\x00" * 60, ".elf")

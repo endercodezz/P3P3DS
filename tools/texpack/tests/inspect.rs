@@ -72,7 +72,7 @@ fn reports_missing_and_truncated_files_before_failing() {
 
 #[test]
 fn rejects_broken_sections_and_unsafe_second_alias() {
-    for line in ["[broken", "[]", "[hashes] junk # UI", "[hashes]]", "no assignment",
+    for line in ["[broken", "[]", "[hashes] junk # UI", "[hashes]]",
                  "000000000000000000000001 = a.png||b.png",
                  "000000000000000000000001_4294967295 = a.png|b.png"] {
         inspect(&pack("bad-ini", line), 1);
@@ -83,15 +83,34 @@ fn rejects_broken_sections_and_unsafe_second_alias() {
 }
 
 #[test]
-fn rejects_invalid_ini_encoding_and_nul() {
+fn rejects_nul() {
     inspect(&pack("nul-comment", "# UI\0"), 1);
-    let dir = pack("bad-text", "");
-    for byte in [0, 0xff] {
-        let mut ini = b"[options]\nhash=xxh64\n[hashes]\n000000000000000000000001 = ".to_vec();
-        ini.push(byte);
-        fs::write(dir.join("textures.ini"), ini).unwrap();
-        inspect(&dir, 1);
-    }
+    inspect(&pack("nul-value", "000000000000000000000001 = \0"), 1);
+}
+
+/// #321: PPSSPP reads bytes, so a pack may be in Latin-1, or mix it with UTF-8.
+#[test]
+fn reads_lines_that_are_not_utf8() {
+    let dir = pack("latin1", "");
+    fs::copy("tests/fixtures/gray_8x8.png", dir.join("men\u{fa}.png")).unwrap();
+    let ini = b"[options]\nhash=xxh64\n[hashes]\n# men\xfa\n000000000000000000000001 = men\xfa.png\n\
+                000000000000000000000002 = men\xc3\xba.png\n";
+    fs::write(dir.join("textures.ini"), ini).unwrap();
+    assert!(inspect(&dir, 0).contains("entries=2 files=2 no_replace=0 missing=0"));
+}
+
+/// #321: PPSSPP skips lines without a key or `=`; the pack must still build and name them.
+#[test]
+fn skips_lines_that_are_no_assignment() {
+    let dir = pack("stray-lines", "Main menu\n= a.png\n000000000000000000000001 = a.png");
+    fs::copy("tests/fixtures/gray_8x8.png", dir.join("a.png")).unwrap();
+    let report = inspect(&dir, 0);
+    assert!(report.contains("entries=1 files=1 no_replace=0 missing=0"), "{report}");
+    assert!(report.contains("warnings=2"), "{report}");
+    let output = Command::new(env!("CARGO_BIN_EXE_p3p-texpack")).arg("build").arg(&dir).arg(dir.join("out")).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("skipped  line 4: 'Main menu'") && report.contains("entries=1"), "{report}");
 }
 
 #[cfg(unix)]

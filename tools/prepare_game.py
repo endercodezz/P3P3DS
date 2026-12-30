@@ -200,6 +200,10 @@ def unwrap_payload_key(header: bytes) -> bytes:
     return cbc_decrypt(K_PAYLOAD_WRAPPING_KEY, bytes(key))
 
 def decrypt_eboot(eboot_bytes: bytes) -> bytes:
+    # A patched image can hold the executable without the ~PSP container (#321).
+    if eboot_bytes[:4] == b"\x7fELF":
+        return eboot_bytes
+
     if len(eboot_bytes) < 0x150:
         raise ValueError("EBOOT.BIN is truncated (smaller than ~PSP header)")
 

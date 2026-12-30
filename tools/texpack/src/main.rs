@@ -147,7 +147,8 @@ fn build_pack(dir: &Path, out: &Path, options: &build::Options) -> Result<(), St
     }
     let start = std::time::Instant::now();
     let s = build::build(dir, &pack, out, options, &load_png)?;
-    for e in &s.skipped {
+    // The Builder shows the lines that start with "skipped" to the user.
+    for e in pack.warnings.iter().chain(&s.skipped) {
         println!("skipped  {e}");
     }
     println!("entries={} keep_original={} skipped={} data_bytes={} rgba8={} rgb8={} rgba5551={} rgb565={} rgba4={} seconds={:.1}",

@@ -25,6 +25,13 @@ int main(int argc, char **argv) {
     check(std::memcmp(pt.data(), expect, 16) == 0, "aes128 FIPS-197 C.1");
     check(std::memcmp(aes128_cbc_encrypt(key, expect, 16).data(), ct, 16) == 0, "aes128 FIPS-197 C.1, encryption");
 
+    // An executable outside the ~PSP container is used as it is (#321).
+    const std::vector<std::uint8_t> plain{0x7f, 'E', 'L', 'F', 1};
+    check(decrypt_eboot(plain) == plain, "a plain ELF is kept");
+    bool refused = false;
+    try { decrypt_eboot(std::vector<std::uint8_t>(0x150, 1)); } catch (const std::exception &) { refused = true; }
+    check(refused, "neither ~PSP nor ELF is refused");
+
     if (argc > 1) {
         p3p3ds::vfs::IsoFileSystem iso(argv[1]);
         const auto source = iso.open("PSP_GAME/SYSDIR/EBOOT.BIN");
