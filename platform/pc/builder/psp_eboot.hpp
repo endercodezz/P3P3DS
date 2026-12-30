@@ -16,7 +16,7 @@ inline constexpr const char *kExpectedElfSha256 = "be2abbd43a4ae7ce5aa2f1f146083
 std::vector<std::uint8_t> aes128_cbc_decrypt(const std::uint8_t key[16], const std::uint8_t *data, std::size_t size);
 std::vector<std::uint8_t> aes128_cbc_encrypt(const std::uint8_t key[16], const std::uint8_t *data, std::size_t size);
 
-// Returns the decrypted ELF, or throws std::runtime_error with a user-facing message.
+// Returns the decrypted ELF (`eboot` itself when it already is one), or throws std::runtime_error with a user-facing message.
 std::vector<std::uint8_t> decrypt_eboot(const std::vector<std::uint8_t> &eboot);
 
 std::string sha256_hex(const std::vector<std::uint8_t> &data);

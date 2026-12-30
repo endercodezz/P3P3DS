@@ -347,7 +347,16 @@ void Pipeline::decrypt() {
     if (const auto problem = check_iso(s_.iso); !problem.empty()) throw std::runtime_error(problem);
     progress("Decrypting the game executable", 0.01);
     // Same ISO -> ELF path as the developer setup (p3p_prepare_elf, game_prep.hpp).
-    auto elf = prepare_executable(s_.iso).elf;
+    // A translation published as a complete image (#321) is known by its executable.
+    auto exe = prepare_executable(s_.iso, {}, [](const std::string &sha) { return find_translated_image(sha) != nullptr; });
+    auto elf = std::move(exe.elf);
+    if (const auto *image = find_translated_image(exe.elf_sha256)) {
+        const std::string title = translation_title(*image);
+        if (translation_)
+            throw std::runtime_error("This ISO is already translated: " + title +
+                                     ". Choose the original game language for it, or the original ISO for another translation.");
+        if (log_) log_("Translated image: " + title);
+    }
     if (translation_) {
         progress("Applying the translation", 0.015);
         elf = translate_elf(*translation_, translation_files_, std::move(elf), s_.tools, s_.work, cancelled_);

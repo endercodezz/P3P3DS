@@ -146,7 +146,7 @@ Web search of translators' pages and catalogs; only the Russian package was exam
 | Language | Team / source | Base | Form | State |
 | :--- | :--- | :--- | :--- | :--- |
 | Russian | Kotone Team, [GameBanana 449730](https://gamebanana.com/mods/449730); [RGdb RUS-06235](https://rgdb.info/games/playstation-portable-psp/persona-3-portable) | ULUS-10512 | Aemulus package + `texture_override` + EBOOT xdelta | `[VERIFIED]` v0.8.3 examined and run on the PC runner and in Azahar (`docs/CURRENT_STATE.md`); RGdb lists beta v5 |
-| Spanish | HxCannon, [p3pespanol](https://p3pespanol.wordpress.com/) | ULUS-10512 | `[UNVERIFIED]` patch or patched ISO; normal and undub | complete per the team |
+| Spanish | HxCannon, [p3pespanol](https://p3pespanol.wordpress.com/) | ULUS-10512 | two complete images, DUB and UNDUB, with a plain ELF as `EBOOT.BIN` `[VERIFIED]` | 1.4 examined and run on the PC runner, DUB also in Azahar (`docs/CURRENT_STATE.md`, #321) |
 | Portuguese (BR) | Equipe Atlantis, [Hinrong/P3P-Traduzido-PSP](https://github.com/Hinrong/P3P-Traduzido-PSP) | ULUS-10512 (clean ISO) | whole-ISO xdelta, `p3p-normal-patch` / `p3p-undub-patch` | beta, ~99 %, project paused |
 | Simplified Chinese | 扑家汉化组 ([Tieba](https://tieba.baidu.com/p/3919695370)) | ULJM-05500 | patcher for the Japanese ISO | v1.1, 2015; out of scope (JP base) |
 | Italian | P3PITA | — | — | announced in 2020, no public patch found |

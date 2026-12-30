@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,7 +43,9 @@ struct PreparedExecutable {
 
 // Validates the image, then decrypts its EBOOT.BIN or, when `decrypted_override`
 // is not empty, reads that ELF instead. Throws std::runtime_error when the image
-// is not ULUS-10512 or the executable does not match kExpectedElfSha256.
-PreparedExecutable prepare_executable(const std::filesystem::path &iso, const std::filesystem::path &decrypted_override = {});
+// is not ULUS-10512 or the executable is neither kExpectedElfSha256 nor one that
+// `also_known` accepts by its SHA-256.
+PreparedExecutable prepare_executable(const std::filesystem::path &iso, const std::filesystem::path &decrypted_override = {},
+                                      const std::function<bool(const std::string &)> &also_known = {});
 
 } // namespace p3p3ds::builder

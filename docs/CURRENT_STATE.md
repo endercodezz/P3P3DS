@@ -1,5 +1,16 @@
 # P3P3DS current execution state
 
+## Input files of the Spanish translation (#321, 2026-12-30)
+
+- `p3p-texpack` reads a line of `textures.ini` that is not UTF-8 as Latin-1, and skips a line without a key or `=`, naming it. Both used to refuse the whole pack. [VERIFIED] PPSSPP skips such lines too (`ParseLine`, `Common/Data/Format/IniFile.cpp`). NUL bytes, broken section headers and mip lists are still errors.
+- The Builder and `tools/prepare_game.py` accept an `EBOOT.BIN` that is already a plain ELF. The SHA-256 check stays, so an image with a changed executable is still refused. [VERIFIED] A synthetic image with the decrypted `ULUS-10512` executable as `EBOOT.BIN` passes in both, one with another ELF fails with its hash, and the retail image gives the same ELF as before.
+- `translations.hpp` also lists complete translated images, known by the SHA-256 of their executable: Spanish 1.4 DUB and UNDUB. The Builder names the image in its log, builds it without a package and refuses a second translation on top of it.
+- [VERIFIED] Both images have a plain ELF as `EBOOT.BIN` that differs from the original only in `.rodata` and `.data`. DUB and UNDUB executables differ in 26 bytes of text. After the DUB build the UNDUB one compiled 1 of 238 units.
+- [VERIFIED] PC runner, both images: a new game to vblank 14,000 (menus, intro, first dialogue) and a save of 4/9 to vblank 32,000 are in Spanish, without late or clipped audio.
+- [VERIFIED] Azahar, DUB build, played with `tools/live_play.py` from the 4/9 save: dormitory, Dark Hour, the Evoker scene (`btl@19030`, `btlend@23121`), the battle with commands (`btl@25167`, `btlend@28074`), level up and the Velvet Room at vblank 29,593. Text is in Spanish, the game ran at 30 fps without a fault. Sound was off there (no DSP firmware, 0xd880a7fa).
+- [UNVERIFIED] The UNDUB build in Azahar, either build on a console, and the Spanish HD texture pack, which was not available.
+- In this save quick travel (`SQUARE`) only answers that the heroine is too tired: a route has to move the cursor to the stairs, the room and the bed.
+
 ## 0.5.0 on the New 2DS XL (#316, 2026-12-30)
 
 - The maintainer reports that 0.5.0 runs stably with sound on the New 2DS XL; only the opening movie does not play (#19, #218). No log or new frame-rate measurement came with the report: the numbers in the README are from 0.4.0.

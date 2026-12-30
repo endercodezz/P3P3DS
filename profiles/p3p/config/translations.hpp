@@ -30,4 +30,23 @@ inline constexpr Translation kTranslations[] = {
      "4b93309f0fef7388f71f010efb52dbf71a74411ec266f80b066f09a48653722f"},
 };
 
+// A translation published as a complete image (#321). The user selects it as the game's ISO:
+// its archives hold the translated files, so there is no package and nothing to install.
+struct TranslatedImage {
+    const char *language; // name in the language itself, UTF-8
+    const char *team;
+    const char *version;
+    const char *page;
+    const char *elf_sha256; // its executable, decrypted
+};
+
+inline constexpr TranslatedImage kTranslatedImages[] = {
+    // [VERIFIED] docs/CURRENT_STATE.md (#321). Both executables differ from the original in
+    // .rodata and .data only, so the generated code is the original's.
+    {"Español", "HxCannon", "1.4 DUB", "https://p3pespanol.wordpress.com/",
+     "32f972c7c4fa4ba73846e1cbe5168f51f824ad8121b5cb33c76a92977f9abf7f"},
+    {"Español", "HxCannon", "UNDUB", "https://p3pespanol.wordpress.com/",
+     "456be11281e2fb11b3a4f047a28a51ef0c270dceb252fc8b5032e2cb40756160"},
+};
+
 } // namespace p3p3ds::profile

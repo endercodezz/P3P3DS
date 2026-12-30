@@ -179,12 +179,13 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
             section = name.to_ascii_lowercase();
             continue;
         }
-        let (key, value) = line.split_once('=').ok_or_else(invalid)?;
+        // PPSSPP skips a line that is no assignment (ParseLine in IniFile.cpp), so packs have them (#321).
+        let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.trim().is_empty()) else {
+            pack.warnings.push(format!("line {}: '{line}' is not an assignment, ignored", n + 1));
+            continue;
+        };
         let (key, value) = (key.trim(), ini_value(value));
         let value = value.as_str();
-        if key.is_empty() {
-            return Err(invalid());
-        }
         match section.as_str() {
             "options" => match key.to_ascii_lowercase().as_str() {
                 "hash" => hash_value = Some(value.to_string()),
@@ -254,6 +255,13 @@ pub fn parse_ini(text: &str, root_files: &[String]) -> Result<Pack, PackError> {
     Ok(pack)
 }
 
+/// The text of textures.ini. PPSSPP reads bytes, so packs also come in Windows
+/// encodings (#321): a line that is not UTF-8 is read as Latin-1.
+fn ini_text(bytes: &[u8]) -> String {
+    let line = |l: &[u8]| std::str::from_utf8(l).map_or_else(|_| l.iter().map(|&b| char::from(b)).collect(), str::to_string);
+    bytes.split_inclusive(|&b| b == b'\n').map(line).collect()
+}
+
 /// Reads `<dir>/textures.ini` and lists the root for hash-named files.
 pub fn load(dir: &Path) -> Result<Pack, PackError> {
     let root_dir = dir.canonicalize().map_err(|e| PackError::Io(dir.to_owned(), e))?;
@@ -267,9 +275,8 @@ pub fn load(dir: &Path) -> Result<Pack, PackError> {
     };
     let ini_path = dir.join("textures.ini");
     check_path(&ini_path)?;
-    let bytes = fs::read(&ini_path).map_err(|e| PackError::Io(ini_path.clone(), e))?;
-    let text = std::str::from_utf8(&bytes).map_err(|e| PackError::Io(ini_path,
-        std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
+    let bytes = fs::read(&ini_path).map_err(|e| PackError::Io(ini_path, e))?;
+    let text = ini_text(&bytes);
     let mut root = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| PackError::Io(dir.to_path_buf(), e))? {
         let entry = entry.map_err(|e| PackError::Io(dir.to_path_buf(), e))?;
@@ -278,7 +285,7 @@ pub fn load(dir: &Path) -> Result<Pack, PackError> {
         }
     }
     root.sort();
-    let pack = parse_ini(text, &root)?;
+    let pack = parse_ini(&text, &root)?;
     for entry in pack.entries.values() {
         for name in entry.levels.values().flatten() {
             check_path(&dir.join(name))?;

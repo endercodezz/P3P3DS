@@ -160,6 +160,8 @@ std::vector<std::uint8_t> aes128_cbc_encrypt(const std::uint8_t key[16], const s
 }
 
 std::vector<std::uint8_t> decrypt_eboot(const std::vector<std::uint8_t> &eboot) {
+    // A patched image can hold the executable without the ~PSP container (#321).
+    if (eboot.size() >= 4 && std::memcmp(eboot.data(), "\x7f" "ELF", 4) == 0) return eboot;
     if (eboot.size() < 0x150) throw std::runtime_error("EBOOT.BIN is truncated.");
     if (std::memcmp(eboot.data(), "~PSP", 4) != 0) throw std::runtime_error("EBOOT.BIN is not an encrypted PSP executable (~PSP header missing).");
     if (le32(&eboot[0xD0]) != kTag) throw std::runtime_error("EBOOT.BIN uses an unsupported encryption tag: is this ULUS-10512?");
