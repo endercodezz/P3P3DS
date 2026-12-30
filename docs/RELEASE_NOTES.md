@@ -12,6 +12,7 @@ For players of the Spanish translation. The game itself is the same as in 0.5.0:
 - **Settings** has an **About** tab with the author, the licence and the source code ([#327](https://github.com/endercodezz/P3P3DS/issues/327))
 
 ### Fixed
+- Sending over Wi-Fi keeps the old file on the console until the new one is in place, also when the connection drops ([#299](https://github.com/endercodezz/P3P3DS/issues/299))
 - A texture pack is no longer refused because of one bad line in `textures.ini`: the line is skipped and named. Files with accents saved in an old encoding are read too ([#321](https://github.com/endercodezz/P3P3DS/issues/321))
 - The macOS package no longer contains debug data ([#295](https://github.com/endercodezz/P3P3DS/issues/295))
 

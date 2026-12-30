@@ -2,7 +2,7 @@
 
 ## Release 0.5.1 prepared (#326, 2026-12-30)
 
-- `platform/pc/builder/builder.rc` goes to 0.5.1. Contents: the Spanish images and texture pack fixes (#321), the launcher in Spanish (#324) with an About tab (#327), packages without debug data (#295). The runtime and the generated code are those of 0.5.0.
+- `platform/pc/builder/builder.rc` goes to 0.5.1. Contents: the Spanish images and texture pack fixes (#321), the launcher in Spanish (#324) with an About tab (#327), packages without debug data (#295), a safer transfer over Wi-Fi (#299). The runtime and the generated code are those of 0.5.0.
 - Next: the tag `v0.5.1` on `master`, set when the maintainer says so.
 
 ## Launcher in Spanish (#324, 2026-12-30)
