@@ -2,6 +2,11 @@
 
 One section per version, newest first. `release.yml` publishes the section of the tagged version and the launcher shows it as *What's new*, so write for players and use full links.
 
+## 0.5.1
+
+- Added Spanish: the launcher's interface, and building from the Spanish translation's ISO (HxCannon 1.4, DUB and UNDUB)
+- Fixed some bugs
+
 ## 0.5.0
 
 **P3P3DS Launcher (beta)** replaces the Builder's window on Windows, Linux and macOS. It makes `p3p3ds.3dsx` from your own *Persona 3 Portable* (`ULUS-10512`) ISO; nothing from the game is in the download. You still need [devkitPro](https://devkitpro.org/wiki/Getting_Started) with its 3DS Development component.
