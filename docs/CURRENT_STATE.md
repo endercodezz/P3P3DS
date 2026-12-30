@@ -1,5 +1,11 @@
 # P3P3DS current execution state
 
+## Launcher in Spanish (#324, 2026-12-30)
+
+- `Texts.es.resx` has all 175 texts, in neutral Spanish. The launcher finds the language by itself and starts in it on a Spanish system.
+- [VERIFIED] `tests/launcher` checks the Spanish keys and placeholders, and that every action of every tab is in sight at 1200x720, 900x590 and 1600x900. The pages at 900x590 were also looked at.
+- [UNVERIFIED] The wording: no Spanish speaker has read it yet.
+
 ## Input files of the Spanish translation (#321, 2026-12-30)
 
 - `p3p-texpack` reads a line of `textures.ini` that is not UTF-8 as Latin-1, and skips a line without a key or `=`, naming it. Both used to refuse the whole pack. [VERIFIED] PPSSPP skips such lines too (`ParseLine`, `Common/Data/Format/IniFile.cpp`). NUL bytes, broken section headers and mip lists are still errors.
