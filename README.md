@@ -253,7 +253,7 @@ Reaches the title screen in about 45 s and prints the stop reason. Two runs with
 - [`docs/NEXT_STEPS.md`](docs/NEXT_STEPS.md): roadmap.
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md): claim registry.
 - [`docs/3DS_PLATFORM.md`](docs/3DS_PLATFORM.md): New 3DS backend, measurements and debug switches.
-- [`AGENTS.md`](AGENTS.md): engineering rules for contributors and coding agents (`CLAUDE.md` imports it); skills in `.claude/skills/`.
+- [`AGENTS.md`](AGENTS.md): engineering rules for contributors and coding agents (`CLAUDE.md` imports it); skills in `.agents/skills/`.
 
 ## License
 

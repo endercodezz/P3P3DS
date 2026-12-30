@@ -25,7 +25,7 @@ cmake --build build -j10 2>&1 | grep -E " error|warning:" -A3 | head -20
 build/p3p_pc_bootstrap.exe --run-until-blocker --max-dispatches 20000000 --ms0 .tmp/ms0 \
     --frames-dir .tmp/frames --frame-every 60 --wav .tmp/run.wav --dump-events .tmp/run.json > .tmp/run.log 2>&1
 grep -aE "Stop Reason|Blocker type|\[AUDIO\]" .tmp/run.log
-python .claude/skills/p3p-run-triage/scripts/summarize_events.py .tmp/run.json --last 12
+python .agents/skills/p3p-run-triage/scripts/summarize_events.py .tmp/run.json --last 12
 ```
 
 Reference points (ULUS-10512, i5-12400F): 20M dispatches ≈ 44 s wall ≈ 3,860 frames ≈ 146 s virtual and reaches the title screen at frame 3600; 200M ≈ 7 min. Unbounded runs (`2000000000`) take many minutes: background them.
@@ -48,14 +48,14 @@ Event dumps keep only the first occurrences of capped types (`guest_transfer`, `
 ## 4. Look at the picture and the sound
 
 ```bash
-python .claude/skills/p3p-run-triage/scripts/frames_to_png.py .tmp/frames          # where the picture changes
-python .claude/skills/p3p-run-triage/scripts/frames_to_png.py .tmp/frames 3600     # → frame_03600.png
+python .agents/skills/p3p-run-triage/scripts/frames_to_png.py .tmp/frames          # where the picture changes
+python .agents/skills/p3p-run-triage/scripts/frames_to_png.py .tmp/frames 3600     # → frame_03600.png
 ```
 
 Many frames at once (needs `--dump-events`; labels each frame with its vblank, picks 24 evenly):
 
 ```bash
-python .claude/skills/p3p-run-triage/scripts/contact_sheet.py .tmp/frames .tmp/run.json .tmp/sheet.png [first_vblank] [last_vblank]
+python .agents/skills/p3p-run-triage/scripts/contact_sheet.py .tmp/frames .tmp/run.json .tmp/sheet.png [first_vblank] [last_vblank]
 ```
 
 Finding an in-game route (menus, map cursor) is iterative: change the input script, rerun, look at the sheet. `scripts/try_route.sh <name> <input> <max dispatches> <from vblank> <frame every> [ms0] [savedata]` does one iteration into `.tmp/route/<name>.png` (rasterization only from shortly before `<from vblank>`). Routes that need the maintainer's own save go to `profiles/p3p/input/local/` (git-ignored: saves are game data). Field cursor: hold a direction 5+ vblanks (2-vblank taps do not move it); menus often need one CROSS to dismiss the prompt before the choices appear.
@@ -67,7 +67,7 @@ Audio: `[AUDIO] buffers= frames= nonzero= peak= late= clipped=`. `late` or `clip
 ## 5. Prove determinism
 
 ```bash
-bash .claude/skills/p3p-run-triage/scripts/replay_check.sh 20000000
+bash .agents/skills/p3p-run-triage/scripts/replay_check.sh 20000000
 ```
 
 Must print `REPLAY IDENTICAL`. Record the event-dump SHA-256 in `docs/CURRENT_STATE.md`. A change that should not alter guest behaviour must reproduce the previous SHA exactly; an intended change gets a new SHA with the reason.

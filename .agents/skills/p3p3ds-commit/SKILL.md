@@ -10,12 +10,12 @@ description: Finish a P3P3DS task with a verified commit on its issue branch and
 1. `ctest --test-dir build -j6` at 100 %. Runtime changes also: `--verify-bootstrap` PASS and a replay check (`p3p-run-triage` skill, section 5).
 2. `docs/CURRENT_STATE.md`: a short dated section at the top: what changed, how it was verified (commands, counts, SHA-256), the blocker. Tag claims; do not copy history.
 3. User-visible change: update `README.md` (status, known issues, options) in the same commit. README says what works and how to use it; blockers go to `docs/CURRENT_STATE.md`. Never touch the credits section unless asked.
-4. Skills changed: `python tools/sync_agent_skills.py`. Rules live only in `AGENTS.md` (`CLAUDE.md` imports it).
+4. Skills live only in `.agents/skills/` (`.claude/skills` is a symlink to it), rules only in `AGENTS.md` (`CLAUDE.md` imports it).
 5. Stage the task's files by name, never `git add -A`.
 6. Gate, keep the printed HEAD:
 
 ```bash
-bash .claude/skills/p3p3ds-commit/scripts/precommit_check.sh   # prints "HEAD before: <sha>"
+bash .agents/skills/p3p3ds-commit/scripts/precommit_check.sh   # prints "HEAD before: <sha>"
 ```
 
 It fails on whitespace errors, absolute local paths, staged `.tmp/`, `.cache/`, `build/`, `out/`, `.claude/LOCAL.md`, game-data extensions, EOL churn and AI attribution.
@@ -30,7 +30,7 @@ What changed and why.
 
 Verified: tests and counts, replay SHA-256, next blocker.
 EOF
-bash .claude/skills/p3p3ds-commit/scripts/postcommit_check.sh <head-before>
+bash .agents/skills/p3p3ds-commit/scripts/postcommit_check.sh <head-before>
 git push -u origin <branch>
 ```
 
@@ -45,7 +45,7 @@ git push -u origin <branch>
 gh pr create --base master --head <branch> --title "<subject>" --body-file .tmp/pr_body.md
 ```
 
-Body: what changed, how it was verified, what is still `[UNVERIFIED]`, `Closes #<issue>`; no AI attribution. A non-draft pull request from `endercodezz` (also yours) is auto-merged when CI is green, so open unfinished work with `--draft` and `gh pr ready <n>` later; `gh pr merge <n> --disable-auto` stops it. Contributors' pull requests are merged only when the user says so (`gh pr merge <n> --merge`). Then report in the AGENTS.md section 14 format and STOP.
+Body: what changed, how it was verified, what is still `[UNVERIFIED]`, `Closes #<issue>`; brief, medium length at most, no AI slop (AGENTS.md section 16); no AI attribution. A non-draft pull request from `endercodezz` (also yours) is auto-merged when CI is green, so open unfinished work with `--draft` and `gh pr ready <n>` later; `gh pr merge <n> --disable-auto` stops it. Contributors' pull requests are merged only when the user says so (`gh pr merge <n> --merge`). Then report in the AGENTS.md section 14 format and STOP.
 
 ## 4. Editing pitfalls on this Windows / Git Bash host
 
