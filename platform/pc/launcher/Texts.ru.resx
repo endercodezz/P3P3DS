@@ -179,4 +179,11 @@
   <data name="KeepImage" xml:space="preserve"><value>Образ уже на консоли, не отправлять</value></data>
   <data name="NoConsoleImage" xml:space="preserve"><value>На консоли нет файла .iso в /p3p3ds/. Выберите образ и разрешите его отправить.</value></data>
   <data name="OtherImage" xml:space="preserve"><value>На консоли другой образ: {0}. Чтобы оставить его, отметьте «Образ уже на консоли», чтобы перезаписать, «Заменить, если уже есть».</value></data>
+  <data name="About" xml:space="preserve"><value>О программе</value></data>
+  <data name="AboutLicense" xml:space="preserve"><value>Свободная программа под лицензией GNU GPL версии 3 или новее. Предоставляется БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ. Её можно распространять и изменять на условиях этой лицензии.</value></data>
+  <data name="Thanks" xml:space="preserve"><value>Благодарности</value></data>
+  <data name="AboutThanks" xml:space="preserve"><value>Код игры преобразует форк PSPRecomp, автор оригинала Jessica Natalia (MIT). Лицензии остальных компонентов лежат в папке лицензий.</value></data>
+  <data name="AboutGame" xml:space="preserve"><value>Неофициальный фанатский проект, не связан с ATLUS и SEGA. Persona 3 Portable © ATLUS. Файлов игры здесь нет.</value></data>
+  <data name="SourceCode" xml:space="preserve"><value>Исходный код</value></data>
+  <data name="Licences" xml:space="preserve"><value>Лицензии</value></data>
 </root>

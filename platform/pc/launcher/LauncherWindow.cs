@@ -53,7 +53,7 @@ internal sealed partial class LauncherWindow : Window
         [Screen.Build] = ["BuildTab", "SdTab", "ConsoleTab"],
         [Screen.Mods] = ["ModSection", "TextureSection", "InstalledTab"],
         [Screen.Saves] = ["ImportSection", "ExportSection"],
-        [Screen.Settings] = ["Interface", "BuilderSection"]
+        [Screen.Settings] = ["Interface", "BuilderSection", "About"]
     };
     readonly int[] open = new int[Pages.Length];
     readonly StackPanel tabRow = new() { Orientation = Orientation.Horizontal, Spacing = 28 };
